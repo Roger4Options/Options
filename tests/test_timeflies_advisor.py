@@ -1,0 +1,58 @@
+import datetime as dt
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from timeflies_advisor import (  # noqa: E402
+    TimeFliesAdvisorConfig,
+    build_live_friday_ticket,
+    next_weekly_fridays,
+    render_markdown_report,
+    run_timeflies_advisor,
+)
+from timeflies_backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars  # noqa: E402
+
+
+class TestTimeFliesAdvisor(unittest.TestCase):
+    def test_next_weekly_fridays_snaps_to_real_fridays(self) -> None:
+        # Saturday Dec 12, 2026 -> front Friday Dec 18, 2026 (6 DTE), back Friday Dec 25, 2026
+        f1, b1 = next_weekly_fridays(dt.date(2026, 12, 12), min_front_dte=6)
+        self.assertEqual(f1.weekday(), 4)
+        self.assertEqual(b1.weekday(), 4)
+        self.assertEqual((b1 - f1).days, 7)
+        self.assertGreaterEqual((f1 - dt.date(2026, 12, 12)).days, 6)
+
+        # Thursday Dec 10, 2026 -> front Friday Dec 18, 2026 (8 DTE), back Friday Dec 25, 2026 (15 DTE)
+        f2, b2 = next_weekly_fridays(dt.date(2026, 12, 10), min_front_dte=6)
+        self.assertEqual((f2 - dt.date(2026, 12, 10)).days, 8)
+        self.assertEqual((b2 - dt.date(2026, 12, 10)).days, 15)
+
+    def test_build_live_friday_ticket_and_guardrails(self) -> None:
+        acfg = TimeFliesAdvisorConfig(account_size=20_000.0, max_utilization_pct=0.30)
+        ticket = build_live_friday_ticket("^RUT", dt.date(2026, 12, 11), 2646.16, 0.25, SYMBOL_PROFILES["^RUT"], acfg)
+        self.assertEqual(len(ticket["legs"]), 5)
+        self.assertEqual(len(ticket["payoff_curve_2dte"]), 9)
+        self.assertTrue(ticket["fits_30pct_guardrail"])
+        # On $20k with 30% max util ($6k), $3k/lot RUT recommends 2 lots ($6k = 30%)
+        self.assertEqual(ticket["recommended_lots"], 2)
+        self.assertLessEqual(ticket["account_utilization_pct"], 30.0)
+        self.assertGreater(ticket["initial_greeks_per_lot"]["theta_per_day_usd"], 0.0)
+
+    def test_advisor_end_to_end_and_markdown_rendering(self) -> None:
+        bars, ivs = generate_synthetic_rut_daily_bars(320)
+        data_map = {"^RUT": (bars, ivs, SYMBOL_PROFILES["^RUT"])}
+        report = run_timeflies_advisor(data_map, TimeFliesAdvisorConfig(account_size=20_000.0), include_backtest=True)
+        self.assertEqual(len(report["candidates"]), 1)
+        self.assertIsNotNone(report["recommended_pick"])
+        md = render_markdown_report(report)
+        self.assertIn("Simon Black TimeFlies — Weekly Live Action Plan", md)
+        self.assertIn("Combo A (Put Diagonal)", md)
+        self.assertIn("Combo B (Call BWB)", md)
+        self.assertIn("Perfect Curve", md)
+
+
+if __name__ == "__main__":
+    unittest.main()
