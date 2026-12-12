@@ -6,8 +6,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from jdb_backtest import StrategyConfig, load_csv_bars, save_csv_bars  # noqa: E402
-from jdb_portfolio import (  # noqa: E402
+from options_lab.core.data import load_csv_bars, save_csv_bars  # noqa: E402
+from options_lab.strategies.jdb.backtest import StrategyConfig  # noqa: E402
+from options_lab.strategies.jdb.portfolio import (  # noqa: E402
     JDBPortfolioBacktester,
     PortfolioConfig,
     generate_synthetic_multi_ticker_bars,
@@ -18,7 +19,7 @@ from jdb_portfolio import (  # noqa: E402
 
 class TestJDBPortfolio(unittest.TestCase):
     def test_watchlist_has_50_unique_tickers(self) -> None:
-        wl_path = ROOT / "data" / "jdb_watchlist.json"
+        wl_path = ROOT / "config" / "watchlists" / "jdb_50.json"
         all_tickers = load_watchlist(wl_path)
         self.assertEqual(len(all_tickers), 50)
         self.assertEqual(len(set(all_tickers)), 50)

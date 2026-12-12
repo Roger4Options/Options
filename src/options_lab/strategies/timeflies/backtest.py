@@ -31,7 +31,9 @@ import urllib.error
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from jdb_backtest import Bar, compute_realized_vol, load_or_fetch_yahoo_bars
+from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
+from options_lab.core.pricing import bs_price_and_greeks, norm_cdf as _norm_cdf, norm_pdf as _norm_pdf, round_to_step
+from options_lab.strategies.jdb.backtest import compute_realized_vol
 
 
 # ---------------------------------------------------------------------------
@@ -185,52 +187,8 @@ class TimeFliesTrade:
 
 
 # ---------------------------------------------------------------------------
-# Analytical Black-Scholes Pricing & Greeks + Empirical IV Surface
+# Empirical IV Surface (Black-Scholes Greeks & round_to_step imported from options_lab.core.pricing)
 # ---------------------------------------------------------------------------
-
-def _norm_cdf(x: float) -> float:
-    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
-
-
-def _norm_pdf(x: float) -> float:
-    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
-
-
-def bs_price_and_greeks(
-    spot: float,
-    strike: float,
-    t_years: float,
-    rate: float,
-    vol: float,
-    option_type: Literal["call", "put"],
-) -> tuple[float, float, float, float, float]:
-    """
-    Return (price, delta, gamma, theta_per_calendar_day, vega_per_1pct_iv) per 1 share.
-    """
-    intrinsic = max(0.0, spot - strike) if option_type == "call" else max(0.0, strike - spot)
-    if t_years <= 1e-6 or vol <= 1e-6 or spot <= 0.0 or strike <= 0.0:
-        delta = (1.0 if spot > strike else 0.0) if option_type == "call" else (-1.0 if spot < strike else 0.0)
-        return intrinsic, delta, 0.0, 0.0, 0.0
-
-    sqrt_t = math.sqrt(t_years)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * t_years) / (vol * sqrt_t)
-    d2 = d1 - vol * sqrt_t
-    pdf_d1 = _norm_pdf(d1)
-    disc = math.exp(-rate * t_years)
-
-    if option_type == "call":
-        price = max(intrinsic, spot * _norm_cdf(d1) - strike * disc * _norm_cdf(d2))
-        delta = _norm_cdf(d1)
-        theta_yr = -(spot * pdf_d1 * vol) / (2.0 * sqrt_t) - rate * strike * disc * _norm_cdf(d2)
-    else:
-        price = max(intrinsic, strike * disc * _norm_cdf(-d2) - spot * _norm_cdf(-d1))
-        delta = _norm_cdf(d1) - 1.0
-        theta_yr = -(spot * pdf_d1 * vol) / (2.0 * sqrt_t) + rate * strike * disc * _norm_cdf(-d2)
-
-    gamma = pdf_d1 / (spot * vol * sqrt_t)
-    theta_day = theta_yr / 365.0
-    vega_1pct = (spot * pdf_d1 * sqrt_t) / 100.0
-    return price, delta, gamma, theta_day, vega_1pct
 
 
 def surface_iv(
@@ -254,12 +212,6 @@ def surface_iv(
     else:
         skew_mult = max(0.75, 1.0 - cfg.skew_call * moneyness)
     return max(0.08, min(2.00, term_iv * skew_mult))
-
-
-def round_to_step(value: float, step: float) -> float:
-    if step <= 0:
-        return round(value, 2)
-    return round(round(value / step) * step, 2)
 
 
 # ---------------------------------------------------------------------------

@@ -7,18 +7,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from jdb_backtest import (  # noqa: E402
-    Bar,
+from options_lab.core.data import Bar, resample_bars  # noqa: E402
+from options_lab.core.pricing import black_scholes_price  # noqa: E402
+from options_lab.strategies.jdb.backtest import (  # noqa: E402
     JDBBacktester,
     StrategyConfig,
-    black_scholes_price,
     compute_bollinger,
     compute_ema,
     compute_rsi,
     compute_sma,
     generate_jdb_synthetic_weekly_bars,
     measure_ma_streak,
-    resample_bars,
 )
 
 

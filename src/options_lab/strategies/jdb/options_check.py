@@ -263,7 +263,7 @@ def print_spread_results(results: list[dict[str, Any]]) -> None:
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="JDB Live Option-Chain Intrinsic-Value & EU Vertical Spread Validator")
-    parser.add_argument("--json", type=Path, default=Path("data/live_option_quotes_2026_12_11.json"), help="JSON file of live quotes")
+    parser.add_argument("--json", type=Path, default=Path("data/quotes/live_option_quotes_2026_12_11.json"), help="JSON file of live quotes")
     parser.add_argument("--mode", choices=["cake_cherry", "spread", "both"], default="both", help="Evaluation mode (default: both)")
     parser.add_argument("--fill", choices=["ask", "mid"], default="ask", help="Price quotes at Ask/Bid (conservative) or Mid")
     parser.add_argument("--allocation", choices=["equal_contracts", "equal_dollars"], default="equal_contracts", help="Cherry leg allocation mode")

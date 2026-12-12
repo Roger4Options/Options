@@ -6,10 +6,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from timeflies_backtest import (  # noqa: E402
+from options_lab.core.pricing import bs_price_and_greeks  # noqa: E402
+from options_lab.strategies.timeflies.backtest import (  # noqa: E402
     TimeFliesBacktester,
     TimeFliesConfig,
-    bs_price_and_greeks,
     construct_timeflies_legs,
     generate_synthetic_rut_daily_bars,
     surface_iv,

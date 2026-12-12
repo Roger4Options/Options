@@ -1,24 +1,27 @@
 # How to Read `barbell_live_action_plan.md` (Unified Operator's Guide)
 
-This guide explains every section, column, risk guardrail, and execution rule in [`docs/barbell_live_action_plan.md`](./barbell_live_action_plan.md) — your single grouped weekly action plan combining **Sleeve 1 (Simon Black TimeFlies — weekly theta income)** and **Sleeve 2 (JDB `@JDB_trading` — multi-week directional convexity via EU vertical spreads and/or CME Micro/E-Mini futures)**.
+This guide explains every section, column, risk guardrail, and execution rule in [`reports/barbell_live_action_plan.md`](../../reports/barbell_live_action_plan.md) — your single grouped weekly action plan combining **Sleeve 1 (Simon Black TimeFlies — weekly theta income)** and **Sleeve 2 (JDB `@JDB_trading` — multi-week directional convexity via EU vertical spreads and/or CME Micro/E-Mini futures)**.
 
 ---
 
 ## Quick 5-Minute Weekly Routine (EU Trader)
 
-### Step 0: Refresh & Generate Your Plan
+### Step 0: Refresh & Generate Your Plan (1-Line Profile Commands)
 
-Pick the command matching your account size and preferred JDB instrument mode (`options`, `mes`, or `both`):
+Pick the preset from [`config/profiles.json`](../../config/profiles.json) matching your account size:
 
 ```powershell
-# Small EU Account ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP) + $17k JDB (BOTH options & CME Micro futures)
-python src/barbell_advisor.py --account 20000 --timeflies-capital 3000 --timeflies-bp 1000 --jdb-risk 0.03 --jdb-instrument both --refresh-cache --md-out docs/barbell_live_action_plan.md
+# Small EU Account ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (BOTH options & CME Micros)
+python run.py barbell --profile small_20k --refresh-cache
 
 # Small EU Account preferring 1x ^RUT inside the same $3k TimeFlies cash sleeve (~$1,682 BP + $1,318 buffer)
-python src/barbell_advisor.py --account 20000 --timeflies-capital 3000 --timeflies-bp 1700 --jdb-risk 0.03 --jdb-instrument both --refresh-cache --md-out docs/barbell_live_action_plan.md
+python run.py barbell --profile small_20k_rut --refresh-cache
 
 # Larger Account ($200k): $12k TimeFlies Cash Sleeve (~$6k BP) + $188k JDB (CME Micro/E-Mini Futures primary)
-python src/barbell_advisor.py --account 200000 --timeflies-capital 12000 --timeflies-bp 6000 --jdb-risk 0.02 --jdb-instrument mes --refresh-cache --md-out docs/barbell_live_action_plan.md
+python run.py barbell --profile large_200k --refresh-cache
+
+# Optional: Log any live trade you open so future runs deduct used risk & flag held tickers / full sectors
+python run.py positions add --sleeve jdb --symbol IWM --category US_Indices --instrument cme_micro_future --direction short --qty 1 --bp 900 --risk 467
 ```
 
 ### Weekly Cadence (2 Checkpoints Only)
@@ -98,7 +101,7 @@ Simulates your **exact capital split** (`\$3k` TimeFlies + `\$17k` JDB) over 12 
 * **Exit Rules:** Close the entire 5-leg structure at **`+10%` of deployed BP** (profit target), **`-18%` of deployed BP** (hard stop), or **Wednesday close (`2 DTE`)** regardless of PnL to avoid Thursday/Friday gamma risk.
 * **`2-DTE` Payoff Table:** Verify in **OptionStrat** or **IBKR Risk Navigator** that downside breakeven sits around `-4.5%` to `-6%` and upside breakeven around `+1.5%` to `+2%`.
 
-*(For deeper TimeFlies mechanics and adjustment triggers, see [`docs/how_to_read_timeflies_action_plan.md`](./how_to_read_timeflies_action_plan.md).)*
+*(For deeper TimeFlies mechanics and adjustment triggers, see [`docs/guides/how_to_read_timeflies_action_plan.md`](./how_to_read_timeflies_action_plan.md).)*
 
 ---
 
@@ -121,7 +124,7 @@ Depending on `--jdb-instrument`, the right two columns show your exact EU-tradab
 | **`CME MES` · `SELL 0x MES (1x stop risk $2,367 > 1R=$510 -> use EU Option Spread instead)`** | **Small-Account Safety Lock triggered!** A single `MES` contract has a `\$2,367` weekly stop — `4.6x` larger than your `\$510` `1R`. Do **not** override this with `1x MES`; use the listed **EU Vertical Option Spread** (narrowed to `<= \$510`) instead. |
 | **`SELL 1x ES + 5x MES (...) · Cake+Cherry option: 10x MES + $5,000 in OTM option spread/ladder`** | **Large-Account Auto-Scaling:** Once `>= 10` micros fit `1R`, the advisor upgrades to Full E-Mini (`ES`/`NQ`/`RTY`) + micro remainder for lower commissions, and prints JDB's **2/3 Futures (Cake) + 1/3 Options (Cherry)** split. |
 
-*(For deeper JDB component definitions and live option-quote auditing, see [`docs/how_to_read_live_action_plan.md`](./how_to_read_live_action_plan.md).)*
+*(For deeper JDB component definitions and live option-quote auditing, see [`docs/guides/how_to_read_jdb_action_plan.md`](./how_to_read_jdb_action_plan.md).)*
 
 ---
 
@@ -134,5 +137,5 @@ Before sending any order from `barbell_live_action_plan.md`:
 - [ ] **3. JDB Regime & Sector Cap:** Are shorts allowed in Section 2 (`DEFENSIVE`)? Are you staying `<= 2` active trades per sector category and avoiding duplicate `W` + `M` sizing on the same ticker?
 - [ ] **4. JDB Instrument Discipline:**
   - If using **CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MGC`)**: Does `1x` stop risk fit `<= 1R` (never override a `0x` warning!), is margin `<= 30%` of JDB sleeve, and is your **hard GTC stop-loss** attached immediately?
-  - If using **EU Vertical Option Spreads**: Did you check live broker Bid/Ask with `python src/jdb_options_check.py --mode spread --fill ask` (half-spread `< 5%`, combo limit order near midpoint)?
+  - If using **EU Vertical Option Spreads**: Did you check live broker Bid/Ask with `python run.py options-check --mode spread --fill ask` (half-spread `< 5%`, combo limit order near midpoint)?
 - [ ] **5. Total Portfolio Cap:** Is combined open risk across Sleeve 1 + Sleeve 2 strictly `<=` the **TOTAL `Max Sleeve Risk`** row in Section 1?

@@ -1,6 +1,6 @@
 # Unified EU Options Barbell Action Plan — `2026-12-11`
 
-*Generated: `2026-12-12T18:30:40` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
+*Generated: `2026-12-12T18:57:27` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
 
 > **Account-Tier Execution Guidance:** SMALL ($10k-$35k: prioritize EU vertical spreads; use MES/M2K only when 1x stop <= 1R)
 
@@ -23,7 +23,7 @@
 | Component | Start Capital | 12y Net PnL | Win Rate | Profit Factor | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Sleeve 1: `XSP` TimeFlies (`1x` lot, IV-capped)** | `$3,000` | `$-2,558` | `38.7%` | `0.5` | `225` weekly cycles, AvgROC `-1.14%` |
-| **Sleeve 2: JDB Linear (`MaxCat=2`, `QQQ<EMA20`)** | `$17,000` | `$+79,077` | `41.3%` | `1.66` | `155` trades, AvgR `+0.53R`, DD `44.6%` |
+| **Sleeve 2: JDB Linear (`MaxCat=2`, `QQQ<EMA20`)** | `$17,000` | `$+79,076` | `41.3%` | `1.66` | `155` trades, AvgR `+0.53R`, DD `44.6%` |
 | **COMBINED BARBELL** | **`$20,000`** | **`$+76,470`** (`+382.4%`) | — | — | **CAGR `+14.01%`** · **Yearly Corr `+0.20`** · **Green Years `7/12`** · Yearly Max DD `28.1%` |
 
 ## 4. Sleeve 1 (`$3,000` Cash Sleeve → `~$1,000` Target Buying Power) — Simon Black TimeFlies

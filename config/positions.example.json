@@ -1,0 +1,33 @@
+{
+  "notes": "Copy to data/positions.json (gitignored) or manage via `python run.py positions add/list/close`.",
+  "positions": [
+    {
+      "id": "TF-2026-12-11-XSP",
+      "sleeve": "timeflies",
+      "status": "open",
+      "symbol": "XSP",
+      "category": "TimeFlies_Income",
+      "instrument": "option_5leg",
+      "direction": "neutral",
+      "qty": 1,
+      "entry_date": "2026-12-11",
+      "buying_power_usd": 623.0,
+      "risk_usd": 112.0,
+      "notes": "1x XSP Put Diag 691P/688P + Call BWB 710/715/725C, exit 2 DTE 2026-12-16"
+    },
+    {
+      "id": "JDB-2026-12-11-FXI",
+      "sleeve": "jdb",
+      "status": "open",
+      "symbol": "FXI",
+      "category": "China_EM",
+      "instrument": "option_spread",
+      "direction": "long",
+      "qty": 2,
+      "entry_date": "2026-12-11",
+      "buying_power_usd": 356.0,
+      "risk_usd": 356.0,
+      "notes": "2x Bull Call Spread 32C/50C ~180d"
+    }
+  ]
+}

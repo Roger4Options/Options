@@ -5,16 +5,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from jdb_advisor import (  # noqa: E402
-    AdvisorConfig,
-    apply_sector_cap_selection,
+from options_lab.core.instruments import (  # noqa: E402
     build_futures_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
+)
+from options_lab.strategies.jdb.advisor import (  # noqa: E402
+    AdvisorConfig,
+    apply_sector_cap_selection,
     render_markdown_report,
     run_advisor,
 )
-from jdb_portfolio import generate_synthetic_multi_ticker_bars  # noqa: E402
+from options_lab.strategies.jdb.portfolio import generate_synthetic_multi_ticker_bars  # noqa: E402
 
 
 class TestJDBAdvisor(unittest.TestCase):

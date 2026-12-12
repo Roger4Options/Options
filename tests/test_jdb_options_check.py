@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from jdb_options_check import (  # noqa: E402
+from options_lab.strategies.jdb.options_check import (  # noqa: E402
     LiveOptionQuote,
     LiveSetupCheck,
     evaluate_live_cake_cherry,
@@ -41,7 +41,7 @@ class TestJDBOptionsCheck(unittest.TestCase):
         self.assertGreater(res["cake_cherry_rr_with_20pct_tail"], 5.5)
 
     def test_live_quotes_json_loads_and_evaluates(self) -> None:
-        setups = load_setups_from_json(ROOT / "data" / "live_option_quotes_2026_12_11.json")
+        setups = load_setups_from_json(ROOT / "data" / "quotes" / "live_option_quotes_2026_12_11.json")
         self.assertEqual(len(setups), 4)
         for s in setups:
             res = evaluate_live_cake_cherry(s, fill_at="ask")

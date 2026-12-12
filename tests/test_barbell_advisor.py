@@ -5,13 +5,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from barbell_advisor import (  # noqa: E402
+from options_lab.portfolio.barbell import (  # noqa: E402
     BarbellConfig,
     render_markdown_report,
     run_barbell_advisor,
 )
-from jdb_portfolio import generate_synthetic_multi_ticker_bars  # noqa: E402
-from timeflies_backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars  # noqa: E402
+from options_lab.strategies.jdb.portfolio import generate_synthetic_multi_ticker_bars  # noqa: E402
+from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars  # noqa: E402
 
 
 class TestBarbellAdvisor(unittest.TestCase):

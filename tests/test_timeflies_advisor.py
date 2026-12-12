@@ -6,14 +6,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from timeflies_advisor import (  # noqa: E402
+from options_lab.strategies.timeflies.advisor import (  # noqa: E402
     TimeFliesAdvisorConfig,
     build_live_friday_ticket,
     next_weekly_fridays,
     render_markdown_report,
     run_timeflies_advisor,
 )
-from timeflies_backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars  # noqa: E402
+from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars  # noqa: E402
 
 
 class TestTimeFliesAdvisor(unittest.TestCase):

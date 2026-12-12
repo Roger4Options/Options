@@ -30,17 +30,19 @@ import urllib.error
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from jdb_backtest import (
+from options_lab.core.data import (
     Bar,
+    bars_per_year_for_timeframe,
+    load_or_fetch_yahoo_bars,
+    resample_bars,
+)
+from options_lab.strategies.jdb.backtest import (
     Component2State,
     JDBBacktester,
     Signal,
     StrategyConfig,
     Trade,
-    bars_per_year_for_timeframe,
     generate_jdb_synthetic_weekly_bars,
-    load_or_fetch_yahoo_bars,
-    resample_bars,
 )
 
 
@@ -524,7 +526,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="JDB (@JDB_trading) Multi-Ticker Portfolio Backtester & Scanner")
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--demo", action="store_true", help="Run offline 3-ticker synthetic portfolio demo")
-    src.add_argument("--watchlist", type=Path, help="Path to watchlist JSON or TXT (e.g. data/jdb_watchlist.json)")
+    src.add_argument("--watchlist", type=Path, help="Path to watchlist JSON or TXT (e.g. config/watchlists/jdb_50.json)")
     src.add_argument("--tickers", type=str, help="Comma-separated ticker list (e.g. SOXX,NVDA,MSFT,TLT,GLD)")
 
     parser.add_argument("--observed-only", action="store_true", help="Filter JSON watchlist to tickers explicitly seen on @JDB_trading")
