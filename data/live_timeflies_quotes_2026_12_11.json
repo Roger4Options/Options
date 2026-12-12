@@ -1,0 +1,37 @@
+{
+  "captured_at": "2026-12-12 (Friday 2026-12-11 close; markets closed so Bid/Ask shown as 0.00 on Yahoo)",
+  "source": "Yahoo Finance live option chains (^RUT and ^SPX, Dec 18 & Dec 24, 2026 expirations)",
+  "notes": "Dec 25, 2026 is Christmas Day, so back-week expiry is Thursday Dec 24, 2026. On 3rd-Friday Dec 18 OPEX, always verify all legs use uniform PM-settled SPXW/RUTW contracts in IBKR.",
+  "SPX": {
+    "spot": 7066.17,
+    "front_expiry": "2026-12-18",
+    "back_expiry": "2026-12-24",
+    "legs": [
+      {"role": "PutDiag_Short", "qty": -1, "type": "PUT", "strike": 6905, "expiry": "2026-12-18", "contract": "SPX261218P06905000", "last": 32.40, "oi": 929, "vol": 106},
+      {"role": "PutDiag_Long", "qty": 1, "type": "PUT", "strike": 6875, "expiry": "2026-12-24", "contract": "SPXW261224P06875000", "last": 49.12, "oi": 961, "vol": 950},
+      {"role": "CallBWB_Lower", "qty": 1, "type": "CALL", "strike": 7100, "expiry": "2026-12-18", "contract": "SPX261218C07100000", "last": 71.00, "oi": 14352, "vol": 14199},
+      {"role": "CallBWB_Body", "qty": -2, "type": "CALL", "strike": 7150, "expiry": "2026-12-18", "contract": "SPX261218C07150000", "last": 47.16, "oi": 12701, "vol": 19688},
+      {"role": "CallBWB_Upper", "qty": 1, "type": "CALL", "strike": 7250, "expiry": "2026-12-18", "contract": "SPXW261218C07250000", "last": 18.45, "oi": 535, "vol": 1348}
+    ],
+    "real_combo_a_debit": 16.72,
+    "real_combo_b_credit": 4.87,
+    "real_net_debit": 11.85,
+    "model_net_debit": 12.25
+  },
+  "RUT": {
+    "spot": 2646.16,
+    "front_expiry": "2026-12-18",
+    "back_expiry": "2026-12-24",
+    "legs": [
+      {"role": "PutDiag_Short", "qty": -1, "type": "PUT", "strike": 2585, "expiry": "2026-12-18", "contract": "RUTW261218P02585000", "last": 13.40, "oi": 26, "vol": 59},
+      {"role": "PutDiag_Long", "qty": 1, "type": "PUT", "strike": 2575, "expiry": "2026-12-24", "contract": "RUTW261224P02575000", "last": 22.27, "est_close_interpolated": 19.50, "oi": 0, "vol": 8},
+      {"role": "CallBWB_Lower", "qty": 1, "type": "CALL", "strike": 2660, "expiry": "2026-12-18", "contract": "RUTW261218C02660000", "last_stale_dec10": 41.38, "est_close_interpolated": 24.45, "oi": 44, "vol": 13},
+      {"role": "CallBWB_Body", "qty": -2, "type": "CALL", "strike": 2680, "expiry": "2026-12-18", "contract": "RUTW261218C02680000", "last_stale_dec10": 37.60, "est_close_interpolated": 16.35, "oi": 9, "vol": 28},
+      {"role": "CallBWB_Upper", "qty": 1, "type": "CALL", "strike": 2720, "expiry": "2026-12-18", "contract": "RUT261218C02720000", "last": 5.90, "oi": 584, "vol": 9}
+    ],
+    "real_combo_a_est_debit": 6.10,
+    "real_combo_b_est_credit": 2.35,
+    "real_est_net_debit": 3.75,
+    "model_net_debit": 7.27
+  }
+}
