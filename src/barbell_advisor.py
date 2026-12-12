@@ -58,7 +58,8 @@ from timeflies_backtest import (
 @dataclasses.dataclass
 class BarbellConfig:
     total_account: float = 20_000.0
-    timeflies_capital: float = 3_000.0          # Fixed sleeve for Simon Black TimeFlies (default $3,000)
+    timeflies_capital: float = 3_000.0          # Total cash sleeve reserved for TimeFlies (default $3,000)
+    timeflies_target_bp: float = 1_000.0        # Target deployed Buying Power per TimeFlies position (~$1,000 inside $3k sleeve)
     jdb_risk_pct_of_sleeve: float = 0.03        # 3% of JDB sleeve ($510 on $17k = 2.55% of total $20k)
     jdb_min_rr: float = 5.0
     jdb_max_per_category: int = 2
@@ -66,9 +67,9 @@ class BarbellConfig:
     jdb_short_regime_ma: Literal["EMA20", "SMA20", "EMA50", "SMA50"] = "EMA20"
     jdb_spread_dte: int = 180
     tf_exit_dte: int = 2
-    tf_profit_target_pct: float = 0.10
-    tf_stop_loss_pct: float = 0.18
-    tf_preferred_symbol: str = "^RUT"           # $3k/lot fits ^RUT 1-lot cleanly; switches if capital >= $6k
+    tf_profit_target_pct: float = 0.10          # +10% of deployed Buying Power (~+$100-$120/wk on ~$1k BP)
+    tf_stop_loss_pct: float = 0.18              # -18% hard stop of deployed Buying Power (~-$180-$215)
+    tf_preferred_symbol: str = "^RUT"           # Fits ~$1k BP inside $3k cash sleeve with tightened wings
     years_weekly: int = 15
     years_monthly: int = 30
     years_timeflies: int = 12
@@ -102,15 +103,23 @@ def run_combined_barbell_backtest(
     tf_lots = max(1, int(tf_cap // tf_profile["allocated_capital_per_lot"]))
     tf_max_iv = 30.0 if tf_symbol in ("^RUT", "IWM", "QQQ") else 25.0
 
-    # 1. TimeFlies sleeve backtest (fixed lots funded by tf_cap)
+    # 1. TimeFlies sleeve backtest: ~$1,000 Buying Power position backed by $3,000 cash sleeve
+    tf_cap = bcfg.timeflies_capital
+    tf_bp_target = min(bcfg.timeflies_target_bp, tf_cap)
+    tf_lots = max(1, int(tf_bp_target // min(tf_profile["allocated_capital_per_lot"], tf_bp_target)))
+    # Calibrate wing widths so 1-lot structural BPR matches ~$1k BP (5-pt Put Diag + 10/15-pt BWB on RUT)
+    tf_max_iv = 30.0 if tf_symbol in ("^RUT", "IWM", "QQQ") else 25.0
     tf_cfg = TimeFliesConfig(
         initial_capital=tf_cap,
-        allocated_capital_per_lot=tf_profile["allocated_capital_per_lot"],
+        allocated_capital_per_lot=tf_bp_target / tf_lots,
         fixed_lots=tf_lots,
         max_vix=tf_max_iv,
         exit_dte=bcfg.tf_exit_dte,
         profit_target_pct=bcfg.tf_profit_target_pct,
         stop_loss_pct=bcfg.tf_stop_loss_pct,
+        put_diag_width_pct=0.0020,              # ~5-pt Put Diagonal on RUT (~$500 downside excess)
+        bwb_inner_width_pct=0.0040,             # ~10-pt inner Call BWB wing on RUT
+        bwb_outer_mult=1.5,                     # ~15-pt outer wing -> 5-pt excess (~$500 upside excess -> ~$1k BPR!)
         strike_step=tf_profile["strike_step"],
         combo_slip_per_side_usd=tf_profile["combo_slip_per_side_usd"],
         commission_per_contract=tf_profile["commission_per_contract"],
@@ -237,10 +246,11 @@ def run_barbell_advisor(
     if bcfg.timeflies_capital >= bcfg.total_account:
         raise ValueError("timeflies_capital must be strictly less than total_account.")
 
-    # 1. Run TimeFlies Advisor strictly sized to bcfg.timeflies_capital (100% of TF sleeve = max_util=1.0)
+    # 1. Run TimeFlies Advisor: $timeflies_capital cash sleeve deploying ~$timeflies_target_bp Buying Power
     tf_acfg = TimeFliesAdvisorConfig(
         account_size=bcfg.timeflies_capital,
         max_utilization_pct=1.0,
+        target_buying_power_usd=bcfg.timeflies_target_bp,
         profit_target_pct=bcfg.tf_profit_target_pct,
         stop_loss_pct=bcfg.tf_stop_loss_pct,
         exit_dte=bcfg.tf_exit_dte,
@@ -248,7 +258,7 @@ def run_barbell_advisor(
     )
     tf_report = run_timeflies_advisor(tf_data_map, tf_acfg, include_backtest=include_backtest)
 
-    # Pick the highest-scoring TimeFlies candidate that actually fits inside bcfg.timeflies_capital
+    # Pick highest-scoring TimeFlies candidate fitting BOTH the $3k cash sleeve AND ~$1k target Buying Power
     tf_fitting = [c for c in tf_report["candidates"] if c["ticket"]["fits_30pct_guardrail"]]
     tf_selected = next(
         (c for c in tf_fitting if c["verdict"] in ("ENTER_PRIMARY", "ENTER_ALTERNATIVE")),
@@ -276,8 +286,10 @@ def run_barbell_advisor(
             tb, tiv, tprof = tf_data_map[bt_sym]
             barbell_bt = run_combined_barbell_backtest(jdb_bars_w, cat_map, tb, tiv, tprof, bt_sym, bcfg)
 
-    # 4. Unified Risk Budget Summary
-    tf_alloc_usd = tf_selected["ticket"]["allocated_capital_usd"] if tf_selected else 0.0
+    # 4. Unified Risk Budget Summary (explicit Cash Sleeve vs Deployed Buying Power)
+    tf_alloc_usd = bcfg.timeflies_capital
+    tf_deployed_bp_usd = tf_selected["ticket"]["deployed_buying_power_usd"] if tf_selected else 0.0
+    tf_cash_buffer_usd = max(0.0, tf_alloc_usd - tf_deployed_bp_usd)
     tf_stop_usd = abs(tf_selected["ticket"]["stop_loss_usd"]) if tf_selected else 0.0
     tf_tp_usd = tf_selected["ticket"]["profit_target_usd"] if tf_selected else 0.0
     jdb_1r_usd = bcfg.jdb_capital * bcfg.jdb_risk_pct_of_sleeve
@@ -287,7 +299,7 @@ def run_barbell_advisor(
     as_of = jdb_report["macro_regime"]["as_of"] or tf_report["as_of"]
     macro = jdb_report["macro_regime"]
     tf_posture = (
-        f"ACTIVE on `{tf_selected['symbol']}` ({tf_selected['verdict']}, IV `{tf_selected['atm_iv_pct']:.1f}%`, VRP `{tf_selected['vrp_pts']:+.1f}`)"
+        f"ACTIVE on `{tf_selected['symbol']}` ({tf_selected['verdict']}, IV `{tf_selected['atm_iv_pct']:.1f}%`, VRP `{tf_selected['vrp_pts']:+.1f}`, BP `~${tf_deployed_bp_usd:,.0f}` inside `${tf_alloc_usd:,.0f}` cash sleeve)"
         if tf_selected and tf_selected["verdict"] in ("ENTER_PRIMARY", "ENTER_ALTERNATIVE")
         else "STAND DOWN / CAUTION on TimeFlies"
     )
@@ -299,6 +311,9 @@ def run_barbell_advisor(
             "total_account_usd": round(bcfg.total_account, 2),
             "timeflies_sleeve_usd": round(bcfg.timeflies_capital, 2),
             "timeflies_sleeve_pct": round(bcfg.timeflies_capital / bcfg.total_account * 100.0, 1),
+            "timeflies_target_bp_usd": round(bcfg.timeflies_target_bp, 2),
+            "tf_deployed_bp_usd": round(tf_deployed_bp_usd, 2),
+            "tf_cash_buffer_usd": round(tf_cash_buffer_usd, 2),
             "jdb_sleeve_usd": round(bcfg.jdb_capital, 2),
             "jdb_sleeve_pct": round(bcfg.jdb_capital / bcfg.total_account * 100.0, 1),
             "tf_selected_symbol": tf_selected["symbol"] if tf_selected else None,
@@ -343,15 +358,15 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     lines: list[str] = [
         f"# Unified EU Options Barbell Action Plan — `{report['as_of']}`",
         "",
-        f"*Generated: `{report['generated_at']}` | Total Account: `${cap['total_account_usd']:,.0f}` = **`${cap['timeflies_sleeve_usd']:,.0f}` (`{cap['timeflies_sleeve_pct']:.0f}%`) Simon Black TimeFlies** + **`${cap['jdb_sleeve_usd']:,.0f}` (`{cap['jdb_sleeve_pct']:.0f}%`) JDB EU Option Spreads***",
+        f"*Generated: `{report['generated_at']}` | Total Account: `${cap['total_account_usd']:,.0f}` = **`${cap['timeflies_sleeve_usd']:,.0f}` (`{cap['timeflies_sleeve_pct']:.0f}%`) Simon Black TimeFlies Cash Sleeve** (`~${cap['tf_deployed_bp_usd']:,.0f}` deployed Buying Power + `~${cap['tf_cash_buffer_usd']:,.0f}` cash buffer) + **`${cap['jdb_sleeve_usd']:,.0f}` (`{cap['jdb_sleeve_pct']:.0f}%`) JDB EU Option Spreads***",
         "",
         "## 1. Capital Split & Unified Risk Budget",
         "",
-        "| Sleeve | Strategy Role | Allocated Capital | Share | Risk per Trade / Stop | Profit Target / Payoff | Max Sleeve Risk |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |",
-        f"| **Sleeve 1** | **Simon Black TimeFlies (`{cap['tf_selected_symbol']}`)** — Weekly Theta Income | **`${cap['timeflies_sleeve_usd']:,.0f}`** | `{cap['timeflies_sleeve_pct']:.0f}%` | `-${cap['tf_weekly_hard_stop_usd']:,.0f}` (`-18%` stop) | `+${cap['tf_weekly_target_usd']:,.0f}` (`+10%`/wk) | `${cap['tf_weekly_hard_stop_usd']:,.0f}` (`{cap['tf_weekly_hard_stop_usd']/cap['total_account_usd']*100:.1f}%` acct) |",
-        f"| **Sleeve 2** | **JDB (`@JDB_trading`)** — EU Vertical Option Spreads | **`${cap['jdb_sleeve_usd']:,.0f}`** | `{cap['jdb_sleeve_pct']:.0f}%` | `1R = ${cap['jdb_1r_usd']:,.0f}` (`{cap['jdb_1r_pct_of_total']:.2f}%` acct) | `3x–9x` Bear Put / Bull Call Spreads | `${cap['jdb_max_open_risk_usd']:,.0f}` (`10%` of sleeve) |",
-        f"| **TOTAL** | **Combined EU Barbell (No Short Stock Needed)** | **`${cap['total_account_usd']:,.0f}`** | **`100%`** | — | Uncorrelated Weekly + Swing | **`${cap['combined_max_risk_usd']:,.0f}`** (`{cap['combined_max_risk_pct_of_total']:.1f}%` acct) |",
+        "| Sleeve | Strategy Role | Cash Sleeve Reserved | Deployed Buying Power | Cash Buffer | Risk / Stop | Target / Payoff | Max Sleeve Risk |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        f"| **Sleeve 1** | **Simon Black TimeFlies (`{cap['tf_selected_symbol']}`)** — Weekly Theta | **`${cap['timeflies_sleeve_usd']:,.0f}`** (`{cap['timeflies_sleeve_pct']:.0f}%`) | **`~${cap['tf_deployed_bp_usd']:,.0f}`** (`{cap['tf_deployed_bp_usd']/cap['total_account_usd']*100:.1f}%` acct) | `${cap['tf_cash_buffer_usd']:,.0f}` | `-${cap['tf_weekly_hard_stop_usd']:,.0f}` (`-18%` BP) | `+${cap['tf_weekly_target_usd']:,.0f}` (`+10%` BP/wk) | `${cap['tf_weekly_hard_stop_usd']:,.0f}` (`{cap['tf_weekly_hard_stop_usd']/cap['total_account_usd']*100:.1f}%` acct) |",
+        f"| **Sleeve 2** | **JDB (`@JDB_trading`)** — EU Vertical Spreads | **`${cap['jdb_sleeve_usd']:,.0f}`** (`{cap['jdb_sleeve_pct']:.0f}%`) | up to `${cap['jdb_max_open_risk_usd']:,.0f}` | `${cap['jdb_sleeve_usd'] - cap['jdb_max_open_risk_usd']:,.0f}` | `1R = ${cap['jdb_1r_usd']:,.0f}` (`{cap['jdb_1r_pct_of_total']:.2f}%` acct) | `3x–9x` Spreads | `${cap['jdb_max_open_risk_usd']:,.0f}` (`10%` sleeve) |",
+        f"| **TOTAL** | **Combined EU Barbell (No Short Stock)** | **`${cap['total_account_usd']:,.0f}`** (`100%`) | `~${cap['tf_deployed_bp_usd'] + cap['jdb_max_open_risk_usd']:,.0f}` max | `~${cap['total_account_usd'] - cap['tf_deployed_bp_usd'] - cap['jdb_max_open_risk_usd']:,.0f}` | — | Uncorrelated | **`${cap['combined_max_risk_usd']:,.0f}`** (`{cap['combined_max_risk_pct_of_total']:.1f}%` acct) |",
         "",
         "## 2. Combined Macro Trend & Volatility Posture",
         "",
@@ -376,18 +391,18 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         ])
 
     # Sleeve 1 — TimeFlies Ticket
-    lines.extend(["", f"## 4. Sleeve 1 (`${cap['timeflies_sleeve_usd']:,.0f}`) — Simon Black TimeFlies This Week", ""])
+    lines.extend(["", f"## 4. Sleeve 1 (`${cap['timeflies_sleeve_usd']:,.0f}` Cash Sleeve → `~${cap['timeflies_target_bp_usd']:,.0f}` Target Buying Power) — Simon Black TimeFlies", ""])
     lines.extend([
-        "| Score | Verdict | Symbol | Fits `$3k` Sleeve? | Spot | ATM IV (Cap) | VRP | Cost Drag | Lots / Alloc |",
+        "| Score | Verdict | Symbol | Fits `~$1k` BP / `$3k` Sleeve? | Spot | ATM IV (Cap) | VRP | Lots / Deployed BP | Cash Buffer |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for c in s1["all_candidates"]:
         t = c["ticket"]
-        fits = "YES" if t["fits_30pct_guardrail"] else f"NO (needs `${t['lot_capital_usd']:,.0f}`)"
+        fits = "YES" if t["fits_30pct_guardrail"] else f"NO (1-lot BP `${t['bpr_per_lot_usd']:,.0f}`)"
         lines.append(
             f"| **{c['score']}** | `{c['verdict']}` | **`{c['symbol']}`** | {fits} | `{c['spot']}` | "
             f"`{c['atm_iv_pct']:.1f}%` (`<={c['max_iv_cap_pct']:.0f}%`) | `{c['vrp_pts']:+.1f}` | "
-            f"`{t['roundtrip_cost_drag_pct_of_target']:.1f}%` | `{t['recommended_lots']}x` (`${t['allocated_capital_usd']:,.0f}`) |"
+            f"`{t['recommended_lots']}x` (`~${t['deployed_buying_power_usd']:,.0f}` BP) | `${t['cash_buffer_usd']:,.0f}` |"
         )
 
     sel = s1["selected_candidate"]
@@ -397,16 +412,22 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         be = t["est_2dte_breakevens"]
         ca = t["combo_a_put_diagonal"]
         cb = t["combo_b_call_bwb"]
+        if sel["symbol"] == "^RUT":
+            eu_note = "On `^RUT`, prefer `10`-pt round strikes (`2570`/`2580`) and uniform PM-settled `RUTW` contracts on 3rd-Friday OPEX; walk mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`)."
+        elif sel["symbol"] == "XSP":
+            eu_note = "`XSP` (Mini-SPX) is cash-settled European-style (no assignment, no PRIIPs block) and keeps BP strictly `<= $1,000` inside your `$3,000` cash sleeve (`$2,377` buffer); use tight mid-price combo limits (`<= $4`/side) or pass `--timeflies-bp 1700` to run `1x ^RUT` inside the same `$3,000` cash sleeve."
+        else:
+            eu_note = f"Enter `{sel['symbol']}` via mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`) and verify all legs share uniform PM-settled weekly expirations."
         lines.extend([
             "",
-            f"### Active TimeFlies Ticket: **`{sel['symbol']}`** (`{sel['verdict']}`, `{t['recommended_lots']}x` lot = `${t['allocated_capital_usd']:,.0f}`)",
+            f"### Active TimeFlies Ticket: **`{sel['symbol']}`** (`{sel['verdict']}`, `{t['recommended_lots']}x` lot → `~${t['deployed_buying_power_usd']:,.0f}` Buying Power backed by `${cap['timeflies_sleeve_usd']:,.0f}` cash sleeve)",
             "",
             f"- **Expirations:** Front **`{t['front_expiry']}`** (`{t['front_dte']} DTE`) | Back **`{t['back_expiry']}`** (`{t['back_dte']} DTE`; use holiday-adjusted Thursday `Dec 24` if Friday is a holiday!) | **Hard Exit:** **`{t['hard_exit_date']}`** (`2 DTE`)",
-            f"- **Targets:** Profit Target **`+${t['profit_target_usd']:,.0f}`** (`+10%`) | Hard Stop **`-${abs(t['stop_loss_usd']):,.0f}`** (`-18%`) | Max Combo Slip: `<= ${t['max_combo_slip_budget_per_side_usd']:.0f}`/side",
+            f"- **Buying Power & Targets:** Deployed BP **`~${t['deployed_buying_power_usd']:,.0f}`** (`${t['cash_buffer_usd']:,.0f}` cash buffer held for adjustments) | Profit Target **`+${t['profit_target_usd']:,.0f}`** (`+10%` of BP / `+{t['profit_target_usd']/cap['timeflies_sleeve_usd']*100:.1f}%` of `$3k` sleeve) | Hard Stop **`-${abs(t['stop_loss_usd']):,.0f}`** (`-18%` of BP / `-{abs(t['stop_loss_usd'])/cap['total_account_usd']*100:.2f}%` of total account)",
             f"- **Combo A (Put Diagonal):** `{ca['legs']}` — Est Mid `~${ca['est_mid_per_share']}` **{ca['side']}**",
             f"- **Combo B (Call BWB):** `{cb['legs']}` — Est Mid `~${cb['est_mid_per_share']}` **{cb['side']}**",
             f"- **Net Entry & Greeks:** `~${t['net_debit_per_lot_usd']:+,.0f}`/lot | `Delta {g['delta']:+.1f}` · `Theta +${g['theta_per_day_usd']:.1f}/day` · `Vega +${g['vega_per_1pct_iv_usd']:.1f}/1%IV` | **2-DTE Breakevens:** `{be['downside']}` (`{be['downside_pct']}%`) to `{be['upside']}` (`+{be['upside_pct']}%`)",
-            "- **EU Execution Note (Validation 5):** On `^RUT`, prefer `10`-pt round strikes (`2570`/`2580`) and uniform PM-settled `RUTW` contracts on 3rd-Friday OPEX; walk mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`).",
+            f"- **EU Execution Note (Validation 5):** {eu_note}",
             "",
             "| Spot Move | Spot @ 2 DTE | Assumed IV | Est Net PnL / Lot | Est ROC |",
             "| :---: | :---: | :---: | :---: | :---: |",
@@ -497,8 +518,8 @@ def print_terminal_summary(report: dict[str, Any]) -> None:
     s2 = report["sleeve2_jdb"]
 
     print(f"\n==================== UNIFIED EU BARBELL ADVISOR ({report['as_of']}) ====================")
-    print(f"Capital Split : Total=${cap['total_account_usd']:,.0f} -> TimeFlies=${cap['timeflies_sleeve_usd']:,.0f} ({cap['timeflies_sleeve_pct']:.0f}%) | JDB=${cap['jdb_sleeve_usd']:,.0f} ({cap['jdb_sleeve_pct']:.0f}%, 1R=${cap['jdb_1r_usd']:,.0f})")
-    print(f"Risk Budget   : TF Stop=-${cap['tf_weekly_hard_stop_usd']:,.0f} | JDB Max Open=${cap['jdb_max_open_risk_usd']:,.0f} | Combined Max=${cap['combined_max_risk_usd']:,.0f} ({cap['combined_max_risk_pct_of_total']:.1f}%)")
+    print(f"Capital Split : Total=${cap['total_account_usd']:,.0f} -> TimeFlies Cash Sleeve=${cap['timeflies_sleeve_usd']:,.0f} (Deployed BP~${cap['tf_deployed_bp_usd']:,.0f} + Buffer=${cap['tf_cash_buffer_usd']:,.0f}) | JDB=${cap['jdb_sleeve_usd']:,.0f} (1R=${cap['jdb_1r_usd']:,.0f})")
+    print(f"Risk Budget   : TF Stop=-${cap['tf_weekly_hard_stop_usd']:,.0f} (-18% BP) | JDB Max Open=${cap['jdb_max_open_risk_usd']:,.0f} | Combined Max=${cap['combined_max_risk_usd']:,.0f} ({cap['combined_max_risk_pct_of_total']:.1f}%)")
     print(f"Posture       : TF -> {pos['timeflies_vol_verdict']}")
     print(f"              : JDB -> {pos['jdb_macro_verdict']}")
 
@@ -513,10 +534,10 @@ def print_terminal_summary(report: dict[str, Any]) -> None:
     sel = s1["selected_candidate"]
     if sel:
         t = sel["ticket"]
-        print(f"\n[SLEEVE 1 — TIMEFLIES ${cap['timeflies_sleeve_usd']:,.0f}] {sel['symbol']} ({sel['verdict']}, {t['recommended_lots']}x lot, Front={t['front_expiry']} / Back={t['back_expiry']})")
+        print(f"\n[SLEEVE 1 — TIMEFLIES ${cap['timeflies_sleeve_usd']:,.0f} CASH -> ~${t['deployed_buying_power_usd']:,.0f} BP] {sel['symbol']} ({sel['verdict']}, {t['recommended_lots']}x lot, Front={t['front_expiry']} / Back={t['back_expiry']})")
         print(f"  Combo A: {t['combo_a_put_diagonal']['legs']} (~${t['combo_a_put_diagonal']['est_mid_per_share']} {t['combo_a_put_diagonal']['side']})")
         print(f"  Combo B: {t['combo_b_call_bwb']['legs']} (~${t['combo_b_call_bwb']['est_mid_per_share']} {t['combo_b_call_bwb']['side']})")
-        print(f"  Targets: TP=+${t['profit_target_usd']:,.0f} | SL=${t['stop_loss_usd']:,.0f} | Hard Exit={t['hard_exit_date']} (2 DTE)")
+        print(f"  Targets: TP=+${t['profit_target_usd']:,.0f} (+10% BP) | SL=${t['stop_loss_usd']:,.0f} (-18% BP) | Buffer=${t['cash_buffer_usd']:,.0f} | Hard Exit={t['hard_exit_date']} (2 DTE)")
 
     print(f"\n[SLEEVE 2 — JDB EU SPREADS ${cap['jdb_sleeve_usd']:,.0f}, 1R=${cap['jdb_1r_usd']:,.0f}]")
     print(f"  Tier 1 Actionable ({len(s2['tier1_actionable_picks'])}):")
@@ -537,7 +558,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Unified EU Barbell Advisor (Simon Black TimeFlies + JDB EU Spreads)")
     parser.add_argument("--demo", action="store_true", help="Run offline synthetic demo")
     parser.add_argument("--account", type=float, default=20_000.0, help="Total portfolio equity in USD (default: 20000)")
-    parser.add_argument("--timeflies-capital", type=float, default=3_000.0, help="Capital allocated to Simon Black TimeFlies (default: 3000)")
+    parser.add_argument("--timeflies-capital", type=float, default=3_000.0, help="Cash sleeve reserved for Simon Black TimeFlies (default: 3000)")
+    parser.add_argument("--timeflies-bp", type=float, default=1_000.0, help="Target deployed Buying Power per TimeFlies position inside cash sleeve (default: 1000)")
     parser.add_argument("--jdb-risk", type=float, default=0.03, help="JDB risk per trade as fraction of JDB sleeve (default: 0.03)")
     parser.add_argument("--jdb-watchlist", type=Path, default=Path("data/jdb_watchlist.json"))
     parser.add_argument("--tf-symbols", type=str, default=",".join(DEFAULT_CANDIDATES))
@@ -551,6 +573,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     bcfg = BarbellConfig(
         total_account=args.account,
         timeflies_capital=args.timeflies_capital,
+        timeflies_target_bp=args.timeflies_bp,
         jdb_risk_pct_of_sleeve=args.jdb_risk,
     )
 

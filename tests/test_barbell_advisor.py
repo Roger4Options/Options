@@ -35,16 +35,20 @@ class TestBarbellAdvisor(unittest.TestCase):
 
         self.assertEqual(cap["total_account_usd"], 20_000.0)
         self.assertEqual(cap["timeflies_sleeve_usd"], 3_000.0)
+        self.assertEqual(cap["timeflies_target_bp_usd"], 1_000.0)
         self.assertEqual(cap["jdb_sleeve_usd"], 17_000.0)
         self.assertEqual(cap["jdb_1r_usd"], 510.0)
-        # ^RUT fits $3k sleeve while ^GSPC ($6k) does not
+        # ^RUT fits ~$1k BP inside $3k cash sleeve with ~2k cash buffer
         self.assertEqual(cap["tf_selected_symbol"], "^RUT")
-        self.assertEqual(cap["tf_active_alloc_usd"], 3_000.0)
+        self.assertGreater(cap["tf_deployed_bp_usd"], 500.0)
+        self.assertLessEqual(cap["tf_deployed_bp_usd"], 1_300.0)
+        self.assertGreater(cap["tf_cash_buffer_usd"], 1_500.0)
         self.assertIsNotNone(report["barbell_backtest"])
 
         md = render_markdown_report(report)
         self.assertIn("Unified EU Options Barbell Action Plan", md)
-        self.assertIn("Sleeve 1 (`$3,000`)", md)
+        self.assertIn("Cash Sleeve", md)
+        self.assertIn("Deployed Buying Power", md)
         self.assertIn("Sleeve 2 (`$17,000`", md)
 
 

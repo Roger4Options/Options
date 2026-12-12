@@ -50,5 +50,7 @@ This guide explains how to read and execute [`docs/timeflies_live_action_plan.md
 
 ## Running Both Strategies Together (`\$20,000` EU Barbell Example)
 
-* **TimeFlies Sleeve (`15%–30%` = `\$3,000–\$6,000`):** `1x` lot `^RUT` (or `1x` `^GSPC` when VRP is positive), earning weekly theta in range-bound/choppy markets.
-* **JDB EU Spreads Sleeve (`1%–2%` risk/trade = `\$200–\$400` per trade):** Directional `Bear Put Spreads` / `Bull Call Spreads` from [`docs/jdb_live_action_plan.md`](./jdb_live_action_plan.md), capturing multi-week trends and crash tails.
+* **TimeFlies Sleeve (`\$3,000` Cash Sleeve → `<= \$1,000` Deployed Buying Power + `~\$2,000` Cash Buffer):** Do **not** deploy all `\$3,000` into Buying Power! Keep `~2/3` of the sleeve in cash as a buffer for adjustments/drawdowns:
+  * Strict `<= \$1,000` BP (`--timeflies-bp 1000`): runs **`1x XSP`** (`~\$623` BP, `\$2,377` cash buffer, `-\$112` stop = `-0.56%` of total equity).
+  * If willing to use `~\$1,680` BP inside the same `\$3,000` cash sleeve (`--timeflies-bp 1700`): runs **`1x ^RUT`** (`~\$1,318` cash buffer, stronger historical VRP & lower fee drag).
+* **JDB EU Spreads Sleeve (Remaining `\$17,000`, `1R = \$510` at `3%`):** Directional `Bear Put Spreads` / `Bull Call Spreads` from [`docs/barbell_live_action_plan.md`](./barbell_live_action_plan.md), capturing multi-week trends and crash tails.

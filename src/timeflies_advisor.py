@@ -60,12 +60,30 @@ DEFAULT_MAX_IV_BY_SYMBOL: dict[str, float] = {
 @dataclasses.dataclass
 class TimeFliesAdvisorConfig:
     account_size: float = 20_000.0
-    max_utilization_pct: float = 0.30           # Validated guardrail: <=30% equity in TimeFlies (avoids 83% compounding DD)
+    max_utilization_pct: float = 0.30           # Max fraction of account reserved as cash sleeve for TimeFlies
+    target_buying_power_usd: Optional[float] = None  # If set (e.g. $1,000), size position BP <= target inside cash sleeve
     min_front_dte: int = 6                      # Minimum calendar days to front Friday expiry
-    profit_target_pct: float = 0.10             # +10% of allocated capital
-    stop_loss_pct: float = 0.18                 # -18% hard stop of allocated capital
+    profit_target_pct: float = 0.10             # +10% of deployed buying power (or lot capital if no target BP)
+    stop_loss_pct: float = 0.18                 # -18% hard stop of deployed buying power
     exit_dte: int = 2                           # Hard gamma exit (Wednesday close before Friday expiry)
     years_backtest: int = 12                    # 12y validated context
+
+
+def compute_position_bpr_per_lot(
+    net_debit_per_lot_usd: float,
+    put_diag_width_pts: float,
+    bwb_broken_excess_pts: float,
+) -> float:
+    """
+    Conservative structural Buying Power Requirement (BPR) per 1-lot for Put Diagonal + Call BWB:
+      Downside max loss = Net Debit + (K_ps - K_pl) * 100
+      Upside max loss   = Net Debit + (w_out - w_in) * 100
+      BPR               = max(Net Debit, Downside BPR, Upside BPR)
+    """
+    debit = max(0.0, net_debit_per_lot_usd)
+    down_bpr = debit + max(0.0, put_diag_width_pts) * 100.0
+    up_bpr = debit + max(0.0, bwb_broken_excess_pts) * 100.0
+    return max(debit, down_bpr, up_bpr)
 
 
 def next_weekly_fridays(as_of: dt.date, min_front_dte: int = 6) -> tuple[dt.date, dt.date]:
@@ -107,11 +125,20 @@ def build_live_friday_ticket(
     step = cfg.strike_step
     k_ps = round_to_step(spot * (1.0 - cfg.put_short_otm_pct), step)
     diag_w = max(step, round_to_step(spot * cfg.put_diag_width_pct, step))
-    k_pl = max(step, round_to_step(k_ps - diag_w, step))
-
     k_c1 = round_to_step(spot * (1.0 + cfg.call_lower_otm_pct), step)
     w_in = max(step, round_to_step(spot * cfg.bwb_inner_width_pct, step))
     w_out = max(step * 2.0, round_to_step(w_in * cfg.bwb_outer_mult, step))
+
+    # If target_buying_power_usd is set (e.g., ~$1,000 BP inside a $3,000 cash sleeve),
+    # tighten wing excess to step size (e.g., 5-pt Put Diag & 10/15-pt Call BWB on RUT) so 1 lot fits ~$1k BP!
+    if acfg.target_buying_power_usd is not None:
+        max_excess_pts = max(step, round_to_step((acfg.target_buying_power_usd * 0.55) / 100.0, step))
+        diag_w = min(diag_w, max_excess_pts)
+        if (w_out - w_in) > max_excess_pts:
+            w_in = max(step, min(w_in, max_excess_pts * 2.0))
+            w_out = round_to_step(w_in + max_excess_pts, step)
+
+    k_pl = max(step, round_to_step(k_ps - diag_w, step))
     k_c2 = round_to_step(k_c1 + w_in, step)
     k_c3 = round_to_step(k_c2 + w_out, step)
 
@@ -139,18 +166,43 @@ def build_live_friday_ticket(
     put_diag_debit_sh = legs[1].entry_price - legs[0].entry_price
     call_bwb_debit_sh = legs[2].entry_price - 2.0 * legs[3].entry_price + legs[4].entry_price
     total_debit_lot_usd = (put_diag_debit_sh + call_bwb_debit_sh) * 100.0
+    bpr_per_lot_usd = compute_position_bpr_per_lot(total_debit_lot_usd, k_ps - k_pl, w_out - w_in)
 
-    # Conservative lot sizing strictly respecting <= max_utilization_pct (default 30%)
-    max_alloc_usd = acfg.account_size * acfg.max_utilization_pct
+    # Capital Sleeve vs. Deployed Buying Power (BPR) Sizing
+    max_sleeve_usd = acfg.account_size * acfg.max_utilization_pct
     lot_cap = profile["allocated_capital_per_lot"]
-    recommended_lots = int(max_alloc_usd // lot_cap)
-    fits_guardrail = recommended_lots >= 1
-    display_lots = max(1, recommended_lots)
-    alloc_usd = display_lots * lot_cap
+    if acfg.target_buying_power_usd is not None:
+        # Target deployed Buying Power (e.g. $1,000 BP inside $3,000 cash sleeve)
+        target_bp = min(acfg.target_buying_power_usd, max_sleeve_usd)
+        # Allow up to 1.25x target_bp for 1-lot index rounding (e.g. $1,100-$1,200 BP on 1x RUT inside $3k cash)
+        if bpr_per_lot_usd <= target_bp * 1.25 and lot_cap <= max_sleeve_usd:
+            recommended_lots = max(1, int(target_bp // bpr_per_lot_usd)) if bpr_per_lot_usd <= target_bp else 1
+            # Never exceed cash sleeve
+            recommended_lots = min(recommended_lots, max(1, int(max_sleeve_usd // max(lot_cap, bpr_per_lot_usd))))
+            fits_guardrail = True
+        else:
+            recommended_lots = 0
+            fits_guardrail = False
+        display_lots = max(1, recommended_lots)
+        deployed_bp_usd = display_lots * bpr_per_lot_usd
+        alloc_usd = max_sleeve_usd if fits_guardrail else max(lot_cap, deployed_bp_usd)
+        cash_buffer_usd = max(0.0, alloc_usd - deployed_bp_usd)
+        # Profit target & hard stop scale to deployed Buying Power (~$1,000) rather than full cash sleeve
+        sizing_basis_usd = deployed_bp_usd
+        tp_per_lot = bpr_per_lot_usd * acfg.profit_target_pct
+    else:
+        recommended_lots = int(max_sleeve_usd // lot_cap)
+        fits_guardrail = recommended_lots >= 1
+        display_lots = max(1, recommended_lots)
+        deployed_bp_usd = display_lots * bpr_per_lot_usd
+        alloc_usd = display_lots * lot_cap
+        cash_buffer_usd = max(0.0, alloc_usd - deployed_bp_usd)
+        sizing_basis_usd = alloc_usd
+        tp_per_lot = lot_cap * acfg.profit_target_pct
+
     util_pct = (alloc_usd / acfg.account_size) * 100.0 if acfg.account_size > 0 else 0.0
 
-    # Round-trip fee + baseline combo slip drag as % of +10% profit target
-    tp_per_lot = lot_cap * acfg.profit_target_pct
+    # Round-trip fee + baseline combo slip drag as % of profit target
     rt_comm_lot = 12 * profile["commission_per_contract"]
     rt_slip_lot = 2.0 * profile["combo_slip_per_side_usd"]
     cost_drag_pct = ((rt_comm_lot + rt_slip_lot) / tp_per_lot * 100.0) if tp_per_lot > 0 else 100.0
@@ -158,10 +210,10 @@ def build_live_friday_ticket(
     # Build 2-DTE Payoff Curve Stress Table (-4% to +4% spot moves with realistic spot-vol response)
     eval_date = front_exp - dt.timedelta(days=acfg.exit_dte)
     curve_rows: list[dict[str, Any]] = []
+    roc_denom = bpr_per_lot_usd if acfg.target_buying_power_usd is not None else lot_cap
     for move_pct in (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0):
         m = move_pct / 100.0
         s_test = spot * (1.0 + m)
-        # Empirical spot-vol beta: down moves lift IV (+2.5x move), up moves trim IV (-1.0x move)
         iv_shock = atm_iv_30d * (1.0 - 2.5 * m) if m < 0 else max(0.08, atm_iv_30d * (1.0 - 1.0 * m))
         val_lot, _ = _value_legs(legs, eval_date, s_test, iv_shock, cfg)
         pnl_lot = val_lot - total_debit_lot_usd - rt_comm_lot - rt_slip_lot
@@ -171,7 +223,7 @@ def build_live_friday_ticket(
                 "spot_at_2dte": round(s_test, 2),
                 "assumed_iv_pct": round(iv_shock * 100.0, 1),
                 "est_pnl_per_lot_usd": round(pnl_lot, 0),
-                "est_roc_pct": round((pnl_lot / lot_cap) * 100.0, 1),
+                "est_roc_pct": round((pnl_lot / roc_denom) * 100.0, 1) if roc_denom > 0 else 0.0,
             }
         )
 
@@ -202,12 +254,15 @@ def build_live_friday_ticket(
         "spot": round(spot, 2),
         "atm_iv_pct": round(atm_iv_30d * 100.0, 2),
         "lot_capital_usd": lot_cap,
+        "bpr_per_lot_usd": round(bpr_per_lot_usd, 2),
+        "deployed_buying_power_usd": round(deployed_bp_usd, 2),
+        "cash_buffer_usd": round(cash_buffer_usd, 2),
         "fits_30pct_guardrail": fits_guardrail,
         "recommended_lots": display_lots,
         "allocated_capital_usd": round(alloc_usd, 2),
         "account_utilization_pct": round(util_pct, 1),
-        "profit_target_usd": round(alloc_usd * acfg.profit_target_pct, 2),
-        "stop_loss_usd": round(-alloc_usd * acfg.stop_loss_pct, 2),
+        "profit_target_usd": round(sizing_basis_usd * acfg.profit_target_pct, 2),
+        "stop_loss_usd": round(-sizing_basis_usd * acfg.stop_loss_pct, 2),
         "max_combo_slip_budget_per_side_usd": profile["combo_slip_per_side_usd"],
         "roundtrip_cost_drag_pct_of_target": round(cost_drag_pct, 1),
         "net_debit_per_lot_usd": round(total_debit_lot_usd, 2),
@@ -312,15 +367,16 @@ def evaluate_candidate(
 
     # 2. Cost-Drag Efficiency (crucial for 6-contract weekly strategy)
     drag = ticket["roundtrip_cost_drag_pct_of_target"]
-    if drag <= 18.0:
+    drag_bpr = ((12 * profile["commission_per_contract"] + 2.0 * profile["combo_slip_per_side_usd"]) / max(1.0, ticket["bpr_per_lot_usd"])) * 100.0
+    if drag_bpr <= 5.5 and drag <= 55.0:
         score += 15
-        reasons.append(f"Low cost drag ({drag:.1f}% of target)")
-    elif drag <= 30.0:
+        reasons.append(f"Efficient cost drag ({drag_bpr:.1f}% of BPR / {drag:.0f}% of TP)")
+    elif drag_bpr <= 8.0:
         score += 4
-        reasons.append(f"Moderate cost drag ({drag:.1f}% of target)")
+        reasons.append(f"Moderate cost drag ({drag_bpr:.1f}% of BPR / {drag:.0f}% of TP)")
     else:
         score -= 30
-        reasons.append(f"HIGH FEE DRAG ({drag:.1f}% of target — avoid)")
+        reasons.append(f"HIGH FEE DRAG ({drag_bpr:.1f}% of BPR — avoid)")
 
     # 3. Volatility Regime & VRP (IV - Realized Vol)
     iv_ok = iv_pct <= max_iv
@@ -360,7 +416,7 @@ def evaluate_candidate(
     score = max(1, min(100, score))
 
     # Action Verdict
-    if drag > 35.0 or (bt_ctx is not None and bt_ctx["profit_factor"] < 1.0):
+    if drag_bpr > 8.5 or (bt_ctx is not None and bt_ctx["profit_factor"] < 1.0):
         verdict = "SKIP_FEE_DRAG"
     elif not iv_ok:
         verdict = "STAND_DOWN_HIGH_IV"

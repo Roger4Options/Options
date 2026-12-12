@@ -1,60 +1,60 @@
 # Unified EU Options Barbell Action Plan — `2026-12-11`
 
-*Generated: `2026-12-12T18:02:56` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies** + **`$17,000` (`85%`) JDB EU Option Spreads***
+*Generated: `2026-12-12T18:18:21` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB EU Option Spreads***
 
 ## 1. Capital Split & Unified Risk Budget
 
-| Sleeve | Strategy Role | Allocated Capital | Share | Risk per Trade / Stop | Profit Target / Payoff | Max Sleeve Risk |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Sleeve 1** | **Simon Black TimeFlies (`^RUT`)** — Weekly Theta Income | **`$3,000`** | `15%` | `-$540` (`-18%` stop) | `+$300` (`+10%`/wk) | `$540` (`2.7%` acct) |
-| **Sleeve 2** | **JDB (`@JDB_trading`)** — EU Vertical Option Spreads | **`$17,000`** | `85%` | `1R = $510` (`2.55%` acct) | `3x–9x` Bear Put / Bull Call Spreads | `$1,700` (`10%` of sleeve) |
-| **TOTAL** | **Combined EU Barbell (No Short Stock Needed)** | **`$20,000`** | **`100%`** | — | Uncorrelated Weekly + Swing | **`$2,240`** (`11.2%` acct) |
+| Sleeve | Strategy Role | Cash Sleeve Reserved | Deployed Buying Power | Cash Buffer | Risk / Stop | Target / Payoff | Max Sleeve Risk |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Sleeve 1** | **Simon Black TimeFlies (`XSP`)** — Weekly Theta | **`$3,000`** (`15%`) | **`~$623`** (`3.1%` acct) | `$2,377` | `-$112` (`-18%` BP) | `+$62` (`+10%` BP/wk) | `$112` (`0.6%` acct) |
+| **Sleeve 2** | **JDB (`@JDB_trading`)** — EU Vertical Spreads | **`$17,000`** (`85%`) | up to `$1,700` | `$15,300` | `1R = $510` (`2.55%` acct) | `3x–9x` Spreads | `$1,700` (`10%` sleeve) |
+| **TOTAL** | **Combined EU Barbell (No Short Stock)** | **`$20,000`** (`100%`) | `~$2,323` max | `~$17,677` | — | Uncorrelated | **`$1,812`** (`9.1%` acct) |
 
 ## 2. Combined Macro Trend & Volatility Posture
 
-- **Sleeve 1 (TimeFlies Vol Posture):** ACTIVE on `^RUT` (ENTER_PRIMARY, IV `29.1%`, VRP `+4.6`)
+- **Sleeve 1 (TimeFlies Vol Posture):** ACTIVE on `XSP` (ENTER_PRIMARY, IV `23.2%`, VRP `-4.6`, BP `~$623` inside `$3,000` cash sleeve)
 - **Sleeve 2 (JDB Trend Posture):** DEFENSIVE / SHORTS ACTIVE (Leader/Index below weekly regime MA — C2/C3-C4 shorts & selective C1/C3 longs active)
 - **50-Ticker Breadth:** `24.0%` > Weekly `EMA20` | `82.0%` > Weekly `MA200` | Semiconductors < Weekly `EMA20`: `10/11`
 
-## 3. Historical Barbell Context (`2015–2026`, Exact `$3,000` `^RUT` + `$17,000` JDB)
+## 3. Historical Barbell Context (`2015–2026`, Exact `$3,000` `XSP` + `$17,000` JDB)
 
 | Component | Start Capital | 12y Net PnL | Win Rate | Profit Factor | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Sleeve 1: `^RUT` TimeFlies (`1x` lot, IV-capped)** | `$3,000` | `$+46,686` | `71.3%` | `1.57` | `512` weekly cycles, AvgROC `+3.04%` |
+| **Sleeve 1: `XSP` TimeFlies (`1x` lot, IV-capped)** | `$3,000` | `$-2,558` | `38.7%` | `0.5` | `225` weekly cycles, AvgROC `-1.14%` |
 | **Sleeve 2: JDB Linear (`MaxCat=2`, `QQQ<EMA20`)** | `$17,000` | `$+79,077` | `41.3%` | `1.66` | `155` trades, AvgR `+0.53R`, DD `44.6%` |
-| **COMBINED BARBELL** | **`$20,000`** | **`$+124,877`** (`+624.4%`) | — | — | **CAGR `+17.94%`** · **Yearly Corr `-0.24`** · **Green Years `8/12`** · Yearly Max DD `18.9%` |
+| **COMBINED BARBELL** | **`$20,000`** | **`$+76,470`** (`+382.4%`) | — | — | **CAGR `+14.01%`** · **Yearly Corr `+0.20`** · **Green Years `7/12`** · Yearly Max DD `28.1%` |
 
-## 4. Sleeve 1 (`$3,000`) — Simon Black TimeFlies This Week
+## 4. Sleeve 1 (`$3,000` Cash Sleeve → `~$1,000` Target Buying Power) — Simon Black TimeFlies
 
-| Score | Verdict | Symbol | Fits `$3k` Sleeve? | Spot | ATM IV (Cap) | VRP | Cost Drag | Lots / Alloc |
+| Score | Verdict | Symbol | Fits `~$1k` BP / `$3k` Sleeve? | Spot | ATM IV (Cap) | VRP | Lots / Deployed BP | Cash Buffer |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **100** | `ENTER_PRIMARY` | **`^RUT`** | YES | `2646.16` | `29.1%` (`<=30%`) | `+4.6` | `17.9%` | `1x` (`$3,000`) |
-| **75** | `TOO_LARGE_FOR_ACCOUNT` | **`^GSPC`** | NO (needs `$6,000`) | `7066.17` | `23.2%` (`<=25%`) | `-4.6` | `10.6%` | `1x` (`$6,000`) |
-| **49** | `CAUTION_WATCH` | **`SPY`** | YES | `705.29` | `23.2%` (`<=25%`) | `-4.4` | `23.0%` | `5x` (`$3,000`) |
-| **35** | `CAUTION_WATCH` | **`XSP`** | YES | `706.62` | `23.2%` (`<=25%`) | `-4.6` | `30.3%` | `5x` (`$3,000`) |
-| **14** | `STAND_DOWN_HIGH_IV` | **`QQQ`** | YES | `640.57` | `31.0%` (`<=30%`) | `-10.8` | `23.0%` | `5x` (`$3,000`) |
-| **5** | `SKIP_FEE_DRAG` | **`IWM`** | YES | `263.25` | `29.1%` (`<=30%`) | `+4.1` | `46.0%` | `10x` (`$3,000`) |
+| **85** | `TOO_LARGE_FOR_ACCOUNT` | **`^RUT`** | NO (1-lot BP `$1,682`) | `2646.16` | `29.1%` (`<=30%`) | `+4.6` | `1x` (`~$1,682` BP) | `$1,318` |
+| **80** | `ENTER_PRIMARY` | **`XSP`** | YES | `706.62` | `23.2%` (`<=25%`) | `-4.6` | `1x` (`~$623` BP) | `$2,377` |
+| **75** | `TOO_LARGE_FOR_ACCOUNT` | **`^GSPC`** | NO (1-lot BP `$3,163`) | `7066.17` | `23.2%` (`<=25%`) | `-4.6` | `1x` (`~$3,163` BP) | `$2,837` |
+| **60** | `ENTER_ALTERNATIVE` | **`SPY`** | YES | `705.29` | `23.2%` (`<=25%`) | `-4.4` | `1x` (`~$618` BP) | `$2,382` |
+| **50** | `SKIP_FEE_DRAG` | **`IWM`** | YES | `263.25` | `29.1%` (`<=30%`) | `+4.1` | `3x` (`~$804` BP) | `$2,196` |
+| **25** | `STAND_DOWN_HIGH_IV` | **`QQQ`** | YES | `640.57` | `31.0%` (`<=30%`) | `-10.8` | `1x` (`~$582` BP) | `$2,418` |
 
-### Active TimeFlies Ticket: **`^RUT`** (`ENTER_PRIMARY`, `1x` lot = `$3,000`)
+### Active TimeFlies Ticket: **`XSP`** (`ENTER_PRIMARY`, `1x` lot → `~$623` Buying Power backed by `$3,000` cash sleeve)
 
 - **Expirations:** Front **`2026-12-18`** (`7 DTE`) | Back **`2026-12-25`** (`14 DTE`; use holiday-adjusted Thursday `Dec 24` if Friday is a holiday!) | **Hard Exit:** **`2026-12-16`** (`2 DTE`)
-- **Targets:** Profit Target **`+$300`** (`+10%`) | Hard Stop **`-$540`** (`-18%`) | Max Combo Slip: `<= $20`/side
-- **Combo A (Put Diagonal):** `-1x 2026-12-18 2585P / +1x 2026-12-25 2575P` — Est Mid `~$11.99` **DEBIT**
-- **Combo B (Call BWB):** `+1x 2660C / -2x 2680C / +1x 2720C (2026-12-18)` — Est Mid `~$4.72` **CREDIT**
-- **Net Entry & Greeks:** `~$+727`/lot | `Delta -8.0` · `Theta +$128.2/day` · `Vega +$42.0/1%IV` | **2-DTE Breakevens:** `2480.77` (`-6.3%`) to `2692.47` (`+1.8%`)
-- **EU Execution Note (Validation 5):** On `^RUT`, prefer `10`-pt round strikes (`2570`/`2580`) and uniform PM-settled `RUTW` contracts on 3rd-Friday OPEX; walk mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`).
+- **Buying Power & Targets:** Deployed BP **`~$623`** (`$2,377` cash buffer held for adjustments) | Profit Target **`+$62`** (`+10%` of BP / `+2.1%` of `$3k` sleeve) | Hard Stop **`-$112`** (`-18%` of BP / `-0.56%` of total account)
+- **Combo A (Put Diagonal):** `-1x 2026-12-18 691P / +1x 2026-12-25 688P` — Est Mid `~$2.21` **DEBIT**
+- **Combo B (Call BWB):** `+1x 710C / -2x 715C / +1x 725C (2026-12-18)` — Est Mid `~$0.97` **CREDIT**
+- **Net Entry & Greeks:** `~$+123`/lot | `Delta -8.4` · `Theta +$28.3/day` · `Vega +$9.4/1%IV` | **2-DTE Breakevens:** `671.29` (`-5.0%`) to `717.22` (`+1.5%`)
+- **EU Execution Note (Validation 5):** `XSP` (Mini-SPX) is cash-settled European-style (no assignment, no PRIIPs block) and keeps BP strictly `<= $1,000` inside your `$3,000` cash sleeve (`$2,377` buffer); use tight mid-price combo limits (`<= $4`/side) or pass `--timeflies-bp 1700` to run `1x ^RUT` inside the same `$3,000` cash sleeve.
 
 | Spot Move | Spot @ 2 DTE | Assumed IV | Est Net PnL / Lot | Est ROC |
 | :---: | :---: | :---: | :---: | :---: |
-| `-4.0%` | `2540.31` | `32.0%` | `$+885` | `+29.5%` |
-| `-3.0%` | `2566.78` | `31.2%` | `$+1,175` | `+39.2%` |
-| `-2.0%` | `2593.24` | `30.5%` | `$+1,317` | `+43.9%` |
-| `-1.0%` | `2619.7` | `29.8%` | `$+1,222` | `+40.7%` |
-| `+0.0%` | `2646.16` | `29.1%` | `$+896` | `+29.9%` |
-| `+1.0%` | `2672.62` | `28.8%` | `$+431` | `+14.4%` |
-| `+2.0%` | `2699.08` | `28.5%` | `$-197` | `-6.6%` |
-| `+3.0%` | `2725.54` | `28.2%` | `$-862` | `-28.7%` |
-| `+4.0%` | `2752.01` | `27.9%` | `$-1,425` | `-47.5%` |
+| `-4.0%` | `678.35` | `25.6%` | `$+105` | `+16.9%` |
+| `-3.0%` | `685.42` | `25.0%` | `$+210` | `+33.8%` |
+| `-2.0%` | `692.48` | `24.4%` | `$+271` | `+43.6%` |
+| `-1.0%` | `699.55` | `23.8%` | `$+262` | `+42.0%` |
+| `+0.0%` | `706.62` | `23.2%` | `$+182` | `+29.2%` |
+| `+1.0%` | `713.68` | `23.0%` | `$+54` | `+8.6%` |
+| `+2.0%` | `720.75` | `22.8%` | `$-124` | `-19.9%` |
+| `+3.0%` | `727.82` | `22.6%` | `$-301` | `-48.3%` |
+| `+4.0%` | `734.88` | `22.3%` | `$-439` | `-70.5%` |
 
 ## 5. Sleeve 2 (`$17,000`, `1R = $510`) — JDB EU Vertical Option Spreads
 
