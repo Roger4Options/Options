@@ -1,0 +1,66 @@
+{
+  "captured_at": "2026-12-12 (Friday 2026-12-11 close)",
+  "source": "Yahoo Finance live option chains (Sep 17, 2027 expiration, 279 DTE)",
+  "setups": [
+    {
+      "ticker": "SPY",
+      "direction": "short",
+      "spot": 705.29,
+      "entry": 734.18,
+      "stop": 752.63,
+      "target": 570.24,
+      "expiry": "2027-09-17",
+      "quotes": [
+        {"strike": 650.0, "bid": 25.15, "ask": 25.33, "iv_pct": 20.32, "open_interest": 4716},
+        {"strike": 610.0, "bid": 17.62, "ask": 17.79, "iv_pct": 22.79, "open_interest": 1160},
+        {"strike": 570.0, "bid": 12.42, "ask": 12.53, "iv_pct": 25.29, "open_interest": 721}
+      ],
+      "notes": "Triggered C2 50% Fib short on 2026-12-04; spot already below entry (puts are pricier now than at 734.18 entry)."
+    },
+    {
+      "ticker": "QQQ",
+      "direction": "short",
+      "spot": 640.57,
+      "entry": 684.54,
+      "stop": 714.99,
+      "target": 508.62,
+      "expiry": "2027-09-17",
+      "quotes": [
+        {"strike": 600.0, "bid": 35.15, "ask": 36.61, "iv_pct": 25.22, "open_interest": 17249},
+        {"strike": 550.0, "bid": 22.40, "ask": 24.13, "iv_pct": 28.32, "open_interest": 7582},
+        {"strike": 510.0, "bid": 15.94, "ask": 16.64, "iv_pct": 30.53, "open_interest": 363}
+      ],
+      "notes": "Armed C2 50% Fib short waiting for rally to 684.54; current quotes priced at spot 640.57 (more expensive than at 684.54)."
+    },
+    {
+      "ticker": "SOXX",
+      "direction": "short",
+      "spot": 133.75,
+      "entry": 168.34,
+      "stop": 187.85,
+      "target": 89.84,
+      "expiry": "2027-09-17",
+      "quotes": [
+        {"strike": 130.0, "bid": 17.70, "ask": 20.60, "iv_pct": 49.05, "open_interest": 2953},
+        {"strike": 110.0, "bid": 10.40, "ask": 11.70, "iv_pct": 51.14, "open_interest": 771},
+        {"strike": 90.0, "bid": 4.90, "ask": 6.50, "iv_pct": 53.86, "open_interest": 84}
+      ],
+      "notes": "Armed C2 waiting for 168.34 bounce; current spot 133.75 has elevated ~50% IV and wide 14% half-spread on 90P."
+    },
+    {
+      "ticker": "GLD",
+      "direction": "short",
+      "spot": 340.79,
+      "entry": 411.83,
+      "stop": 449.88,
+      "target": 282.58,
+      "expiry": "2027-09-17",
+      "quotes": [
+        {"strike": 350.0, "bid": 29.50, "ask": 30.45, "iv_pct": 21.24, "open_interest": 12278},
+        {"strike": 315.0, "bid": 14.85, "ask": 15.35, "iv_pct": 22.97, "open_interest": 222},
+        {"strike": 285.0, "bid": 7.45, "ask": 8.15, "iv_pct": 25.28, "open_interest": 109}
+      ],
+      "notes": "Armed C2 waiting for 411.83 bounce; current 350P is already ITM at spot 340.79."
+    }
+  ]
+}
