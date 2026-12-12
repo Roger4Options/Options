@@ -1,18 +1,22 @@
 # How to Read `jdb_live_action_plan.md` (Operator's Guide)
 
-This guide explains every section, column, number, and decision rule in [`docs/jdb_live_action_plan.md`](./jdb_live_action_plan.md) so you can go from raw scan output to disciplined weekly trade decisions in ~5 minutes.
+This guide explains every section, column, number, and decision rule in [`reports/jdb_live_action_plan.md`](../../reports/jdb_live_action_plan.md) so you can go from raw scan output to disciplined weekly trade decisions in ~5 minutes.
 
 ---
 
 ## Quick 5-Minute Weekly Routine
 
-Run the advisor once per week (Friday after market close or Monday before the open):
+Run the advisor once per week (Friday after market close or Monday before the open) using a preset from [`config/profiles.json`](../../config/profiles.json) or explicit flags:
 
 ```powershell
-python src/jdb_advisor.py --refresh-cache --account 20000 --risk 0.01 --md-out docs/jdb_live_action_plan.md
+# Recommended 1-line profile run (small EU account, BOTH options & CME Micro futures)
+python run.py jdb --profile small_20k --refresh-cache
+
+# Or customize account size, risk, and execution instrument (options | mes | both)
+python run.py jdb --refresh-cache --account 20000 --risk 0.02 --instrument both --md-out reports/jdb_live_action_plan.md
 ```
 
-Then read `jdb_live_action_plan.md` strictly **top to bottom**:
+Then read `reports/jdb_live_action_plan.md` strictly **top to bottom**:
 1. **Header + Section 1 (Macro Regime):** Check whether shorts are allowed (`DEFENSIVE`) or blocked (`BULL TREND`).
 2. **Section 2 (Strategy Context):** Confirm your `--risk` setting produces an acceptable historical `Max DD` and `Worst R`.
 3. **Section 3 (Tier 1 — Actionable Now):** Evaluate freshly triggered trades that are still near entry and not invalidated.
@@ -32,6 +36,7 @@ Example line:
 | **`Account` & `Risk/Trade`** | Defines `1R = Account × Risk/Trade` (e.g., `\$20,000 × 5% = \$1,000`, or `\$20,000 × 1% = \$200`). | Every position size in Sections 3 & 4 is scaled to this exact dollar risk (`1R`). |
 | **Portfolio Open-Risk Cap (`10%` default)** | Limits total simultaneous open risk to `10%` of equity (`--max-open-risk 0.10`). | At **`1%` risk/trade**, you can hold up to **10** concurrent trades. At **`5%` risk/trade**, you can only hold **2** concurrent trades (`2 × 5% = 10%`) — which is why raising `--risk` from `1%` to `5%` cuts backtest trade count and raises `Max DD` (`31%–40%`). |
 | **Notional Cap (`50%` per trade)** | Caps any single linear stock/ETF position at `50%` of account equity (`\$10,000` on a `\$20,000` account) so tight stops never create dangerous margin leverage. | Whenever `Linear Shares` and `Cake Shares` show the **same number** (e.g., `FXI: 317.9 sh` = `\$10,000`), the 50% notional cap is active and your actual linear risk is *smaller* than `1R`. |
+| **`Instrument Mode` (`options` / `mes` / `both`)** | Selects EU execution vehicle: defined-risk **Vertical Option Spreads**, **CME Micro/E-Mini Futures** (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MYM`, `MGC`), or **both** side-by-side. | On small accounts, if `1x` micro stop exceeds `1R` (e.g., `MES` weekly stop `\$2,367 > \$510`), the advisor outputs `0x` and auto-redirects to a vertical option spread. On large accounts (`>= 10` micros), it auto-consolidates into Full E-Minis + micro remainder + 2/3 Cake / 1/3 Cherry options. |
 | **`Sector Cap`** | `Max 2/Category` prevents stacking 6 correlated semiconductor or index bets at once. | Only the top 2 highest-scoring setups per category are promoted; extra setups are deferred. |
 | **`Short Gate`** | `QQQ < Weekly EMA20` (validated causal macro filter). | Blocks all Tier 1 & Tier 2 short proposals whenever `QQQ` is above its Weekly `EMA20`. |
 
@@ -84,7 +89,7 @@ These setups **already triggered** within the last 4 Weekly bars (`W`) or 2 Mont
 | **`Close (vs Entry)`** | Current price and `% drift` from the original signal bar. **Green zone:** within `±3%` of entry (e.g., `FXI -1.0%`). **Caution zone:** `> 4%` past entry in the trade's direction (`SPY -3.9%` short) means part of the move is gone and puts are pricier; **large adverse drift** (`NVDA -16.3%` long) means price dropped close to `Stop` — check sector health before catching a falling knife! |
 | **`Stop` & `Target`** | Hard invalidation level (`Stop`) and primary structural target (`Target`, typically `MA200` for shorts or `2.5×` band expansion for longs). |
 | **`Live R/R`** | Remaining reward-to-risk **at today's close** (`|Target - Close| / |Close - Stop|`). JDB's rule is **`>= 5.0x`**. If `Live R/R` has shrunk below `5.0x` (like `SPY` dropping from `8.89x` to `2.85x`), wait for a pullback closer to the original entry rather than chasing. |
-| **`EU Vertical Option Spread` & `Est Spread R/R & Sizing`** | Defined-risk option spread requiring **zero short stock borrowing** (and avoiding EU PRIIPs US-ETF share restrictions): **Bear Put Spread** (`Buy higher P / Sell lower P`) for shorts, **Bull Call Spread** (`Buy lower C / Sell higher C`) for longs. Shows target strikes (`~180d` default, adjustable via `--spread-dte`), estimated net debit, breakeven price, max `R/R` (`(Width - Debit) / Debit`), and exact contract count (`1 contract = 100 shares`) fitting inside `1R`. |
+| **`EU Vertical Option Spread` / `CME Micro Futures` & `Est R/R & Sizing`** | EU-compliant execution requiring **zero short stock borrowing** (and avoiding EU PRIIPs US-ETF share restrictions): **Bear Put Spread** / **Bull Call Spread** (`~180d`, adjustable via `--spread-dte`) and/or **CME Micro Futures** (`MES`, `MNQ`, `M2K`, `MYM`, `MGC` on supported indices/gold). Automatically blocks oversized futures (`0x MES` when `1x` stop `> 1R`) and scales `>= 10` micros to Full E-Minis on large accounts. |
 | **`History`** | This ticker's own historical JDB record under your current config (`trades` and `AvgR`). Positive `AvgR` means the ticker historically respects JDB patterns cleanly; negative `AvgR` warrants extra caution. |
 | **`Execution Notes` (bullets below table)** | Specific vehicle recommendation (Linear vs. Cake+Cherry vs. Vertical Put Spread) and confluence `Tags`. |
 
@@ -116,9 +121,9 @@ Because 1 US equity/ETF option contract controls **100 shares**, wide spreads on
 2. **Focus on lower-priced liquid ETFs** whose full JDB spreads naturally fit inside `1R` (`IWM`, `EWN`, `EEM`, `FXI`, `EWG`, `XLE`, `TLT`, `UUP`).
 
 ### Critical Option Check Before Executing Any Trade
-Before placing any spread order, plug live broker Bid/Ask quotes into [`src/jdb_options_check.py`](../src/jdb_options_check.py):
+Before placing any spread order, plug live broker Bid/Ask quotes into [`src/options_lab/strategies/jdb/options_check.py`](../../src/options_lab/strategies/jdb/options_check.py) via `run.py`:
 ```powershell
-python src/jdb_options_check.py --json data/live_option_quotes_2026_12_11.json --mode spread --fill ask --risk-usd 1000
+python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask --risk-usd 1000
 ```
 * **Real-market proof (`2026-12-11` Yahoo Finance Sep 2027 quotes):** Switching `SPY` from naked Cake+Cherry puts (`3.19x` FAIL) to a **Bear Put Spread (`Buy 650P / Sell 570P`)** harvested `+4.97` vol pts of put skew on the short leg and lifted real-market R/R to **`5.20x` [PASS]** (debit `\$12.91` → max profit `\$67.09`) with zero short stock.
 * Always use **limit orders near the combo midpoint** (never market orders on multi-leg option spreads).
@@ -156,5 +161,6 @@ Tickers that have **not triggered yet** but are within `2%–5%` of a major stru
 - [ ] **3. Sector Concentration:** Will you have **`<= 2`** active trades in the same `Category` (and no duplicate W+M sizing on the same ticker)?
 - [ ] **4. Total Open Risk:** Including this trade, is total active linear risk `<= 10%` of equity (and is `--risk` sized so you can survive a 5–8 trade losing streak)?
 - [ ] **5. Event / Gap Check:** Any earnings announcement within 5 trading days? If yes (or `Realized Vol > 45%`, e.g., `AMD`, `SOXX`), use **options/spreads only** rather than a linear short stop.
-- [ ] **6. Real Option Quote Verification:** Before buying any Cherry option ladder, plug actual broker Bid/Ask quotes for `K1/K2/K3` into `src/jdb_options_check.py` to confirm `< 5%` half-spread and `>= 5.0x` R/R.
-- [ ] **7. Hard Stop Placed Immediately:** Linear Cake stop-loss goes in at entry (`NO Big Loss`); Cherry options carry **no stop-loss** (premium paid = max loss).
+- [ ] **6. Real Option Quote Verification:** Before buying any Cherry option ladder or vertical spread, plug actual broker Bid/Ask quotes into `python run.py options-check --mode spread --fill ask` to confirm `< 5%` half-spread and clean R/R.
+- [ ] **7. Hard Stop Placed Immediately:** Linear Cake / CME Micro Futures (`MES`/`MNQ`/`M2K`/`MGC`) stop-loss goes in as GTC at entry (`NO Big Loss`); defined-risk vertical spreads & Cherry options carry max loss capped at debit paid.
+- [ ] **8. Log Live Trade:** Record opened trades via `python run.py positions add ...` so next week's Barbell advisor automatically deducts open risk and flags held tickers / saturated sectors.

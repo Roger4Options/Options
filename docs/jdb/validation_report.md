@@ -1,8 +1,8 @@
 # JDB (`@JDB_trading`) — Pre-Live Validation Checklist Report
 
-*Execution Date: `2026-12-12` | Universe: 50-ticker JDB watchlist ([`data/jdb_watchlist.json`](../data/jdb_watchlist.json)) | Live Option Quotes: Yahoo Finance Sep 17, 2027 (279 DTE) chains captured from Friday `2026-12-11` close.*
+*Execution Date: `2026-12-12` | Universe: 50-ticker JDB watchlist ([`config/watchlists/jdb_50.json`](../../config/watchlists/jdb_50.json)) | Live Option Quotes: Yahoo Finance Sep 17, 2027 (279 DTE) chains captured from Friday `2026-12-11` close.*
 
-This report documents the empirical results of running all 5 items from the **Recommended Next Validation Checklist Before Live Use** in [jdb_backtest_results_and_interpretation.md](./jdb_backtest_results_and_interpretation.md).
+This report documents the empirical results of running all 5 items from the **Recommended Next Validation Checklist Before Live Use** in [backtest_results_and_interpretation.md](./backtest_results_and_interpretation.md).
 
 ---
 
@@ -18,12 +18,12 @@ This report documents the empirical results of running all 5 items from the **Re
 
 ### Recommended Baseline Configuration for Live Paper/Production Tracking
 ```powershell
-python src/jdb_portfolio.py \
-  --watchlist data/jdb_watchlist.json \
-  --timeframe W --years 15 \
-  --max-per-category 2 \
-  --short-regime-ticker QQQ --short-regime-ma EMA20 \
-  --opt-spread 0.15 --iv-mult 1.15 \
+$env:PYTHONPATH="src"; python -m options_lab.strategies.jdb.portfolio `
+  --watchlist config/watchlists/jdb_50.json `
+  --timeframe W --years 15 `
+  --max-per-category 2 `
+  --short-regime-ticker QQQ --short-regime-ma EMA20 `
+  --opt-spread 0.15 --iv-mult 1.15 `
   --compare --scan-latest
 ```
 
@@ -105,7 +105,7 @@ Strictly causal gate: allow new short entries on week `d` **only if** the leader
 
 ## Validation 5: Real Live Option Chain Audit (`Sep 17, 2027`, 279 DTE, Ask Fills)
 
-Audited via [`src/jdb_options_check.py`](../src/jdb_options_check.py) against live Yahoo Finance Put quotes saved in [`data/live_option_quotes_2026_12_11.json`](../data/live_option_quotes_2026_12_11.json) using JDB's **equal-contract (`1:1:1`) hand-off sizing**:
+Audited via [`src/options_lab/strategies/jdb/options_check.py`](../../src/options_lab/strategies/jdb/options_check.py) (`python run.py options-check`) against live Yahoo Finance Put quotes saved in [`data/quotes/live_option_quotes_2026_12_11.json`](../../data/quotes/live_option_quotes_2026_12_11.json) using JDB's **equal-contract (`1:1:1`) hand-off sizing**:
 
 | Ticker | Spot → Entry / SL / MA200 | Strikes `K1 / K2 / K3` | Ask Prices | Max Half-Spread | IV Skew (`K1 → K3`) | Option Multiples (`K1@K2`, `K2@K3`) | Linear R/R | Cake+Cherry Intrinsic R/R @ `K3` |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

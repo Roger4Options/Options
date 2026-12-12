@@ -2,7 +2,7 @@
 
 *Execution Date: `2026-12-12` | Historical Data: 12 years (`2014-12-03` → `2026-12-11`, `3,024` trading days, real `^RVX` / `^VIX` series) | Live Chain Audit: Yahoo Finance `^SPX` & `^RUT` (`Dec 18` & `Dec 24, 2026` expirations).*
 
-This report documents the empirical results of a 5-point pre-live validation suite on Simon Black's 5-leg **TimeFlies** strategy (`src/timeflies_backtest.py` and `src/timeflies_advisor.py`) for a `\$20,000` European options account.
+This report documents the empirical results of a 5-point pre-live validation suite on Simon Black's 5-leg **TimeFlies** strategy (`options_lab.strategies.timeflies.backtest` and `options_lab.strategies.timeflies.advisor`) for a `\$20,000` European options account.
 
 ---
 
@@ -114,7 +114,7 @@ Combining **JDB (`2%` Linear, `MaxCat=2`, `QQQ < Weekly EMA20`)** with **1 Fixed
 
 ## Validation 5: Real Live Option Chain Audit (`^SPX` & `^RUT`, `2026-12-11` Close)
 
-Captured live from Yahoo Finance into [`data/live_timeflies_quotes_2026_12_11.json`](../data/live_timeflies_quotes_2026_12_11.json) for **Dec 18, 2026** (Front) and **Dec 24, 2026** (Christmas-adjusted Back):
+Captured live from Yahoo Finance into [`data/quotes/live_timeflies_quotes_2026_12_11.json`](../../data/quotes/live_timeflies_quotes_2026_12_11.json) for **Dec 18, 2026** (Front) and **Dec 24, 2026** (Christmas-adjusted Back):
 
 | Metric | `^SPX` (`Spot 7,066.17`) | `^RUT` (`Spot 2,646.16`) |
 | :--- | :--- | :--- |

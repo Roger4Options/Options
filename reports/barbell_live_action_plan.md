@@ -1,6 +1,6 @@
 # Unified EU Options Barbell Action Plan — `2026-12-11`
 
-*Generated: `2026-12-12T18:57:27` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
+*Generated: `2026-12-12T19:02:31` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
 
 > **Account-Tier Execution Guidance:** SMALL ($10k-$35k: prioritize EU vertical spreads; use MES/M2K only when 1x stop <= 1R)
 
@@ -103,6 +103,6 @@
 ## 6. Unified Weekly Execution Cadence (EU Trader)
 
 1. **Thursday Late Session (`20:00–21:45 CET`) — Sleeve 1 (TimeFlies):** Check `RVX <= 30%`, verify the 5-leg curve in OptionStrat/IBKR, and enter Combo A + Combo B as mid-price limit orders (`~$623` BP inside `$3,000` cash sleeve). Set `+10%` TP, `-18%` SL alert, and Wednesday `2 DTE` exit alarm.
-2. **Friday Close / Monday Open — Sleeve 2 (JDB `BOTH` mode):** Refresh `barbell_advisor.py`, execute any clean Tier 1 setups fitting `1R = $510` (use CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` only when `1x` micro stop `<= 1R` and margin `<= 30%` sleeve; otherwise use EU Vertical Option Spreads), and place resting alerts/limits at Tier 2 `50% Limit` levels.
-3. **Before Every JDB Order:** For options, verify live broker Bid/Ask with `python src/jdb_options_check.py --mode spread --fill ask` (never pay >5% half-spread). For CME Micro/E-Mini futures (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MGC`), always attach a hard GTC stop-loss order at the `69.44%` invalidation level.
+2. **Friday Close / Monday Open — Sleeve 2 (JDB `BOTH` mode):** Refresh via `python run.py barbell --refresh-cache`, execute any clean Tier 1 setups fitting `1R = $510` (use CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` only when `1x` micro stop `<= 1R` and margin `<= 30%` sleeve; otherwise use EU Vertical Option Spreads), and place resting alerts/limits at Tier 2 `50% Limit` levels.
+3. **Before Every JDB Order:** For options, verify live broker Bid/Ask with `python run.py options-check --mode spread --fill ask` (never pay >5% half-spread). For CME Micro/E-Mini futures (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MGC`), always attach a hard GTC stop-loss order at the `69.44%` invalidation level.
 4. **Portfolio Risk Guardrails:** Never exceed `Max 2/Category` on JDB, keep JDB open risk `<= $1,700` (`10%` of JDB sleeve), and keep TimeFlies cash sleeve strictly capped at `$3,000`.

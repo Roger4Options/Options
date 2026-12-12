@@ -1,6 +1,6 @@
 # Simon Black "TimeFlies" — Quantitative & Backtesting Specification
 
-This specification formalizes Simon Black's 5-leg **TimeFlies** spread (documented in [timeflies_strategy_report.md](./timeflies_strategy_report.md)) into a causal, daily mark-to-market options backtester implemented in [`src/timeflies_backtest.py`](../src/timeflies_backtest.py).
+This specification formalizes Simon Black's 5-leg **TimeFlies** spread (documented in [strategy_report.md](./strategy_report.md)) into a causal, daily mark-to-market options backtester implemented in [`src/options_lab/strategies/timeflies/backtest.py`](../../src/options_lab/strategies/timeflies/backtest.py).
 
 ---
 

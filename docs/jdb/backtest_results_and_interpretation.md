@@ -3,9 +3,9 @@
 This document explains **what the backtest numbers actually mean**, **why each component behaves the way it does across market regimes**, **how to read every metric and live scanner output**, and **which modeling caveats and biases you must account for** before risking real capital.
 
 *Companion documents:*
-* Strategy research & 10 assumptions: [jdb_trading_strategy_report.md](./jdb_trading_strategy_report.md)
-* Formal mathematical rules & state machines: [jdb_quantitative_spec.md](./jdb_quantitative_spec.md)
-* Code: [`src/jdb_backtest.py`](../src/jdb_backtest.py) | [`src/jdb_portfolio.py`](../src/jdb_portfolio.py)
+* Strategy research & 10 assumptions: [strategy_report.md](./strategy_report.md)
+* Formal mathematical rules & state machines: [quantitative_spec.md](./quantitative_spec.md)
+* Code: [`src/options_lab/strategies/jdb/backtest.py`](../../src/options_lab/strategies/jdb/backtest.py) | [`src/options_lab/strategies/jdb/portfolio.py`](../../src/options_lab/strategies/jdb/portfolio.py)
 
 ---
 
@@ -111,7 +111,7 @@ Always treat **`Linear Only` as a conservative lower bound** and **`Cake + Cherr
 ## 3. Critical Backtesting Biases to Watch Out For
 
 1. **Watchlist Survivorship & Hindsight Selection Bias:**
-   * `data/jdb_watchlist.json` was constructed in December 2026 using today's prominent leaders (`NVDA`, `SOXX`, `PLTR`, `LLY`, `MSTR`, `WKL.AS`). Backtesting long setups (`C3_BB_BULL_LONG`) on stocks we *already know* became 10-baggers inflates historical long returns. Conversely, `ARKK` or `WKL.AS` are famous bubble busts that flatter short stats.
+   * `config/watchlists/jdb_50.json` was constructed in December 2026 using today's prominent leaders (`NVDA`, `SOXX`, `PLTR`, `LLY`, `MSTR`, `WKL.AS`). Backtesting long setups (`C3_BB_BULL_LONG`) on stocks we *already know* became 10-baggers inflates historical long returns. Conversely, `ARKK` or `WKL.AS` are famous bubble busts that flatter short stats.
    * **Mitigation:** Test on an objective, historical index-constituent universe (e.g., top-50 Nasdaq-100 / S&P 500 names *as of 2012*) or run walk-forward out-of-sample tests.
 2. **Missing Macro & Margin-Debt Overlay:**
    * JDB does not fire shorts mechanically in every year; he scales short conviction when **Margin Debt peaks** and **bull-market leaders (`$SOXX`, tech, banks) peak first**. Our pure-price backtester omits that macro gate — which is why mechanical shorts bled in `2017` and `2024–2025`.
@@ -143,7 +143,7 @@ Always treat **`Linear Only` as a conservative lower bound** and **`Cake + Cherr
 
 ## 5. Recommended Next Validation Checklist Before Live Use
 
-1. **Test Longer Monthly History:** Run `python src/jdb_portfolio.py --watchlist data/jdb_watchlist.json --timeframe M --years 25 --compare` so Monthly `MA200` warms up and you can compare Monthly vs. Weekly signal quality.
+1. **Test Longer Monthly History:** Run `$env:PYTHONPATH="src"; python -m options_lab.strategies.jdb.portfolio --watchlist config/watchlists/jdb_50.json --timeframe M --years 25 --compare` so Monthly `MA200` warms up and you can compare Monthly vs. Weekly signal quality.
 2. **Stress-Test Option Friction:** Re-run with harsher option haircuts (e.g., increase `option_spread_pct` from `0.05` to `0.15` and remove `low_iv_discount` by setting it to `1.15` for put skew) to see how much of the Cake + Cherry edge survives real-world OTM put pricing.
 3. **Add Sector-Correlation Risk Caps:** Limit simultaneous active risk per category (e.g., max `2` concurrent `Semiconductors_AI` positions) so correlated sector gaps cannot multiply losses.
 4. **Add a Macro / Regime Filter for Shorts:** Gate `C1_MA_BREAK_SHORT`, `C2_FIB50_SHORT`, and `C3_C4_TOP_SHORT` on a broad-market leader or margin-debt regime filter (e.g., only take short signals when `SOXX` or `QQQ` is below its weekly `EMA20`/`EMA50`, or after a FINRA Margin Debt YoY peak) and re-compare `2017` and `2024–2025` drawdowns.

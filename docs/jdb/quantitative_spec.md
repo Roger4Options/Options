@@ -1,6 +1,6 @@
 # JDB (`@JDB_trading`) â€” Quantitative & Backtesting Specification
 
-This specification translates JDB's higher-timeframe contrarian trading system (documented in [jdb_trading_strategy_report.md](./jdb_trading_strategy_report.md)) into deterministic, causal rules suitable for algorithmic scanning and historical backtesting in [`src/jdb_backtest.py`](../src/jdb_backtest.py).
+This specification translates JDB's higher-timeframe contrarian trading system (documented in [strategy_report.md](./strategy_report.md)) into deterministic, causal rules suitable for algorithmic scanning and historical backtesting in [`src/options_lab/strategies/jdb/backtest.py`](../../src/options_lab/strategies/jdb/backtest.py).
 
 ---
 
@@ -157,9 +157,9 @@ Given `Entry (E)` and `Target (G)` (with distance `D = |G - E|`, direction `s âˆ
 
 ---
 
-## 6. Multi-Ticker Portfolio Engine & Risk Controls (`src/jdb_portfolio.py`)
+## 6. Multi-Ticker Portfolio Engine & Risk Controls (`options_lab.strategies.jdb.portfolio`)
 
-To reflect JDB's ~50-ticker watchlist workflow ([`data/jdb_watchlist.json`](../data/jdb_watchlist.json)) without inflating performance via independent per-ticker accounts, [`src/jdb_portfolio.py`](../src/jdb_portfolio.py) runs a **single synchronized calendar-date portfolio simulation**:
+To reflect JDB's ~50-ticker watchlist workflow ([`config/watchlists/jdb_50.json`](../../config/watchlists/jdb_50.json)) without inflating performance via independent per-ticker accounts, [`src/options_lab/strategies/jdb/portfolio.py`](../../src/options_lab/strategies/jdb/portfolio.py) runs a **single synchronized calendar-date portfolio simulation**:
 
 1. **Unified Compounding Equity:** All tickers share one portfolio equity pool `Eq[d]`; position sizes (`RiskBudget = Eq[d] * risk_per_trade`) dynamically scale with live realized portfolio equity.
 2. **Deterministic Signal Ranking:** When multiple tickers trigger valid crossroads on the same higher-timeframe bar date `d`, candidates are sorted by **expected R/R descending** (tie-broken deterministically by ticker & component) so the highest-asymmetry setups receive capital first.

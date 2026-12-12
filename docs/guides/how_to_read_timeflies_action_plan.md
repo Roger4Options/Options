@@ -1,6 +1,6 @@
 # How to Read `timeflies_live_action_plan.md` (Weekly Operator's Guide)
 
-This guide explains how to read and execute [`docs/timeflies_live_action_plan.md`](./timeflies_live_action_plan.md) every Thursday before the U.S. close in ~5 minutes.
+This guide explains how to read and execute [`reports/timeflies_live_action_plan.md`](../../reports/timeflies_live_action_plan.md) every Thursday before the U.S. close in ~5 minutes.
 
 ---
 
@@ -8,7 +8,11 @@ This guide explains how to read and execute [`docs/timeflies_live_action_plan.md
 
 1. **Refresh & generate this week's plan:**
    ```powershell
-   python src/timeflies_advisor.py --account 20000 --max-util 0.30 --refresh-cache --md-out docs/timeflies_live_action_plan.md
+   # Standalone TimeFlies plan via profile (writes reports/timeflies_live_action_plan.md)
+   python run.py timeflies --profile small_20k --refresh-cache
+
+   # Or generate the unified Barbell plan (TimeFlies + JDB together)
+   python run.py barbell --profile small_20k --refresh-cache
    ```
 2. **Check Section 1 (Dashboard):** Look for **`ENTER_PRIMARY`** with positive **`VRP`** (`IV > 20d RVol`) and low **`Cost Drag`** (`<= 20%`). If all candidates show `STAND_DOWN_HIGH_IV`, skip the week.
 3. **Inspect Section 2 (Ticket #1):** Verify the **5 legs** and **2-DTE Payoff Curve** in **OptionStrat** or **IBKR Risk Navigator**.
@@ -51,6 +55,7 @@ This guide explains how to read and execute [`docs/timeflies_live_action_plan.md
 ## Running Both Strategies Together (`\$20,000` EU Barbell Example)
 
 * **TimeFlies Sleeve (`\$3,000` Cash Sleeve → `<= \$1,000` Deployed Buying Power + `~\$2,000` Cash Buffer):** Do **not** deploy all `\$3,000` into Buying Power! Keep `~2/3` of the sleeve in cash as a buffer for adjustments/drawdowns:
-  * Strict `<= \$1,000` BP (`--timeflies-bp 1000`): runs **`1x XSP`** (`~\$623` BP, `\$2,377` cash buffer, `-\$112` stop = `-0.56%` of total equity).
-  * If willing to use `~\$1,680` BP inside the same `\$3,000` cash sleeve (`--timeflies-bp 1700`): runs **`1x ^RUT`** (`~\$1,318` cash buffer, stronger historical VRP & lower fee drag).
-* **JDB EU Spreads Sleeve (Remaining `\$17,000`, `1R = \$510` at `3%`):** Directional `Bear Put Spreads` / `Bull Call Spreads` from [`docs/barbell_live_action_plan.md`](./barbell_live_action_plan.md), capturing multi-week trends and crash tails.
+  * Strict `<= \$1,000` BP (`--profile small_20k` / `--timeflies-bp 1000`): runs **`1x XSP`** (`~\$623` BP, `\$2,377` cash buffer, `-\$112` stop = `-0.56%` of total equity).
+  * If willing to use `~\$1,680` BP inside the same `\$3,000` cash sleeve (`--profile small_20k_rut` / `--timeflies-bp 1700`): runs **`1x ^RUT`** (`~\$1,318` cash buffer, stronger historical VRP & lower fee drag).
+* **JDB Sleeve (Remaining `\$17,000`, `1R = \$510` at `3%`):** Directional EU Vertical Spreads and/or CME Micro Futures (`M2K`/`MES`/`MNQ`/`MGC`) from [`reports/barbell_live_action_plan.md`](../../reports/barbell_live_action_plan.md), capturing multi-week trends and crash tails.
+* **Live Trade Tracking:** Log opened cycles with `python run.py positions add --sleeve timeflies ...` and close them at exit with `python run.py positions close --id ... --pnl ...`.

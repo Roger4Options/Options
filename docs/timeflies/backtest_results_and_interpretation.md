@@ -1,11 +1,11 @@
 # Simon Black "TimeFlies" — Backtest Results & Interpretation Guide
 
-This guide interprets the 12-year (`2014-12-03` → `2026-12-11`, **607 weekly cycles**) empirical backtest of Simon Black's 5-leg **TimeFlies** strategy (`src/timeflies_backtest.py`), driven by **real historical daily `^RVX` / `^VIX` volatility series**, across `^RUT`, `^GSPC` (`SPX`), `XSP`, `IWM`, and `SPY`.
+This guide interprets the 12-year (`2014-12-03` → `2026-12-11`, **607 weekly cycles**) empirical backtest of Simon Black's 5-leg **TimeFlies** strategy (`options_lab.strategies.timeflies.backtest`), driven by **real historical daily `^RVX` / `^VIX` volatility series**, across `^RUT`, `^GSPC` (`SPX`), `XSP`, `IWM`, and `SPY`.
 
 *Companion documents:*
-* Strategy research & assumptions: [timeflies_strategy_report.md](./timeflies_strategy_report.md)
-* Formal mathematical & IV-surface spec: [timeflies_quantitative_spec.md](./timeflies_quantitative_spec.md)
-* Code & tests: [`src/timeflies_backtest.py`](../src/timeflies_backtest.py) | [`tests/test_timeflies_backtest.py`](../tests/test_timeflies_backtest.py)
+* Strategy research & assumptions: [strategy_report.md](./strategy_report.md)
+* Formal mathematical & IV-surface spec: [quantitative_spec.md](./quantitative_spec.md)
+* Code & tests: [`src/options_lab/strategies/timeflies/backtest.py`](../../src/options_lab/strategies/timeflies/backtest.py) | [`tests/test_timeflies_backtest.py`](../../tests/test_timeflies_backtest.py)
 
 ---
 
@@ -72,7 +72,7 @@ A TimeFlies trade uses **6 option contracts across 5 legs = 12 contract fills ro
 
 ## 4. Live TimeFlies Tickets (`as of 2026-12-11` Close)
 
-Generated directly by `python src/timeflies_backtest.py --symbol ^RUT --propose-now`:
+Generated directly by `$env:PYTHONPATH="src"; python -m options_lab.strategies.timeflies.backtest --symbol ^RUT --propose-now`:
 
 ### Flagship Ticket — `^RUT` (1 Lot, `\$3,000` Allocated Capital)
 * **Spot / IV:** `2646.16` | `RVX = 29.06%` *(inside `<= 30%` filter, elevated VRP — strong theta `+\$111/day` and positive vega `+\$39.51/1%IV`)*

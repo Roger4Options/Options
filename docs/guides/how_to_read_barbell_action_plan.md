@@ -59,6 +59,13 @@ This table is your **portfolio risk firewall**. Pay close attention to the disti
 | **`Risk / Stop`** | Exact dollar risk per unit: `-18%` of deployed BP on TimeFlies (`-\$112` on `XSP` = `-0.56%` of total equity) and `1R` per JDB trade (`\$510` = `2.55%` of total equity). | Guarantees **JDB's "No Big Loss"** invariant across the entire portfolio. |
 | **`Max Sleeve Risk`** | Hard worst-case ceiling if every open trade stopped simultaneously (`\$1,812` = `9.1%` of total `\$20,000`). | Keep combined max risk **`<= 10%–12%`** of total account equity. |
 
+### Section 1B — Live Open Positions & Remaining Risk Capacity (`data/positions.json`)
+
+Whenever you have live trades recorded in `data/positions.json` (gitignored personal ledger; see [`config/positions.example.json`](../../config/positions.example.json)), the advisor automatically renders **Section 1B** right below the Capital Split table:
+* **Deducts used risk & BP:** Shows remaining TimeFlies BP target, remaining cash sleeve, and **Remaining JDB Open-Risk Capacity** (`OK`, `NEAR_OR_AT_CAP`, or `OVER_CAP`).
+* **Auto-flags conflicts in Section 5:** Any JDB ticker you already hold is marked **`[ALREADY_HELD]`**, and any setup in a sector already at `2/2` open positions is marked **`[SECTOR_FULL(2/2)]`** so you never accidentally double-size or break sector caps.
+* **Manage via 1-line CLI:** `python run.py positions list` · `python run.py positions add ...` · `python run.py positions close --id <ID> --pnl <USD>`.
+
 ---
 
 ## Section 2 — Combined Macro Trend & Volatility Posture
