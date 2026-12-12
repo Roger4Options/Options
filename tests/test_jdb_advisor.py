@@ -8,7 +8,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from jdb_advisor import (  # noqa: E402
     AdvisorConfig,
     apply_sector_cap_selection,
+    build_futures_proposal,
     build_vertical_spread_proposal,
+    format_execution_cell,
     render_markdown_report,
     run_advisor,
 )
@@ -58,6 +60,55 @@ class TestJDBAdvisor(unittest.TestCase):
         self.assertGreater(bull["est_debit"], 0.0)
         self.assertGreater(bull["est_spread_rr"], 1.0)
         self.assertGreater(bull["breakeven"], bull["long_strike"])
+
+    def test_futures_proposal_small_medium_large_and_unsupported(self) -> None:
+        # 1. Small account ($17k sleeve, 1R = $510) on wide-stop SPY (25 SPY pts = 250 MES pts -> $1,250 risk/MES > $510)
+        acfg_small = AdvisorConfig(account_size=17_000.0, risk_per_trade=0.03, instrument_mode="mes")
+        fp_small = build_futures_proposal("SPY", "short", 680.0, 705.0, 510.0, 17_000.0, 510.0, acfg_small)
+        self.assertTrue(fp_small["supported"])
+        self.assertEqual(fp_small["micro_symbol"], "MES")
+        self.assertEqual(fp_small["micro_contracts"], 0)
+        self.assertFalse(fp_small["fits_1r"])
+        self.assertIn("use EU Option Spread instead", fp_small["summary"])
+
+        # 2. Medium account ($100k sleeve, 1R = $3,000) -> 2x MES fits cleanly + Cake+Cherry note
+        acfg_mid = AdvisorConfig(account_size=100_000.0, risk_per_trade=0.03, instrument_mode="mes")
+        fp_mid = build_futures_proposal("SPY", "short", 680.0, 705.0, 510.0, 100_000.0, 3_000.0, acfg_mid)
+        self.assertTrue(fp_mid["fits_1r"])
+        self.assertEqual(fp_mid["micro_contracts"], 2)
+        self.assertIn("2x MES", fp_mid["summary"])
+        self.assertIn("Cake+Cherry", fp_mid["cake_cherry_note"])
+
+        # 3. Large account ($500k sleeve, 1R = $15,000, 20 SPY pts = 200 MES pts = $1,000/MES -> 15 micros -> 1x ES + 5x MES)
+        acfg_large = AdvisorConfig(account_size=500_000.0, risk_per_trade=0.03, instrument_mode="both")
+        fp_large = build_futures_proposal("SPY", "short", 680.0, 700.0, 510.0, 500_000.0, 15_000.0, acfg_large)
+        self.assertTrue(fp_large["fits_1r"])
+        self.assertEqual(fp_large["micro_contracts"], 15)
+        self.assertIn("1x ES + 5x MES", fp_large["summary"])
+
+        # 4. Unsupported equity ticker (no direct CME Micro) -> clear options fallback
+        fp_nvda = build_futures_proposal("NVDA", "short", 130.0, 145.0, 80.0, 100_000.0, 3_000.0, acfg_mid)
+        self.assertFalse(fp_nvda["supported"])
+        self.assertIn("EU Vertical Option Spread", fp_nvda["summary"])
+
+    def test_format_execution_cell_modes(self) -> None:
+        acfg = AdvisorConfig(account_size=100_000.0, risk_per_trade=0.03)
+        item = {
+            "option_spread": build_vertical_spread_proposal("short", 680.0, 510.0, 0.25, 3_000.0, acfg),
+            "futures_proposal": build_futures_proposal("SPY", "short", 680.0, 705.0, 510.0, 100_000.0, 3_000.0, acfg),
+        }
+        inst_opt, sz_opt = format_execution_cell(item, "options")
+        self.assertIn("Buy 660P / Sell", inst_opt)
+        self.assertNotIn("MES", inst_opt)
+
+        inst_mes, sz_mes = format_execution_cell(item, "mes")
+        self.assertIn("MES", inst_mes)
+        self.assertIn("2x MES", sz_mes)
+
+        inst_both, sz_both = format_execution_cell(item, "both")
+        self.assertIn("MES", inst_both)
+        self.assertIn("Opts:", sz_both)
+        self.assertIn("Fut:", sz_both)
 
 
 if __name__ == "__main__":

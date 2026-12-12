@@ -62,10 +62,145 @@ class AdvisorConfig:
     max_entry_drift_pct: float = 0.08     # Warn/demote if price already moved >8% past trigger toward target
     opt_spread_stress: float = 0.15       # Validated realistic half-spread for stressed CC metrics
     iv_mult_stress: float = 1.15          # Validated realistic put-skew IV multiplier
-    eu_options_only: bool = True          # European trader mode: replace short stock with defined-risk vertical spreads
+    instrument_mode: Literal["options", "mes", "both"] = "options"  # EU options spreads, CME Micro futures (MES/MNQ/M2K), or both
+    eu_options_only: bool = True          # European trader mode: no stock shorting; use vertical spreads or CME Micro futures
     spread_maturity_years: float = 0.5    # Default 6-month (180 DTE) vertical option spread maturity
     spread_half_spread_pct: float = 0.05  # Conservative 5% half-spread slippage per leg on liquid spreads
+    futures_max_margin_pct: float = 0.30  # Max 30% of JDB sleeve allocated to initial/maint margin on any 1 futures trade
     risk_free_rate: float = 0.04
+
+
+# CME Micro & Full E-Mini Futures Mapping (100% EU-tradable LONG & SHORT, zero PRIIPs/short-borrow block)
+CME_FUTURES_SPECS: dict[str, dict[str, Any]] = {
+    "SPY": {
+        "micro": "MES", "full": "ES", "ratio": 10,
+        "price_mult": 10.0, "micro_pt_val": 5.0, "micro_margin": 1500.0,
+        "name": "Micro E-mini S&P 500",
+    },
+    "QQQ": {
+        "micro": "MNQ", "full": "NQ", "ratio": 10,
+        "price_mult": 41.0, "micro_pt_val": 2.0, "micro_margin": 2100.0,
+        "name": "Micro E-mini Nasdaq-100",
+    },
+    "IWM": {
+        "micro": "M2K", "full": "RTY", "ratio": 10,
+        "price_mult": 10.0, "micro_pt_val": 5.0, "micro_margin": 900.0,
+        "name": "Micro E-mini Russell 2000",
+    },
+    "DIA": {
+        "micro": "MYM", "full": "YM", "ratio": 10,
+        "price_mult": 100.0, "micro_pt_val": 0.5, "micro_margin": 1100.0,
+        "name": "Micro E-mini Dow",
+    },
+    "GLD": {
+        "micro": "MGC", "full": "GC", "ratio": 10,
+        "price_mult": 10.8, "micro_pt_val": 10.0, "micro_margin": 1200.0,
+        "name": "Micro Gold",
+    },
+}
+
+
+def build_futures_proposal(
+    ticker: str,
+    direction: Literal["long", "short"],
+    entry_price: float,
+    stop_price: float,
+    target_price: float,
+    account_size: float,
+    risk_usd: float,
+    acfg: AdvisorConfig,
+) -> dict[str, Any]:
+    """
+    Build a comprehensive CME Micro / Full E-Mini Futures proposal (MES/ES, MNQ/NQ, M2K/RTY, MYM, MGC)
+    that adapts automatically to small accounts ($10k-$25k) and larger accounts ($100k-$500k+):
+      - Flags when 1 micro contract stop risk exceeds 1R (small-account protection -> use options spread instead!)
+      - Respects margin cap (<=30% of sleeve)
+      - Auto-scales >=10 micro contracts into Full E-Mini (ES/NQ/RTY) + Micro remainder for large accounts
+      - Shows JDB's 2/3 Futures (Cake) + 1/3 Options (Cherry) split when >=2 micros fit
+    """
+    spec = CME_FUTURES_SPECS.get(ticker.upper())
+    if spec is None:
+        # Provide MES macro-hedge reference for equity tickers without a direct CME Micro contract
+        return {
+            "supported": False,
+            "contract": None,
+            "summary": "No direct CME Micro future -> use EU Vertical Option Spread (or hedge broad beta via MES)",
+        }
+
+    mult = spec["price_mult"]
+    pt_val = spec["micro_pt_val"]
+    margin_1 = spec["micro_margin"]
+    fut_entry = entry_price * mult
+    fut_stop = stop_price * mult
+    fut_target = target_price * mult
+    stop_pts = abs(fut_entry - fut_stop)
+    target_pts = abs(fut_target - fut_entry)
+    if stop_pts <= 0:
+        return {"supported": False, "contract": spec["micro"], "summary": "Invalid stop distance"}
+
+    risk_per_micro = stop_pts * pt_val
+    reward_per_micro = target_pts * pt_val
+    rr = reward_per_micro / risk_per_micro if risk_per_micro > 0 else 0.0
+
+    max_by_risk = int(risk_usd // risk_per_micro)
+    max_by_margin = int((account_size * acfg.futures_max_margin_pct) // margin_1)
+    micros = min(max_by_risk, max_by_margin)
+    notional_1 = fut_entry * pt_val
+
+    # Account-tier auto-formatting (small vs mid vs large accounts)
+    if micros == 0:
+        if max_by_risk == 0:
+            size_label = f"0x {spec['micro']} (1x stop risk ${risk_per_micro:,.0f} > 1R=${risk_usd:,.0f} -> use EU Option Spread instead)"
+        else:
+            size_label = f"0x {spec['micro']} (margin ${margin_1:,.0f} > 30% sleeve cap -> use EU Option Spread)"
+        actual_risk = 0.0
+        actual_margin = 0.0
+        cake_cherry_note = "Insufficient 1R for 1 micro; use defined-risk vertical option spread."
+    else:
+        ratio = spec["ratio"]
+        full_cts = micros // ratio
+        rem_micros = micros % ratio
+        if full_cts >= 1:
+            size_str = f"{full_cts}x {spec['full']}" + (f" + {rem_micros}x {spec['micro']}" if rem_micros else "")
+        else:
+            size_str = f"{micros}x {spec['micro']}"
+        actual_risk = micros * risk_per_micro
+        actual_margin = micros * margin_1
+        margin_pct = (actual_margin / account_size * 100.0) if account_size > 0 else 0.0
+        size_label = f"{size_str} (risk ${actual_risk:,.0f}, margin ${actual_margin:,.0f} = {margin_pct:.1f}% sleeve)"
+
+        # JDB Cake (2/3 futures) + Cherry (1/3 options) split for accounts that fit >=2 micros
+        cake_micros = max(1, int((risk_usd * (2.0 / 3.0)) // risk_per_micro))
+        cake_micros = min(cake_micros, max_by_margin)
+        cherry_usd = max(0.0, risk_usd - cake_micros * risk_per_micro)
+        if micros >= 2 and cherry_usd >= 150.0:
+            cake_cherry_note = f"Cake+Cherry option: {cake_micros}x {spec['micro']} + ${cherry_usd:,.0f} in OTM option spread/ladder"
+        else:
+            cake_cherry_note = f"Pure linear {size_str} (100% risk in futures; add options once 1R allows >=2 micros)"
+
+    action = "BUY" if direction == "long" else "SELL"
+    return {
+        "supported": True,
+        "micro_symbol": spec["micro"],
+        "full_symbol": spec["full"],
+        "contract_name": spec["name"],
+        "action": action,
+        "fut_entry": round(fut_entry, 1),
+        "fut_stop": round(fut_stop, 1),
+        "fut_target": round(fut_target, 1),
+        "stop_pts": round(stop_pts, 1),
+        "risk_per_micro_usd": round(risk_per_micro, 0),
+        "reward_per_micro_usd": round(reward_per_micro, 0),
+        "notional_per_micro_usd": round(notional_1, 0),
+        "margin_per_micro_usd": margin_1,
+        "micro_contracts": micros,
+        "rr": round(rr, 2),
+        "actual_risk_usd": round(actual_risk, 0),
+        "actual_margin_usd": round(actual_margin, 0),
+        "fits_1r": micros >= 1,
+        "summary": f"{action} {size_label} · E~{fut_entry:,.0f} SL~{fut_stop:,.0f} T~{fut_target:,.0f} ({rr:.1f}x)",
+        "cake_cherry_note": cake_cherry_note,
+    }
 
 
 def _round_strike(price: float) -> float:
@@ -400,6 +535,10 @@ def _scan_timeframe(
                     "option_spread": build_vertical_spread_proposal(
                         sig.direction, last_close, sig.target_price, rvol, acfg.account_size * acfg.risk_per_trade, acfg
                     ),
+                    "futures_proposal": build_futures_proposal(
+                        sym, sig.direction, last_close, sig.stop_price, sig.target_price,
+                        acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
+                    ),
                     "execution_guidance": _instrument_guidance(
                         sig.direction, rvol, sig.low_iv_regime, pct_from_entry, acfg.eu_options_only
                     ),
@@ -450,6 +589,10 @@ def _scan_timeframe(
                                 ),
                                 "option_spread": build_vertical_spread_proposal(
                                     "short", entry_50, ma200, rvol, acfg.account_size * acfg.risk_per_trade, acfg
+                                ),
+                                "futures_proposal": build_futures_proposal(
+                                    sym, "short", entry_50, stop_70, ma200,
+                                    acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
                                 ),
                                 "execution_guidance": (
                                     "EU Mode: When price bounces to 50% Entry (low IV), enter Bear Put Debit Spread "
@@ -564,6 +707,18 @@ def scan_possible_setups_now(
                     ref_px,
                     item["target"],
                     rvol_val,
+                    acfg.account_size * acfg.risk_per_trade,
+                    acfg,
+                )
+            if "futures_proposal" not in item:
+                ref_px = item["trigger_level"] if item["status"] in ("NEAR_RR_ARMED_C2", "DEFERRED_BY_SECTOR_CAP") else item["last_close"]
+                item["futures_proposal"] = build_futures_proposal(
+                    item["ticker"],
+                    item["direction"],
+                    ref_px,
+                    item["stop"],
+                    item["target"],
+                    acfg.account_size,
                     acfg.account_size * acfg.risk_per_trade,
                     acfg,
                 )
@@ -915,14 +1070,45 @@ def run_advisor(
     }
 
 
+def format_execution_cell(item: dict[str, Any], mode: Literal["options", "mes", "both"]) -> tuple[str, str]:
+    """Return (instrument_col, sizing_col) formatted cleanly for options, mes, or both."""
+    sp = item.get("option_spread", {})
+    fp = item.get("futures_proposal", {})
+    sp_legs = sp.get("legs_label", "—")
+    sp_meta = f"**`{sp['est_spread_rr']}x`** (debit `~${sp['est_debit']}`, {sp['sizing_note']})" if sp else "—"
+
+    if mode == "options":
+        return f"`{sp_legs}`", sp_meta
+
+    if mode == "mes":
+        if fp.get("supported"):
+            if fp.get("fits_1r"):
+                return f"**CME `{fp['micro_symbol']}`** (`{fp['action']}`)", f"{fp['summary']} · *{fp['cake_cherry_note']}*"
+            # Small account where 1x MES stop > 1R -> show explicit warning + options fallback!
+            return f"`{fp['micro_symbol']}` *(>1R -> Opts)*", f"{fp['summary']} · Fallback: `{sp_legs}` ({sp_meta})"
+        return f"Opts fallback: `{sp_legs}`", f"No CME Micro -> {sp_meta}"
+
+    # mode == "both"
+    if fp.get("supported"):
+        fut_str = f"**`{fp['micro_symbol']}`:** {fp['summary']}"
+        return f"`{sp_legs}` / CME `{fp['micro_symbol']}`", f"Opts: {sp_meta} <br> Fut: {fut_str}"
+    return f"`{sp_legs}` *(Opts only)*", sp_meta
+
+
 def render_markdown_report(report: dict[str, Any]) -> str:
     m = report["macro_regime"]
     cfg = report["config"]
     bt = report["validated_backtest_summary"]
+    inst_mode: Literal["options", "mes", "both"] = cfg.get("instrument_mode", "options")
+    inst_header = {
+        "options": "EU Vertical Option Spread (No Short Stock)",
+        "mes": "CME Micro Futures (MES/MNQ/M2K/MGC -> Opts Fallback)",
+        "both": "EU Options Spread / CME Micro Futures (MES/MNQ/M2K)",
+    }[inst_mode]
     lines: list[str] = [
         f"# JDB (`@JDB_trading`) Live Strategy Action Plan — `{m['as_of']}`",
         "",
-        f"*Generated: `{report['generated_at']}` | Account: `${cfg['account_size']:,.0f}` | Risk/Trade: `{cfg['risk_per_trade']*100:.1f}%` (`${cfg['account_size']*cfg['risk_per_trade']:,.0f}`) | Sector Cap: `Max {cfg['max_per_category']}/Category` | Short Gate: `{m['short_regime_rule']}`*",
+        f"*Generated: `{report['generated_at']}` | Account: `${cfg['account_size']:,.0f}` | Risk/Trade: `{cfg['risk_per_trade']*100:.1f}%` (`${cfg['account_size']*cfg['risk_per_trade']:,.0f}`) | Instrument Mode: **`{inst_mode.upper()}`** | Sector Cap: `Max {cfg['max_per_category']}/Category` | Short Gate: `{m['short_regime_rule']}`*",
         "",
         "## 1. Macro & Leader Regime Dashboard",
         "",
@@ -955,21 +1141,15 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         lines.append("_No freshly triggered setups pass all filters right now._")
     else:
         lines.extend([
-            "| Score | Ticker | Category | TF | Setup | Signal Date | Close (vs Entry) | Stop | Target | Live R/R | EU Vertical Option Spread (No Short Stock) | Est Spread R/R & Sizing | History |",
+            f"| Score | Ticker | Category | TF | Setup | Signal Date | Close (vs Entry) | Stop | Target | Live R/R | {inst_header} | Est R/R & Sizing (`1R`) | History |",
             "| :---: | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- | :--- |",
         ])
         for p in report["tier1_actionable_picks"]:
-            sp = p.get("option_spread", {})
-            sp_legs = sp.get("legs_label", "—")
-            sp_meta = (
-                f"**`{sp['est_spread_rr']}x`** (debit `~${sp['est_debit']}`, BE `{sp['breakeven']}`, {sp['sizing_note']})"
-                if sp
-                else "—"
-            )
+            col_inst, col_sz = format_execution_cell(p, inst_mode)
             lines.append(
                 f"| **{p['score']}** | **`{p['ticker']}`** | {p['category']} | `{p['timeframe']}` | `{p['component']}` ({p['direction'].upper()}) | "
                 f"`{p['signal_date']}` | `{p['last_close']}` (`{p['pct_from_entry']:+.1f}%`) | `{p['stop']}` | `{p['target']}` | "
-                f"**`{p['live_rr_at_close']}x`** | `{sp_legs}` | {sp_meta} | {p['hist_jdb_record']} |"
+                f"**`{p['live_rr_at_close']}x`** | {col_inst} | {col_sz} | {p['hist_jdb_record']} |"
             )
         lines.append("")
         for p in report["tier1_actionable_picks"]:
@@ -980,46 +1160,34 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         lines.append("_No armed C2 setups pass >=5x R/R and regime filters right now._")
     else:
         lines.extend([
-            "| Score | Ticker | Category | Trigger | Close | 50% Limit Entry (Bounce) | SL @ 69.44% | Target MA200 | Exp R/R | EU Bear Put Spread (At 50% Trigger) | Est Spread R/R & Sizing |",
+            f"| Score | Ticker | Category | Trigger | Close | 50% Limit Entry (Bounce) | SL @ 69.44% | Target MA200 | Exp R/R | {inst_header} | Est R/R & Sizing (`1R`) |",
             "| :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |",
         ])
         for p in report["tier2_armed_limit_picks"]:
-            sp = p.get("option_spread", {})
-            sp_legs = sp.get("legs_label", "—")
-            sp_meta = (
-                f"**`{sp['est_spread_rr']}x`** (debit `~${sp['est_debit']}`, BE `{sp['breakeven']}`, {sp['sizing_note']})"
-                if sp
-                else "—"
-            )
+            col_inst, col_sz = format_execution_cell(p, inst_mode)
             lines.append(
                 f"| **{p['score']}** | **`{p['ticker']}`** | {p['category']} | `{p['trigger_reason']}` | `{p['last_close']}` | "
                 f"**`{p['limit_entry_50']}`** (`+{p['bounce_needed_pct']:.1f}%`) | `{p['stop_70']}` | `{p['target_ma200']}` | "
-                f"**`{p['expected_rr']}x`** | `{sp_legs}` | {sp_meta} |"
+                f"**`{p['expected_rr']}x`** | {col_inst} | {col_sz} |"
             )
 
-    lines.extend(["", "## 5. Possible Setups Right Now (Developing / Near-R/R / EU Option Spreads)", ""])
+    lines.extend(["", "## 5. Possible Setups Right Now (Developing / Near-R/R / EU Option Spreads & CME Micro Futures)", ""])
     poss = report.get("possible_setups_now", [])
     if not poss:
         lines.append("_No developing or near-trigger setups detected right now._")
     else:
         lines.extend([
-            "*Not strict Tier 1/2 entries yet — emerging setups forming right now with **EU-friendly Defined-Risk Vertical Option Spreads** (Bear Put Debit Spreads for shorts — no short stock borrowing needed; Bull Call Debit Spreads for longs — avoids EU PRIIPs US-ETF share restrictions). Verify live Bid/Ask via `src/jdb_options_check.py --mode spread` before placing orders.*",
+            f"*Not strict Tier 1/2 entries yet — emerging setups formatted for **`{inst_mode.upper()}`** execution (CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` auto-upgrade to `ES`/`NQ`/`RTY` at `>=10` micros for larger accounts, and safely fall back to EU Vertical Option Spreads when `1x` micro risk exceeds `1R` on small accounts or no direct CME micro exists).*",
             "",
-            "| Status | Ticker | Category | TF | Setup | Close | Trigger (Dist) | Stop | Target | Linear R/R | EU Option Spread Proposal | Est Spread R/R & Sizing | What to Wait For |",
+            f"| Status | Ticker | Category | TF | Setup | Close | Trigger (Dist) | Stop | Target | Linear R/R | {inst_header} | Est R/R & Sizing | What to Wait For |",
             "| :--- | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- | :--- |",
         ])
         for p in poss[:25]:
-            sp = p.get("option_spread", {})
-            sp_legs = sp.get("legs_label", "—")
-            sp_meta = (
-                f"**`{sp['est_spread_rr']}x`** (debit `~${sp['est_debit']}`, BE `{sp['breakeven']}`, {sp['sizing_note']})"
-                if sp
-                else "—"
-            )
+            col_inst, col_sz = format_execution_cell(p, inst_mode)
             lines.append(
                 f"| `{p['status']}` | **`{p['ticker']}`** | {p['category']} | `{p['timeframe']}` | `{p['setup_type']}` ({p['direction'].upper()}) | "
                 f"`{p['last_close']}` | `{p['trigger_level']}` (`{p['distance_pct']:+.1f}%`) | `{p['stop']}` | `{p['target']}` | "
-                f"`{p['est_rr']}x` | `{sp_legs}` | {sp_meta} | {p['what_to_wait_for']} |"
+                f"`{p['est_rr']}x` | {col_inst} | {col_sz} | {p['what_to_wait_for']} |"
             )
 
     lines.extend(["", "## 6. Tier 3 — Early Crossroads Radar (Watch Closely Next 1–3 Bars)", ""])
@@ -1041,8 +1209,11 @@ def render_markdown_report(report: dict[str, Any]) -> str:
 
 def print_terminal_report(report: dict[str, Any]) -> None:
     m = report["macro_regime"]
+    cfg = report["config"]
     bt = report["validated_backtest_summary"]
+    inst_mode: str = cfg.get("instrument_mode", "both")
     print(f"\n================ JDB LIVE ADVISOR & TICKER PROPOSALS ({m['as_of']}) ================")
+    print(f"Account  : ${cfg['account_size']:,.0f} | 1R=${cfg['account_size']*cfg['risk_per_trade']:,.0f} ({cfg['risk_per_trade']*100:.1f}%) | Instrument Mode: {inst_mode.upper()}")
     print(f"Regime   : {m['regime_verdict']}")
     print(f"Breadth  : {m['pct_above_weekly_ema20']}% > W-EMA20 | {m['pct_above_weekly_ma200']}% > W-MA200 | Semis < W-EMA20: {m['semis_below_weekly_ema20']}")
     for sym in ("SPY", "QQQ", "SOXX", "IWM", "TLT", "GLD"):
@@ -1057,37 +1228,47 @@ def print_terminal_report(report: dict[str, Any]) -> None:
         print(f"  Linear Only         : ${bl['final_equity']:,.0f} ({bl['total_return_pct']:+.1f}% | CAGR {bl['cagr_pct']:+.2f}% | DD {bl['max_drawdown_pct']:.1f}% | PF {bl['profit_factor']})")
         print(f"  Stressed Cake+Cherry: ${bc['final_equity']:,.0f} ({bc['total_return_pct']:+.1f}% | CAGR {bc['cagr_pct']:+.2f}% | DD {bc['max_drawdown_pct']:.1f}% | PF {bc['profit_factor']})")
 
+    def _print_exec(item: dict[str, Any], suffix: str = "") -> None:
+        sp = item.get("option_spread", {})
+        fp = item.get("futures_proposal", {})
+        sp_str = f"{sp['legs_label']} | Debit~${sp['est_debit']} | SpreadR/R={sp['est_spread_rr']}x | {sp['sizing_note']}" if sp else "N/A"
+        if inst_mode in ("options", "both"):
+            print(f"             EU Spread : {sp_str}{suffix}")
+        if inst_mode in ("mes", "both"):
+            if fp.get("supported"):
+                print(f"             CME Future: {fp['summary']}")
+                if fp.get("fits_1r"):
+                    print(f"                         {fp['cake_cherry_note']}")
+                elif inst_mode == "mes":
+                    print(f"             Opts Fbck : {sp_str}{suffix}")
+            elif inst_mode == "mes":
+                print(f"             Opts Fbck : {sp_str} (no direct CME micro){suffix}")
+
     print(f"\n--- TIER 1: ACTIONABLE NOW ({len(report['tier1_actionable_picks'])} selected; {len(report['tier1_deferred_by_sector_cap'])} deferred by sector cap) ---")
     for p in report["tier1_actionable_picks"]:
-        sp = p.get("option_spread", {})
-        sp_str = f"{sp['legs_label']} | Debit~${sp['est_debit']} | SpreadR/R={sp['est_spread_rr']}x | {sp['sizing_note']}" if sp else "N/A"
         print(
             f"  [Score {p['score']:2d}] {p['ticker']:<7} ({p['category']:<18}) {p['timeframe']} {p['component']:<17} {p['direction'].upper():<5} "
             f"| Close={p['last_close']} ({p['pct_from_entry']:+.1f}%) SL={p['stop']} T={p['target']} LiveR/R={p['live_rr_at_close']}x"
         )
-        print(f"             EU Spread: {sp_str} | Hist: {p['hist_jdb_record']}")
+        _print_exec(p, f" | Hist: {p['hist_jdb_record']}")
 
     print(f"\n--- TIER 2: ARMED C2 50% LIMIT ORDERS ({len(report['tier2_armed_limit_picks'])} selected; {len(report['tier2_deferred_by_sector_cap'])} deferred by sector cap) ---")
     for p in report["tier2_armed_limit_picks"]:
-        sp = p.get("option_spread", {})
-        sp_str = f"{sp['legs_label']} | Debit~${sp['est_debit']} | SpreadR/R={sp['est_spread_rr']}x | {sp['sizing_note']}" if sp else "N/A"
         print(
             f"  [Score {p['score']:2d}] {p['ticker']:<7} ({p['category']:<18}) {p['trigger_reason']:<20} "
             f"| Close={p['last_close']:<7} -> Limit50={p['limit_entry_50']:<7} (+{p['bounce_needed_pct']:.1f}%) "
             f"SL70={p['stop_70']:<7} MA200={p['target_ma200']:<7} ExpR/R={p['expected_rr']}x"
         )
-        print(f"             EU Spread: {sp_str}")
+        _print_exec(p)
 
     poss = report.get("possible_setups_now", [])
-    print(f"\n--- POSSIBLE SETUPS RIGHT NOW ({len(poss)} developing / near-trigger / EU option spreads) ---")
+    print(f"\n--- POSSIBLE SETUPS RIGHT NOW ({len(poss)} developing / near-trigger / {inst_mode.upper()}) ---")
     for p in poss[:16]:
-        sp = p.get("option_spread", {})
-        sp_str = f"{sp['legs_label']} (Debit~${sp['est_debit']}, R/R {sp['est_spread_rr']}x, {sp['sizing_note']})" if sp else "N/A"
         print(
             f"  [{p['status']:<24}] {p['ticker']:<7} ({p['category']:<18}) {p['timeframe']} {p['setup_type']:<17} {p['direction'].upper():<5} "
             f"| Close={p['last_close']:<7} Trig={p['trigger_level']:<7} ({p['distance_pct']:+.1f}%) LinR/R={p['est_rr']}x"
         )
-        print(f"             EU Spread: {sp_str} | Wait: {p['what_to_wait_for']}")
+        _print_exec(p, f" | Wait: {p['what_to_wait_for']}")
 
     print(f"\n--- TIER 3: EARLY CROSSROADS RADAR ({len(report['tier3_early_radar'])} shown) ---")
     for r in report["tier3_early_radar"][:10]:
@@ -1112,6 +1293,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--max-per-category", type=int, default=2, help="Max picks per sector category (default: 2)")
     parser.add_argument("--short-regime-ticker", type=str, default="QQQ", help="Macro short-regime reference ticker (default: QQQ)")
     parser.add_argument("--short-regime-ma", choices=["EMA20", "SMA20", "EMA50", "SMA50"], default="EMA20")
+    parser.add_argument("--instrument", choices=["options", "mes", "both"], default="both", help="JDB execution instrument: options, mes (CME Micro/E-Mini futures), or both (default: both)")
     parser.add_argument("--spread-dte", type=int, default=180, help="Target DTE for EU vertical option spreads (default: 180)")
     parser.add_argument("--skip-backtest", action="store_true", help="Skip 15y portfolio backtest context for faster scanning")
     parser.add_argument("--md-out", type=Path, help="Optional path to save Markdown Action Plan")
@@ -1125,6 +1307,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         max_per_category=args.max_per_category,
         short_regime_ticker=args.short_regime_ticker,
         short_regime_ma=args.short_regime_ma,
+        instrument_mode=args.instrument,
         spread_maturity_years=max(30, args.spread_dte) / 365.0,
     )
 

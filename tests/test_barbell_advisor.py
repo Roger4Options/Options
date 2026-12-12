@@ -50,6 +50,44 @@ class TestBarbellAdvisor(unittest.TestCase):
         self.assertIn("Cash Sleeve", md)
         self.assertIn("Deployed Buying Power", md)
         self.assertIn("Sleeve 2 (`$17,000`", md)
+        self.assertEqual(cap["jdb_instrument_mode"], "both")
+        self.assertTrue(cap["account_tier"].startswith("SMALL ("))
+
+    def test_barbell_large_account_and_mes_vs_options_modes(self) -> None:
+        jdb_w = generate_synthetic_multi_ticker_bars()
+        cat_map = {k: "Synthetic" for k in jdb_w}
+        tb, tiv = generate_synthetic_rut_daily_bars(320)
+        tf_map = {
+            "^GSPC": (tb, tiv, SYMBOL_PROFILES["^GSPC"]),
+            "^RUT": (tb, tiv, SYMBOL_PROFILES["^RUT"]),
+        }
+        bcfg_large = BarbellConfig(
+            total_account=200_000.0,
+            timeflies_capital=12_000.0,
+            timeflies_target_bp=6_000.0,
+            jdb_risk_pct_of_sleeve=0.02,
+            jdb_instrument="mes",
+            jdb_short_regime_ticker="LEADER_A",
+        )
+        rep_large = run_barbell_advisor(jdb_w, {}, cat_map, tf_map, bcfg_large, include_backtest=False)
+        cap_l = rep_large["capital_allocation"]
+        self.assertEqual(cap_l["jdb_instrument_mode"], "mes")
+        self.assertEqual(cap_l["jdb_sleeve_usd"], 188_000.0)
+        self.assertTrue(cap_l["account_tier"].startswith("LARGE ("))
+        md_l = render_markdown_report(rep_large)
+        self.assertIn("CME Micro Futures", md_l)
+
+        bcfg_opt = BarbellConfig(
+            total_account=20_000.0,
+            timeflies_capital=3_000.0,
+            timeflies_target_bp=1_000.0,
+            jdb_instrument="options",
+            jdb_short_regime_ticker="LEADER_A",
+        )
+        rep_opt = run_barbell_advisor(jdb_w, {}, cat_map, tf_map, bcfg_opt, include_backtest=False)
+        self.assertEqual(rep_opt["capital_allocation"]["jdb_instrument_mode"], "options")
+        md_o = render_markdown_report(rep_opt)
+        self.assertIn("EU Vertical Option Spread", md_o)
 
 
 if __name__ == "__main__":
