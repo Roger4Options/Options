@@ -13,6 +13,7 @@ Options/
 ├── run.py                           # Single 1-line CLI entry point (barbell, jdb, timeflies, positions, test)
 ├── config/
 │   ├── profiles.json                # Presets: Barbell (small <= $35k) vs. Pure JDB Original/MES (> $35k)
+│   ├── alerts.example.json          # Optional Telegram / Discord / Windows alert webhook config template
 │   ├── positions.example.json       # Template for live open-position risk tracking
 │   └── watchlists/
 │       └── jdb_50.json              # 50-ticker JDB watchlist (19 directly observed + 31 macro/sector peers)
@@ -28,12 +29,13 @@ Options/
 ├── out/                             # Generated machine-readable JSON outputs (gitignored)
 ├── src/
 │   └── options_lab/
-│       ├── core/                    # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures)
+│       ├── app/                     # Level 1 Signal-to-Entry App: SQLite db, 5m live feed, state machine, notifier & Web UI
+│       ├── core/                    # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original)
 │       ├── strategies/
 │       │   ├── jdb/                 # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/           # backtest.py, advisor.py
-│       └── portfolio/               # barbell.py (unified advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                           # 32 unit tests across core, strategies, barbell guardrail, positions & CLI
+│       └── portfolio/               # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
+└── tests/                           # 36 unit tests across core, strategies, barbell guardrail, positions, CLI & Level 1 app
 ```
 
 ---
@@ -41,6 +43,11 @@ Options/
 ## Quick Start (1-Line Commands via `run.py`)
 
 ```powershell
+# 0. LEVEL 1 SIGNAL-TO-ENTRY WEB APP & LIVE INTRADAY WATCHER (localhost:8080, 5m poller, 1-click Fill -> positions.json)
+python run.py app --profile small_20k                          # Small $20k Barbell Desk (Web UI + 5m watcher)
+python run.py app --profile jdb_original_100k --port 8080      # Pure Original JDB Desk ($100k, NO Barbell)
+python run.py watch --profile small_20k --once                 # Headless single live signal check (CLI / Task Scheduler)
+
 # 1. Inspect available account profiles (Barbell <= $35k vs. Pure JDB > $35k)
 python run.py profiles
 
@@ -63,7 +70,7 @@ python run.py positions close --id JDB-2026-12-12-IWM --pnl 650
 python run.py timeflies --profile small_20k_rut
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
 
-# 5. Run All 32 Unit Tests
+# 5. Run All 36 Unit Tests
 python run.py test
 ```
 

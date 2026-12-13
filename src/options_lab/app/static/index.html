@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Options Lab — Signal-to-Entry Desk</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #131b2c;
+      --panel-2: #192338;
+      --border: #253352;
+      --text: #e6edf7;
+      --muted: #8fa3c2;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.15);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.15);
+      --blue: #3b82f6;
+      --blue-bg: rgba(59, 130, 246, 0.15);
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: Inter, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.45;
+    }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    select, button, input {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 7px 11px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; transition: background 0.15s, border-color 0.15s; }
+    button:hover { background: #22304d; border-color: #3b5384; }
+    button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    button.primary:hover { background: #2563eb; }
+    button.success { background: var(--green); border-color: var(--green); color: #052e16; }
+    button.success:hover { background: #16a34a; color: #fff; }
+    button.danger { background: transparent; border-color: var(--red); color: var(--red); }
+    button.danger:hover { background: var(--red-bg); }
+    button:disabled { opacity: 0.55; cursor: wait; }
+
+    main { max-width: 1440px; margin: 0 auto; padding: 18px 22px 48px; }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+    }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .kpi .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .banner {
+      background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--blue);
+      border-radius: 8px; padding: 10px 14px; margin-bottom: 18px; font-size: 13px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+    }
+    h2 { font-size: 15px; margin: 20px 0 10px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+    .b-entry { background: var(--green-bg); color: var(--green); border: 1px solid rgba(34,197,94,0.4); }
+    .b-approach { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245,158,11,0.4); }
+    .b-armed { background: var(--blue-bg); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
+    .b-invalid { background: var(--red-bg); color: var(--red); border: 1px solid rgba(239,68,68,0.4); }
+    .b-filled { background: rgba(168,85,247,0.16); color: #d8b4fe; border: 1px solid rgba(168,85,247,0.4); }
+
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(410px, 1fr)); gap: 12px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .card.entry { border-color: rgba(34,197,94,0.55); box-shadow: 0 0 0 1px rgba(34,197,94,0.2); }
+    .card.approaching { border-color: rgba(245,158,11,0.55); }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .sym { font-size: 17px; font-weight: 800; }
+    .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: 12px; background: var(--panel-2); padding: 8px; border-radius: 7px; }
+    .levels div span { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; }
+    .ticket { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: #0c1322; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); color: #cbd5e1; word-break: break-word; }
+    .card-actions { display: flex; gap: 8px; margin-top: 2px; }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .tab { padding: 5px 11px; font-size: 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); cursor: pointer; }
+    .tab.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+    .table-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); background: var(--panel-2); }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: ui-monospace, Consolas, monospace; }
+
+    .split-2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-top: 18px; }
+    @media (max-width: 980px) { .split-2 { grid-template-columns: 1fr; } .cards { grid-template-columns: 1fr; } }
+
+    .alert-list { max-height: 360px; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .alert-item { padding: 8px 10px; border-radius: 7px; background: var(--panel-2); border-left: 3px solid var(--blue); font-size: 12px; }
+    .alert-item.ACTION { border-left-color: var(--green); }
+    .alert-item.WARN { border-left-color: var(--amber); }
+    .alert-item.ack { opacity: 0.55; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none;
+      align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px 20px; width: min(480px, 94vw); display: flex; flex-direction: column; gap: 10px;
+    }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .form-row label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .form-row input, .form-row select { width: 100%; }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="watcherDot"></span>
+      <span>Options Lab — Signal-to-Entry Desk</span>
+    </div>
+    <div class="controls">
+      <select id="profileSelect" title="Account Profile"></select>
+      <button id="btnPoll" class="primary">Poll Live Prices</button>
+      <button id="btnSync">Sync Weekly Setups</button>
+      <button id="btnNotif">Enable Browser Alerts</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="kpi-grid" id="kpiGrid"></div>
+    <div class="banner" id="macroBanner">Loading live state...</div>
+
+    <h2>Action Queue — Entry Signals &amp; Approaching Triggers <span class="badge b-entry" id="actionCount">0</span></h2>
+    <div class="cards" id="actionCards"></div>
+
+    <h2>Armed Watchlist Radar</h2>
+    <div class="tabs" id="filterTabs">
+      <span class="tab active" data-filter="ALL">All Active</span>
+      <span class="tab" data-filter="TIER1">JDB Tier 1</span>
+      <span class="tab" data-filter="TIER2">JDB Tier 2 (50% Limit)</span>
+      <span class="tab" data-filter="POSSIBLE">Possible Setups</span>
+      <span class="tab" data-filter="TIMEFLIES">TimeFlies</span>
+      <span class="tab" data-filter="DONE">Filled / Invalidated</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>State</th><th>Symbol</th><th>Tier / Setup</th><th>Live Price</th>
+            <th>Trigger (Dist)</th><th>Stop / K1 / Target</th><th>Execution Ticket</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="radarBody"></tbody>
+      </table>
+    </div>
+
+    <div class="split-2">
+      <div>
+        <h2>Open Live Positions (<span id="posCount">0</span>)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID / Sleeve</th><th>Symbol</th><th>Instrument</th><th>BP / Risk</th><th>SL / K1 / Target</th><th>Action</th></tr>
+            </thead>
+            <tbody id="posBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h2>
+          Real-Time Signal Feed
+          <button id="btnAckAll" style="margin-left:auto; padding:4px 9px; font-size:11px;">Acknowledge All</button>
+        </h2>
+        <div class="alert-list" id="alertList"></div>
+      </div>
+    </div>
+  </main>
+
+  <div class="modal-backdrop" id="fillModal">
+    <div class="modal">
+      <h3 style="margin:0;" id="fillTitle">Log Filled Trade</h3>
+      <div class="muted" id="fillTicketPreview"></div>
+      <div class="form-grid">
+        <div class="form-row"><label>Instrument</label><input id="fInstrument" /></div>
+        <div class="form-row"><label>Quantity</label><input id="fQty" type="number" min="1" value="1" /></div>
+        <div class="form-row"><label>Buying Power / Debit ($)</label><input id="fBp" type="number" step="1" /></div>
+        <div class="form-row"><label>Hard Stop Risk 1R ($)</label><input id="fRisk" type="number" step="1" /></div>
+        <div class="form-row"><label>Entry Price</label><input id="fEntry" type="number" step="0.01" /></div>
+        <div class="form-row"><label>Stop Price</label><input id="fStop" type="number" step="0.01" /></div>
+      </div>
+      <div class="form-row"><label>Notes</label><input id="fNotes" /></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+        <button id="btnCancelFill">Cancel</button>
+        <button id="btnConfirmFill" class="success">Save to positions.json</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let appState = null;
+  let activeFilter = "ALL";
+  let lastSeenAlertId = 0;
+  let fillSignalKey = null;
+
+  const fmtUsd = (n) => "$" + Number(n || 0).toLocaleString(undefined, {maximumFractionDigits: 0});
+  const badgeClass = (st) => ({
+    ENTRY_SIGNAL: "b-entry", APPROACHING: "b-approach", ARMED: "b-armed",
+    INVALIDATED: "b-invalid", FILLED: "b-filled", DISMISSED: "b-invalid"
+  }[st] || "b-armed");
+
+  async function api(url, method = "GET", body = null) {
+    const opts = { method, headers: { "Content-Type": "application/json" } };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || "Request failed");
+    return data;
+  }
+
+  function renderAll(state) {
+    appState = state;
+    const cap = state.capital || {};
+    const macro = state.macro || {};
+    const pos = state.positions_summary || {};
+    const sigs = state.signals || [];
+    const alerts = state.alerts || [];
+
+    // Browser push notification for brand-new ACTION alerts
+    if (alerts.length && lastSeenAlertId > 0) {
+      const fresh = alerts.filter(a => a.id > lastSeenAlertId && a.severity === "ACTION");
+      if (fresh.length && "Notification" in window && Notification.permission === "granted") {
+        fresh.forEach(a => new Notification(a.title, { body: a.message }));
+      }
+    }
+    if (alerts.length) lastSeenAlertId = Math.max(lastSeenAlertId, alerts[0].id);
+
+    // Profile selector
+    const sel = document.getElementById("profileSelect");
+    if (!sel.options.length || sel.value !== state.active_profile) {
+      sel.innerHTML = (state.profiles || []).map(p => {
+        const tag = p.strategy_mode === "barbell" ? "BARBELL" : "JDB ONLY";
+        return `<option value="${p.name}" ${p.name === state.active_profile ? "selected" : ""}>${p.name} [${tag} · ${fmtUsd(p.account)} · ${p.jdb_instrument.toUpperCase()}]</option>`;
+      }).join("");
+    }
+
+    // KPIs
+    const entries = sigs.filter(s => s.state === "ENTRY_SIGNAL");
+    const approaching = sigs.filter(s => s.state === "APPROACHING");
+    const modeLabel = cap.strategy_mode === "barbell" ? "SMALL BARBELL (TF + JDB)" : "PURE JDB (NO BARBELL)";
+    document.getElementById("kpiGrid").innerHTML = `
+      <div class="kpi">
+        <div class="label">Active Profile &amp; Mode</div>
+        <div class="value">${fmtUsd(cap.total_account_usd)}</div>
+        <div class="sub">${modeLabel} · Mode: <b>${(cap.jdb_instrument_mode || "").toUpperCase()}</b></div>
+      </div>
+      <div class="kpi" style="border-color:${entries.length ? 'rgba(34,197,94,0.6)' : 'var(--border)'}">
+        <div class="label">Actionable Entry Signals</div>
+        <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${entries.length}</div>
+        <div class="sub">${approaching.length} approaching (&le; 1.5% from trigger)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Remaining JDB Risk Budget</div>
+        <div class="value">${fmtUsd(pos.jdb_remaining_risk_usd)}</div>
+        <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used: ${fmtUsd(pos.jdb_used_risk_usd)} (${pos.jdb_capacity_status || "OK"})</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Watcher Heartbeat</div>
+        <div class="value" style="font-size:15px;">${state.meta.last_fast_poll_at}</div>
+        <div class="sub">${state.meta.last_quotes_count} live quotes · Slow sync: ${state.meta.last_slow_sync_at}</div>
+      </div>
+    `;
+
+    // Macro banner
+    document.getElementById("macroBanner").innerHTML = `
+      <div><b>JDB Macro:</b> ${macro.jdb_macro_verdict || "—"} &nbsp;|&nbsp; <b>Breadth:</b> ${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20 · Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</div>
+      <div><b>TimeFlies:</b> ${macro.timeflies_vol_verdict || "—"}</div>
+    `;
+
+    // Action Queue Cards (ENTRY_SIGNAL & APPROACHING)
+    const queue = [...entries, ...approaching];
+    document.getElementById("actionCount").textContent = queue.length;
+    const cardsEl = document.getElementById("actionCards");
+    if (!queue.length) {
+      cardsEl.innerHTML = `<div class="card"><div class="muted">No active ENTRY_SIGNAL or APPROACHING triggers right now. Watcher is monitoring ${sigs.filter(s => s.state === "ARMED").length} armed setups.</div></div>`;
+    } else {
+      cardsEl.innerHTML = queue.map(s => `
+        <div class="card ${s.state === 'ENTRY_SIGNAL' ? 'entry' : 'approaching'}">
+          <div class="card-head">
+            <div><span class="sym">${s.symbol}</span> <span class="muted">${s.tier} · ${s.setup_type} (${s.direction.toUpperCase()})</span></div>
+            <span class="badge ${badgeClass(s.state)}">${s.state}</span>
+          </div>
+          <div class="levels mono">
+            <div><span>Live</span><b>${s.last_price}</b></div>
+            <div><span>Trigger</span><b>${s.trigger_price}</b> (${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%)</div>
+            <div><span>Stop</span>${s.stop_price || '—'}</div>
+            <div><span>K1 / Target</span>${s.k1_price || '—'} / ${s.target_price || '—'}</div>
+          </div>
+          <div class="ticket">${s.execution_summary}</div>
+          <div class="muted">${s.wait_note}</div>
+          <div class="card-actions">
+            <button class="success" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Mark Filled &rarr; Log Trade</button>
+            <button class="danger" onclick="dismissSig('${encodeURIComponent(s.signal_key)}')">Dismiss</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    // Armed Radar Table
+    const filtered = sigs.filter(s => {
+      if (activeFilter === "DONE") return ["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state);
+      if (["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)) return false;
+      if (activeFilter === "ALL") return true;
+      return s.tier === activeFilter;
+    });
+    document.getElementById("radarBody").innerHTML = filtered.map(s => `
+      <tr>
+        <td><span class="badge ${badgeClass(s.state)}">${s.state}</span></td>
+        <td><b>${s.symbol}</b><div class="muted">${s.category}</div></td>
+        <td>${s.tier} (${s.timeframe})<div class="muted">${s.setup_type} · ${s.direction.toUpperCase()}</div></td>
+        <td class="mono">${s.last_price}</td>
+        <td class="mono"><b>${s.trigger_price}</b><div class="muted">${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%</div></td>
+        <td class="mono">${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}</td>
+        <td class="mono" style="max-width:340px;">${s.execution_summary}<div class="muted">${s.wait_note}</div></td>
+        <td>
+          ${s.state !== 'FILLED' ? `<button class="success" style="padding:4px 8px;font-size:11px;" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>` : ''}
+        </td>
+      </tr>
+    `).join("") || `<tr><td colspan="8" class="muted">No signals in this filter.</td></tr>`;
+
+    // Open Positions
+    const openPos = pos.open_positions || [];
+    document.getElementById("posCount").textContent = openPos.length;
+    document.getElementById("posBody").innerHTML = openPos.map(p => `
+      <tr>
+        <td class="mono"><b>${p.id}</b><div class="muted">${p.sleeve.toUpperCase()} · ${p.entry_date}</div></td>
+        <td><b>${p.symbol}</b><div class="muted">${p.category}</div></td>
+        <td>${p.instrument} (${p.direction.toUpperCase()} x${p.qty})</td>
+        <td class="mono">${fmtUsd(p.buying_power_usd)} / ${fmtUsd(p.risk_usd)}</td>
+        <td class="mono">${p.stop_price ?? '—'} / ${p.k1_price ?? '—'} / ${p.target_price ?? (p.exit_by_date || '—')}</td>
+        <td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="closePos('${p.id}')">Close</button></td>
+      </tr>
+    `).join("") || `<tr><td colspan="6" class="muted">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
+
+    // Alerts Feed
+    document.getElementById("alertList").innerHTML = alerts.map(a => `
+      <div class="alert-item ${a.severity} ${a.acknowledged ? 'ack' : ''}">
+        <div><b>${a.title}</b> <span class="muted" style="float:right;">${a.created_at}</span></div>
+        <div class="muted" style="color:#cbd5e1; margin-top:2px;">${a.message}</div>
+      </div>
+    `).join("") || `<div class="muted" style="padding:10px;">No signal events logged yet.</div>`;
+  }
+
+  function openFillModal(encKey) {
+    const key = decodeURIComponent(encKey);
+    const sig = (appState.signals || []).find(s => s.signal_key === key);
+    if (!sig) return;
+    fillSignalKey = key;
+    const pl = sig.payload || {};
+    document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${sig.setup_type})`;
+    document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
+    document.getElementById("fInstrument").value = sig.sleeve === "timeflies" ? "option_5leg" : (pl.instrument_mode || "option_spread");
+    document.getElementById("fQty").value = pl.recommended_lots || 1;
+    document.getElementById("fBp").value = Math.round(pl.deployed_bp_usd || pl.default_risk_usd || 500);
+    document.getElementById("fRisk").value = Math.round(pl.risk_usd || pl.default_risk_usd || 500);
+    document.getElementById("fEntry").value = sig.last_price || sig.trigger_price || 0;
+    document.getElementById("fStop").value = sig.stop_price || 0;
+    document.getElementById("fNotes").value = sig.execution_summary.slice(0, 180);
+    document.getElementById("fillModal").classList.add("open");
+  }
+
+  async function dismissSig(encKey) {
+    const key = decodeURIComponent(encKey);
+    const res = await api("/api/signals/dismiss", "POST", { signal_key: key });
+    renderAll(res.state);
+  }
+
+  async function closePos(id) {
+    const raw = prompt(`Close position ${id}. Enter realized net PnL in USD (e.g. 420 or -180):`, "0");
+    if (raw === null) return;
+    const pnl = parseFloat(raw);
+    if (Number.isNaN(pnl)) return alert("Invalid number.");
+    const res = await api("/api/positions/close", "POST", { id, pnl });
+    renderAll(res.state);
+  }
+
+  document.getElementById("btnCancelFill").onclick = () => document.getElementById("fillModal").classList.remove("open");
+  document.getElementById("btnConfirmFill").onclick = async () => {
+    try {
+      const res = await api("/api/signals/fill", "POST", {
+        signal_key: fillSignalKey,
+        instrument: document.getElementById("fInstrument").value,
+        qty: parseInt(document.getElementById("fQty").value, 10) || 1,
+        buying_power_usd: parseFloat(document.getElementById("fBp").value) || 0,
+        risk_usd: parseFloat(document.getElementById("fRisk").value) || 0,
+        entry_price: parseFloat(document.getElementById("fEntry").value) || 0,
+        stop_price: parseFloat(document.getElementById("fStop").value) || 0,
+        notes: document.getElementById("fNotes").value,
+      });
+      document.getElementById("fillModal").classList.remove("open");
+      renderAll(res.state);
+    } catch (err) { alert(err.message); }
+  };
+
+  document.getElementById("btnPoll").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Polling...";
+    try { renderAll((await api("/api/poll", "POST")).state); } catch (err) { alert(err.message); }
+    finally { e.target.disabled = false; e.target.textContent = "Poll Live Prices"; }
+  };
+
+  document.getElementById("btnSync").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Syncing...";
+    try {
+      const profile = document.getElementById("profileSelect").value;
+      renderAll((await api("/api/sync", "POST", { profile, refresh_cache: false })).state);
+    } catch (err) { alert(err.message); }
+    finally { e.target.disabled = false; e.target.textContent = "Sync Weekly Setups"; }
+  };
+
+  document.getElementById("profileSelect").onchange = async (e) => {
+    const profile = e.target.value;
+    document.getElementById("btnSync").disabled = true;
+    try {
+      await api("/api/sync", "POST", { profile, refresh_cache: false });
+      renderAll((await api("/api/poll", "POST")).state);
+    } catch (err) { alert(err.message); }
+    finally { document.getElementById("btnSync").disabled = false; }
+  };
+
+  document.getElementById("btnAckAll").onclick = async () => {
+    renderAll((await api("/api/alerts/ack", "POST", {})).state);
+  };
+
+  document.getElementById("btnNotif").onclick = async () => {
+    if (!("Notification" in window)) return alert("Browser notifications unavailable.");
+    const perm = await Notification.requestPermission();
+    document.getElementById("btnNotif").textContent = perm === "granted" ? "Browser Alerts ON" : "Alerts Blocked";
+  };
+
+  document.getElementById("filterTabs").onclick = (e) => {
+    if (!e.target.classList.contains("tab")) return;
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    e.target.classList.add("active");
+    activeFilter = e.target.dataset.filter;
+    if (appState) renderAll(appState);
+  };
+
+  async function refresh() {
+    try { renderAll(await api("/api/state")); } catch (err) { console.error(err); }
+  }
+  refresh();
+  setInterval(refresh, 15000);
+</script>
+</body>
+</html>

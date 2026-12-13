@@ -24,6 +24,11 @@ class Position:
     buying_power_usd: float
     risk_usd: float
     notes: str = ""
+    entry_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    k1_price: Optional[float] = None
+    target_price: Optional[float] = None
+    exit_by_date: Optional[str] = None
     exit_date: Optional[str] = None
     realized_pnl_usd: Optional[float] = None
 
@@ -50,6 +55,11 @@ def load_positions(path: Optional[Path]) -> list[Position]:
                 buying_power_usd=float(row.get("buying_power_usd", 0.0)),
                 risk_usd=float(row.get("risk_usd", 0.0)),
                 notes=str(row.get("notes", "")),
+                entry_price=float(row["entry_price"]) if row.get("entry_price") is not None else None,
+                stop_price=float(row["stop_price"]) if row.get("stop_price") is not None else None,
+                k1_price=float(row["k1_price"]) if row.get("k1_price") is not None else None,
+                target_price=float(row["target_price"]) if row.get("target_price") is not None else None,
+                exit_by_date=row.get("exit_by_date"),
                 exit_date=row.get("exit_date"),
                 realized_pnl_usd=float(row["realized_pnl_usd"]) if row.get("realized_pnl_usd") is not None else None,
             )
@@ -78,6 +88,11 @@ def add_position(
     risk_usd: float,
     notes: str = "",
     entry_date: Optional[str] = None,
+    entry_price: Optional[float] = None,
+    stop_price: Optional[float] = None,
+    k1_price: Optional[float] = None,
+    target_price: Optional[float] = None,
+    exit_by_date: Optional[str] = None,
 ) -> Position:
     positions = load_positions(path)
     edate = entry_date or dt.date.today().isoformat()
@@ -103,6 +118,11 @@ def add_position(
         buying_power_usd=round(buying_power_usd, 2),
         risk_usd=round(risk_usd, 2),
         notes=notes,
+        entry_price=round(entry_price, 2) if entry_price is not None else None,
+        stop_price=round(stop_price, 2) if stop_price is not None else None,
+        k1_price=round(k1_price, 2) if k1_price is not None else None,
+        target_price=round(target_price, 2) if target_price is not None else None,
+        exit_by_date=exit_by_date,
     )
     positions.append(pos)
     save_positions(path, positions)

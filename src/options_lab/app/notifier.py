@@ -1,0 +1,113 @@
+"""Zero-dependency multi-channel alert dispatcher (Console, Windows Desktop Notification, Telegram, Discord)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+
+
+@dataclasses.dataclass
+class AlertConfig:
+    console_enabled: bool = True
+    windows_toast_enabled: bool = False
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    discord_webhook_url: str = ""
+
+
+def load_alert_config(path: Optional[Path] = None) -> AlertConfig:
+    cfg = AlertConfig()
+    if path is not None and path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            cfg.console_enabled = bool(raw.get("console_enabled", True))
+            cfg.windows_toast_enabled = bool(raw.get("windows_toast_enabled", False))
+            cfg.telegram_bot_token = str(raw.get("telegram_bot_token", "") or "")
+            cfg.telegram_chat_id = str(raw.get("telegram_chat_id", "") or "")
+            cfg.discord_webhook_url = str(raw.get("discord_webhook_url", "") or "")
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    # Environment variables always override JSON config if set
+    cfg.telegram_bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", cfg.telegram_bot_token)
+    cfg.telegram_chat_id = os.environ.get("TELEGRAM_CHAT_ID", cfg.telegram_chat_id)
+    cfg.discord_webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", cfg.discord_webhook_url)
+    return cfg
+
+
+class AlertNotifier:
+    """Dispatches non-blocking push alerts to configured channels without crashing the watcher."""
+
+    def __init__(self, cfg: Optional[AlertConfig] = None) -> None:
+        self.cfg = cfg or AlertConfig()
+
+    def send(self, title: str, message: str, severity: str = "ACTION") -> dict[str, bool]:
+        results: dict[str, bool] = {}
+        if self.cfg.console_enabled:
+            prefix = ">>> [ENTRY/ACTION]" if severity == "ACTION" else f"    [{severity}]"
+            print(f"{prefix} {title} | {message}", flush=True)
+            results["console"] = True
+
+        if self.cfg.telegram_bot_token and self.cfg.telegram_chat_id:
+            results["telegram"] = self._send_telegram(title, message)
+
+        if self.cfg.discord_webhook_url:
+            results["discord"] = self._send_discord(title, message, severity)
+
+        if self.cfg.windows_toast_enabled and sys.platform == "win32" and severity == "ACTION":
+            results["windows_toast"] = self._send_windows_balloon(title, message)
+
+        return results
+
+    def _send_telegram(self, title: str, message: str) -> bool:
+        url = f"https://api.telegram.org/bot{self.cfg.telegram_bot_token}/sendMessage"
+        body = json.dumps({"chat_id": self.cfg.telegram_chat_id, "text": f"{title}\n{message}"}).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return 200 <= resp.status < 300
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return False
+
+    def _send_discord(self, title: str, message: str, severity: str) -> bool:
+        color = 0x22C55E if severity == "ACTION" else (0xF59E0B if severity == "WARN" else 0x3B82F6)
+        body = json.dumps({"embeds": [{"title": title, "description": message, "color": color}]}).encode("utf-8")
+        req = urllib.request.Request(
+            self.cfg.discord_webhook_url,
+            data=body,
+            headers={"Content-Type": "application/json", "User-Agent": "OptionsLab/2.0"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return 200 <= resp.status < 300
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return False
+
+    def _send_windows_balloon(self, title: str, message: str) -> bool:
+        safe_title = title.replace("'", "''")[:64]
+        safe_msg = message.replace("'", "''")[:200]
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$n = New-Object System.Windows.Forms.NotifyIcon; "
+            "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+            "$n.Visible = $true; "
+            f"$n.ShowBalloonTip(6000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info); "
+            "Start-Sleep -Seconds 2; $n.Dispose()"
+        )
+        try:
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except OSError:
+            return False

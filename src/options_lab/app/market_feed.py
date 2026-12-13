@@ -1,0 +1,148 @@
+"""Zero-dependency live intraday quote feed via Yahoo Finance chart API (5m bars + regularMarketPrice)."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import dataclasses
+import datetime as dt
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Optional
+
+
+@dataclasses.dataclass(frozen=True)
+class LiveQuote:
+    symbol: str
+    price: float
+    day_high: float
+    day_low: float
+    prev_close: float
+    change_pct: float
+    market_state: str
+    as_of: str
+
+
+def is_us_market_hours(now_utc: Optional[dt.datetime] = None) -> bool:
+    """True during regular U.S. equities/options session (Mon-Fri 13:30-21:10 UTC, covering DST/CET)."""
+    t = now_utc or dt.datetime.now(dt.timezone.utc)
+    if t.weekday() >= 5:
+        return False
+    mins = t.hour * 60 + t.minute
+    return (13 * 60 + 25) <= mins <= (21 * 60 + 15)
+
+
+def is_timeflies_entry_window(now_utc: Optional[dt.datetime] = None) -> bool:
+    """True on Thursday late U.S. session (~18:30-21:00 UTC / 19:30-22:00 CET) for Simon Black TimeFlies."""
+    t = now_utc or dt.datetime.now(dt.timezone.utc)
+    if t.weekday() != 3:  # 3 = Thursday
+        return False
+    mins = t.hour * 60 + t.minute
+    return (18 * 60) <= mins <= (21 * 60 + 5)
+
+
+def _yahoo_symbol_for_ticker(symbol: str) -> tuple[str, float]:
+    """Map synthetic EU mini-index tickers like XSP -> (^GSPC, 0.1) for live spot pricing."""
+    s = symbol.upper()
+    if s == "XSP":
+        return "^GSPC", 0.1
+    return s, 1.0
+
+
+def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
+    """Fetch latest intraday quote & session high/low for one symbol via stdlib urllib."""
+    ysym, scale = _yahoo_symbol_for_ticker(symbol)
+    enc = urllib.parse.quote(ysym, safe="")
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{enc}?range=5d&interval=5m"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLabApp/2.0)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return None
+
+    results = payload.get("chart", {}).get("result") or []
+    if not results:
+        return None
+    res = results[0]
+    meta = res.get("meta", {})
+    quote = (res.get("indicators", {}).get("quote") or [{}])[0]
+    timestamps = res.get("timestamp") or []
+
+    # Determine latest trading session date from timestamps so day_high/day_low reflect the active session
+    closes = quote.get("close") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+
+    last_bar_close = None
+    last_bar_date = None
+    for ts, c in zip(reversed(timestamps), reversed(closes)):
+        if c is not None and c > 0:
+            last_bar_close = float(c)
+            last_bar_date = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
+            break
+
+    raw_price = meta.get("regularMarketPrice") or last_bar_close
+    if raw_price is None or float(raw_price) <= 0:
+        return None
+    price = float(raw_price) * scale
+
+    sess_highs: list[float] = []
+    sess_lows: list[float] = []
+    if last_bar_date is not None:
+        for ts, h, l in zip(timestamps, highs, lows):
+            d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
+            if d == last_bar_date:
+                if h is not None and h > 0:
+                    sess_highs.append(float(h) * scale)
+                if l is not None and l > 0:
+                    sess_lows.append(float(l) * scale)
+
+    meta_hi = meta.get("regularMarketDayHigh")
+    meta_lo = meta.get("regularMarketDayLow")
+    day_high = max(
+        [price] + sess_highs + ([float(meta_hi) * scale] if meta_hi and float(meta_hi) > 0 else [])
+    )
+    day_low = min(
+        [price] + sess_lows + ([float(meta_lo) * scale] if meta_lo and float(meta_lo) > 0 else [])
+    )
+    prev_raw = meta.get("chartPreviousClose") or meta.get("previousClose") or raw_price
+    prev_close = float(prev_raw) * scale
+    chg_pct = ((price / prev_close) - 1.0) * 100.0 if prev_close > 0 else 0.0
+    m_time = meta.get("regularMarketTime")
+    as_of = (
+        dt.datetime.fromtimestamp(int(m_time), tz=dt.timezone.utc).isoformat(timespec="seconds")
+        if m_time
+        else dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    )
+
+    return LiveQuote(
+        symbol=symbol.upper(),
+        price=round(price, 2),
+        day_high=round(day_high, 2),
+        day_low=round(day_low, 2),
+        prev_close=round(prev_close, 2),
+        change_pct=round(chg_pct, 2),
+        market_state=str(meta.get("marketState", "UNKNOWN")),
+        as_of=as_of,
+    )
+
+
+def fetch_live_quotes(symbols: list[str], max_workers: int = 8) -> dict[str, LiveQuote]:
+    """Fetch live intraday quotes for multiple symbols concurrently."""
+    uniq = sorted({s.upper() for s in symbols if s})
+    if not uniq:
+        return {}
+    out: dict[str, LiveQuote] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(uniq))) as ex:
+        fut_map = {ex.submit(fetch_live_quote, sym): sym for sym in uniq}
+        for fut in concurrent.futures.as_completed(fut_map):
+            sym = fut_map[fut]
+            try:
+                q = fut.result()
+                if q is not None:
+                    out[sym] = q
+            except Exception:
+                continue
+    return out

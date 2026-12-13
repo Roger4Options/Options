@@ -12,6 +12,8 @@ your live open-position risk ledger (data/positions.json):
 
 Usage:
   python run.py profiles
+  python run.py app --profile small_20k               # Launch Level 1 Signal-to-Entry Web UI + 5m Watcher
+  python run.py watch --profile small_20k --once      # Headless CLI signal check (great for Task Scheduler)
   python run.py plan --profile small_20k              # Auto-routes to Small-Account Barbell
   python run.py plan --profile small_20k_original     # Small-Account Barbell with Original JDB Cake+Cherry
   python run.py plan --profile jdb_original_100k      # Pure Original JDB ($100k, NO Barbell)
@@ -39,6 +41,7 @@ SRC_DIR = ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from options_lab.app.web import run_headless_watcher, run_web_app  # noqa: E402
 from options_lab.portfolio import barbell as barbell_mod  # noqa: E402
 from options_lab.portfolio.positions import (  # noqa: E402
     add_position,
@@ -253,6 +256,46 @@ def _cmd_positions(argv: list[str]) -> int:
     return 1
 
 
+def _cmd_app(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="run.py app", description="Launch Level 1 Signal-to-Entry Web App & Live Watcher")
+    p.add_argument("--profile", type=str, default=None, help="Profile from config/profiles.json (default: small_20k)")
+    p.add_argument("--host", type=str, default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--interval", type=int, default=300, help="Fast Clock poll interval in seconds (default: 300)")
+    p.add_argument("--all-hours", action="store_true", help="Poll even outside U.S. regular market hours")
+    p.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
+    p.add_argument("--no-initial-sync", action="store_true", help="Reuse existing SQLite armed setups without re-syncing on startup")
+    args = p.parse_args(argv)
+    return run_web_app(
+        root_dir=ROOT,
+        profile_name=args.profile,
+        host=args.host,
+        port=args.port,
+        poll_interval_sec=args.interval,
+        market_hours_only=not args.all_hours,
+        open_browser=not args.no_browser,
+        initial_sync=not args.no_initial_sync,
+    )
+
+
+def _cmd_watch(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="run.py watch", description="Headless CLI live signal watcher")
+    p.add_argument("--profile", type=str, default=None, help="Profile from config/profiles.json")
+    p.add_argument("--interval", type=int, default=300, help="Poll interval in seconds (default: 300)")
+    p.add_argument("--once", action="store_true", help="Run a single live check and exit")
+    p.add_argument("--market-hours-only", action="store_true", help="Skip polling outside U.S. regular session")
+    p.add_argument("--refresh-cache", action="store_true", help="Refresh Yahoo Finance history before syncing armed setups")
+    args = p.parse_args(argv)
+    return run_headless_watcher(
+        root_dir=ROOT,
+        profile_name=args.profile,
+        poll_interval_sec=args.interval,
+        market_hours_only=args.market_hours_only,
+        once=args.once,
+        refresh_cache=args.refresh_cache,
+    )
+
+
 def _cmd_test() -> int:
     loader = unittest.TestLoader()
     suite = loader.discover(start_dir=str(ROOT / "tests"), pattern="test_*.py")
@@ -269,6 +312,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     cmd, rest = args[0], args[1:]
     if cmd == "profiles":
         return _cmd_profiles()
+    if cmd == "app":
+        return _cmd_app(rest)
+    if cmd == "watch":
+        return _cmd_watch(rest)
     if cmd == "plan":
         return _cmd_plan(rest)
     if cmd == "barbell":
