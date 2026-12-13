@@ -1,82 +1,215 @@
-# Options Lab — Multi-Strategy Research, Backtesting & EU Execution Suite
+# Options Lab — Multi-Strategy Research, Backtesting & Signal-to-Entry Suite
 
-Modular, zero-dependency Python 3.12 research, backtesting, and weekly EU live execution system combining two complementary strategies:
-1. **Sleeve 1 — Simon Black (`Plenitude Trading`) TimeFlies:** Weekly 5-leg delta-neutral theta income (Put Diagonal + Call Broken Wing Butterfly on cash-settled European-style index options `XSP`, `^RUT`, `^GSPC`).
-2. **Sleeve 2 — JDB (`@JDB_trading`):** Higher-timeframe contrarian trend & bubble-retracement convexity via **EU Vertical Option Spreads** and/or **CME Micro & Full E-Mini Futures** (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MYM`/`YM`, `MGC`/`GC`).
+A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and real-time **Signal-to-Entry** trading desk combining two complementary, empirically validated strategies:
+
+1. **Sleeve 1 — Simon Black (`Plenitude Trading`) TimeFlies:** Weekly 5-leg delta-neutral theta income (`Put Diagonal` + `Call Broken Wing Butterfly`) on cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`).
+2. **Sleeve 2 — JDB (`@JDB_trading`):** Higher-timeframe (Weekly/Monthly) contrarian trend & bubble-retracement convexity executed via **EU Vertical Option Spreads**, **CME Micro & Full E-Mini Futures** (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MYM`, `MGC`), or **Original `@JDB_trading` Cake+Cherry** (`2/3` Linear Shares + `1/3` 3-Strike OTM Option Ladder `K1`/`K2`/`K3`).
+
+> **Core Portfolio Rule:**
+> * **Small Accounts (`<= \$35,000`):** Run **Barbell Mode** (fixed TimeFlies cash sleeve deploying `<= 1/3`–`1/2` in Buying Power + remaining capital in JDB).
+> * **Larger Accounts (`> \$35,000`):** Run **Pure JDB Mode** (`100%` allocated to JDB, **no TimeFlies barbell** — unless explicitly overridden via `--force-barbell` or Custom Strategy UI).
 
 ---
 
-## Repository Structure
+## Table of Contents
 
+1. [Strategy Comparison & Validated Highlights](#1-strategy-comparison--validated-highlights)
+2. [JDB Execution Instrument Modes (`options` / `mes` / `both` / `jdb_original`)](#2-jdb-execution-instrument-modes)
+3. [Level 1 Signal-to-Entry Web App & Live Watcher](#3-level-1-signal-to-entry-web-app--live-watcher)
+4. [Account Profiles (`config/profiles.json`)](#4-account-profiles-configprofilesjson)
+5. [Live Open-Position Ledger (`data/positions.json`)](#5-live-open-position-ledger-datapositionjson)
+6. [Complete CLI Reference (`run.py`)](#6-complete-cli-reference-runpy)
+7. [Weekly Operating Workflow (EU Trader)](#7-weekly-operating-workflow-eu-trader)
+8. [Repository Structure](#8-repository-structure)
+9. [Documentation Index](#9-documentation-index)
+10. [Requirements, Testing & Caveats](#10-requirements-testing--caveats)
+
+---
+
+## 1. Strategy Comparison & Validated Highlights
+
+| Dimension | Sleeve 1: Simon Black **TimeFlies** | Sleeve 2: **JDB (`@JDB_trading`)** |
+| :--- | :--- | :--- |
+| **Role** | Weekly theta income ("pay the bills" in calm/range-bound markets) | Multi-week directional convexity & crash-tail protection |
+| **Timeframe / Cadence** | Weekly (`8/15 DTE` Thu entry → `2 DTE` Wed hard exit) | Higher-timeframe Weekly (`W`) & Monthly (`M`) closes + intraday limit fills |
+| **Core Structure** | 5-leg delta-neutral: Downside Put Diagonal + Upside Call BWB | `C1` Dominant-MA breakout · `C2` `50%` Fib retracement short (`SL @ 69.44%`, target `MA200`) · `C3` Bollinger pullback/top · `C4` RSI divergence |
+| **EU Trader Friendly?** | **Yes** — cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`), zero assignment / zero PRIIPs block | **Yes** — EU Vertical Debit Spreads and/or CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MGC`), zero short-stock borrow |
+| **Key Risk Guardrails** | Cash sleeve separated from Deployed BP (`\$3k` cash → `<= \$1k` BP on `XSP`, or `~\$1.7k` BP on `^RUT`); `+10%` TP / `-18%` SL / `2 DTE` exit; IV cap (`RVX <= 30%`, `VIX <= 25%`) | `>= 1:5` R/R gate · `Max 2/Category` sector cap · `QQQ < Weekly EMA20` macro short-regime gate · `<= 10%` total open risk · `50%` max notional cap |
+| **Validated History** | 12y (`2014–2026`, 607 cycles): `^GSPC` `PF 1.67` (`+16.4%` CAGR), `^RUT` `PF 1.46` (`+11.0%` CAGR) | 15y Weekly (50 tickers, `MaxCat=2`, `QQQ<EMA20`): Linear `+247.8%` (`PF 1.77`, `DD 23.2%`); Stressed Cake+Cherry `+184.8%` (`PF 1.88`, `DD 13.6%`) |
+
+---
+
+## 2. JDB Execution Instrument Modes
+
+Choose your JDB execution vehicle via `--instrument` / `--jdb-instrument` (or inside the Web UI's **Custom Strategy** modal):
+
+| Mode | What It Proposes | Best For | Built-In Safety Guardrails |
+| :--- | :--- | :--- | :--- |
+| **`options`** | Defined-risk EU Vertical Debit Spreads (`Bear Put` for shorts, `Bull Call` for longs, `~180 DTE`) | Small EU accounts (`\$10k–\$35k`), single stocks, zero margin-call risk | Flags when `1x` wide spread costs `> 1R` so you narrow the width; never shorts stock |
+| **`mes`** | CME Micro / Full E-Mini Futures on supported macro ETFs, with automatic EU options fallback on single stocks | Accounts wanting linear `>= 5x` R/R without theta/put-skew drag | **Small-account lock:** outputs `0x` and redirects to EU spreads whenever `1x` micro stop `> 1R` or margin `> 30%` sleeve. **Large-account scaling:** consolidates `>= 10` micros into Full E-Minis (`ES`/`NQ`/`RTY`) + micro remainder |
+| **`both`** *(default)* | Displays **EU Vertical Spread** and **CME Micro Future** side-by-side | Comparing exact R/R and `1R` sizing before placing an order | Same `0x` small-account protection & large-account scaling |
+| **`jdb_original`** | Authentic `@JDB_trading` **`2/3` Linear Cake Shares** (hard stop, hand-off at `K1`) + **`1/3` 3-Strike OTM Option Ladder (`K1`/`K2`/`K3`, `~365 DTE`)** | Larger non-PRIIPs accounts (`\$100k+`) trading the exact original JDB system | **5x Gate:** if an overpriced put ladder drags staged R/R `< 5.0x` while linear shares offer `>= 5.0x`, flags **`LADDER FAIL -> USE 100% LINEAR`** with exact full-`1R` share count |
+
+### Supported CME Micro / E-Mini Futures Mapping
+| Watchlist ETF | Micro Contract | Full E-Mini (`>= 10` micros) | Point Value (Micro) | Est. Initial Margin |
+| :--- | :---: | :---: | :---: | :---: |
+| **`SPY`** | `MES` | `ES` | `\$5.00` | `~\$1,500` |
+| **`QQQ`** | `MNQ` | `NQ` | `\$2.00` | `~\$2,100` |
+| **`IWM`** | `M2K` | `RTY` | `\$5.00` | `~\$900` |
+| **`DIA`** | `MYM` | `YM` | `\$0.50` | `~\$1,100` |
+| **`GLD`** | `MGC` | `GC` | `\$10.00` | `~\$1,200` |
+
+---
+
+## 3. Level 1 Signal-to-Entry Web App & Live Watcher
+
+Instead of manually running a static weekly Markdown report and risking missed mid-week `50%` retracement entries, `options_lab.app` runs a **Two-Clock Architecture** backed by SQLite (`data/signals.db`):
+
+1. **Slow Clock (Research / Arming):** Runs Weekly/Monthly scans (automatically refreshing stale cache `> 20h` old, dropping incomplete mid-week candles, deduplicating dual-timeframe `M+W` triggers, and using cycle-scoped keys so old fills never block next week's cycle).
+2. **Fast Clock (Live Intraday Watcher):** Polls Yahoo Finance 5-minute intraday quotes every 5 minutes during regular NYSE hours (`09:30–16:05 ET`, exact US Eastern DST + 10 annual NYSE holidays) for only your ~10–25 armed/open tickers + `^VIX`/`^RVX`.
+
+### Signal State Machine (Zero Duplicate Alerts)
 ```text
-Options/
-├── run.py                           # Single 1-line CLI entry point (barbell, jdb, timeflies, positions, test)
-├── config/
-│   ├── profiles.json                # Presets: Barbell (small <= $35k) vs. Pure JDB Original/MES (> $35k)
-│   ├── alerts.example.json          # Optional Telegram / Discord / Windows alert webhook config template
-│   ├── positions.example.json       # Template for live open-position risk tracking
-│   └── watchlists/
-│       └── jdb_50.json              # 50-ticker JDB watchlist (19 directly observed + 31 macro/sector peers)
-├── data/
-│   ├── cache/                       # Deduplicated Yahoo Finance daily OHLC cache (gitignored)
-│   ├── quotes/                      # Live Yahoo Finance option-chain snapshots (audit trail)
-│   └── positions.json               # Personal live open-positions ledger (gitignored; managed via `run.py positions`)
-├── docs/
-│   ├── guides/                      # Step-by-step operator guides (how_to_read_barbell / jdb / timeflies)
-│   ├── jdb/                         # JDB strategy report, quant spec, 15y backtest & 5-point validation report
-│   └── timeflies/                   # TimeFlies strategy report, quant spec, 12y backtest & 5-point validation report
-├── reports/                         # Generated weekly Markdown action plans (barbell / jdb / timeflies)
-├── out/                             # Generated machine-readable JSON outputs (gitignored)
-├── src/
-│   └── options_lab/
-│       ├── app/                     # Level 1 Signal-to-Entry App: SQLite db, 5m live feed, state machine, notifier & Web UI
-│       ├── core/                    # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original)
-│       ├── strategies/
-│       │   ├── jdb/                 # backtest.py, portfolio.py, advisor.py, options_check.py
-│       │   └── timeflies/           # backtest.py, advisor.py
-│       └── portfolio/               # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                           # 36 unit tests across core, strategies, barbell guardrail, positions, CLI & Level 1 app
+ARMED ──(within 1.5%)──▶ APPROACHING ──(level hit + live R/R >= 5x + capacity OK)──▶ ENTRY_SIGNAL ──(1-click Fill)──▶ FILLED (positions.json)
+  │                                               │
+  ├──(SL or IV cap breached)──▶ INVALIDATED        └──(held / sector 2/2 / risk full / TF open)──▶ BLOCKED_HELD / BLOCKED_SECTOR / BLOCKED_RISK / BLOCKED_OPEN
 ```
 
+### Open-Position Exit & Management Alerts
+Every trade logged in `data/positions.json` is automatically watched on every Fast Clock tick for:
+* **`EXIT_SL`** — live price breached hard stop-loss.
+* **`HANDOFF_K1`** — price reached `K1` (close linear Cake, let Cherry options run).
+* **`TARGET_HIT`** — primary structural target (`MA200` / band expansion) reached.
+* **`EXIT_2DTE`** — TimeFlies Wednesday `2 DTE` hard gamma exit date reached.
+
+### Local Web Desk (`http://127.0.0.1:8080`)
+* **Custom Strategy Modal:** Switch live between **`Both (Barbell)`**, **`JDB Only`**, or **`TimeFlies Only`** with custom capital, BP, risk `%`, and instrument — zero restart or JSON edits needed.
+* **Action Queue Cards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, and **1-Click "Mark Filled"** (pre-populated with exact trade qty, BP, risk, and exit levels) + **1-Click "Close"** with realized PnL.
+* **Security:** Bound strictly to `127.0.0.1` with JSON-only + `X-OptionsLab-Client` + localhost `Origin` CSRF protection on all `POST /api/*` routes.
+
+### Push Notifications (Optional)
+Copy [`config/alerts.example.json`](config/alerts.example.json) to `config/alerts.json` (gitignored) or set environment variables (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DISCORD_WEBHOOK_URL`) to enable **Telegram**, **Discord**, **Windows Desktop Balloon**, and **Browser Push** alerts. Off-hours/weekend startup polls tag alerts `(Market Closed — Last Session)` and suppress noisy external pushes.
+
 ---
 
-## Quick Start (1-Line Commands via `run.py`)
+## 4. Account Profiles (`config/profiles.json`)
 
+| Profile | Mode | Account | TimeFlies Sleeve (Target BP) | JDB Risk (`1R`) | JDB Instrument |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`small_20k`** *(default)* | `BARBELL` | `\$20,000` | `\$3,000` (`<= \$1,000` → `1x XSP`) | `3.0%` (`\$510`) | `both` |
+| **`small_20k_rut`** | `BARBELL` | `\$20,000` | `\$3,000` (`<= \$1,700` → `1x ^RUT`) | `3.0%` (`\$510`) | `both` |
+| **`small_20k_original`** | `BARBELL` | `\$20,000` | `\$3,000` (`<= \$1,000` → `1x XSP`) | `3.0%` (`\$510`) | `jdb_original` |
+| **`jdb_original_100k`** | `JDB ONLY` | `\$100,000` | None (`\$0`) | `1.0%` (`\$1,000`) | `jdb_original` |
+| **`jdb_original_200k`** | `JDB ONLY` | `\$200,000` | None (`\$0`) | `1.5%` (`\$3,000`) | `jdb_original` |
+| **`jdb_mes_200k`** | `JDB ONLY` | `\$200,000` | None (`\$0`) | `2.0%` (`\$4,000`) | `mes` |
+
+---
+
+## 5. Live Open-Position Ledger (`data/positions.json`)
+
+Your personal live trades live in `data/positions.json` (gitignored; see [`config/positions.example.json`](config/positions.example.json)). Both the **Barbell Markdown report** (Section `1B`) and the **Live Signal Engine** read this file automatically to:
+* Deduct active JDB risk from your `10%` open-risk ceiling and TimeFlies BP from your cash sleeve.
+* Flag **`[ALREADY_HELD]`** tickers and **`[SECTOR_FULL(2/2)]`** categories in weekly reports.
+* Block duplicate/over-limit `ENTRY_SIGNAL` alerts in the live watcher (`BLOCKED_HELD`, `BLOCKED_SECTOR`, `BLOCKED_RISK`, `BLOCKED_OPEN`).
+* Track cumulative realized PnL across closed trades.
+
+---
+
+## 6. Complete CLI Reference (`run.py`)
+
+### Signal-to-Entry Web App & Live Watcher
 ```powershell
-# 0. LEVEL 1 SIGNAL-TO-ENTRY WEB APP & LIVE INTRADAY WATCHER (localhost:8080, 5m poller, 1-click Fill -> positions.json)
-python run.py app --profile small_20k                          # Small $20k Barbell Desk (Web UI + 5m watcher)
-python run.py app --profile jdb_original_100k --port 8080      # Pure Original JDB Desk ($100k, NO Barbell)
-python run.py watch --profile small_20k --once                 # Headless single live signal check (CLI / Task Scheduler)
+# Launch Web UI using a saved profile (opens http://127.0.0.1:8080 + 5-min background watcher)
+python run.py app --profile small_20k
+python run.py app --profile jdb_original_100k --port 8080
 
-# 1. Inspect available account profiles (Barbell <= $35k vs. Pure JDB > $35k)
+# Launch Web UI with ANY custom strategy (no profile edit required)
+python run.py app --strategy timeflies --account 3000 --timeflies-bp 1000
+python run.py app --strategy jdb --account 50000 --jdb-risk 0.02 --jdb-instrument options
+python run.py app --strategy both --account 20000 --timeflies-capital 3000 --timeflies-bp 1000 --jdb-instrument mes
+
+# Headless CLI Watcher (use --once for Windows Task Scheduler, or omit --once for continuous terminal monitor)
+python run.py watch --profile small_20k --once
+python run.py watch --strategy timeflies --account 3000 --timeflies-bp 1000 --once
+python run.py watch --strategy jdb --account 50000 --jdb-risk 0.02 --jdb-instrument options --interval 300
+```
+
+### Static Weekly Markdown Action Plans (`reports/`)
+```powershell
+# Inspect all configured account presets
 python run.py profiles
 
-# 2. Smart 1-Line Plan Runner (`plan` auto-routes Small -> Barbell, Medium/Large -> Pure JDB)
-python run.py plan --profile small_20k --refresh-cache         # Small $20k Barbell (EU spreads + CME Micros)
-python run.py plan --profile small_20k_original                # Small $20k Barbell (Original JDB Cake+Cherry)
-python run.py plan --profile jdb_original_100k --refresh-cache # Pure Original @JDB_trading ($100k, NO Barbell)
-python run.py plan --profile jdb_original_200k                 # Pure Original @JDB_trading ($200k, NO Barbell)
-python run.py plan --profile jdb_mes_200k                      # Pure JDB CME Micro/E-Mini ($200k, NO Barbell)
+# Smart router (`plan` auto-routes Small <= $35k -> Barbell, Larger > $35k -> Pure JDB)
+python run.py plan --profile small_20k --refresh-cache         # -> reports/barbell_live_action_plan.md
+python run.py plan --profile small_20k_rut --refresh-cache     # -> reports/barbell_live_action_plan.md (1x ^RUT)
+python run.py plan --profile jdb_original_100k --refresh-cache # -> reports/jdb_original_live_action_plan.md
+python run.py plan --profile jdb_mes_200k --refresh-cache      # -> reports/jdb_live_action_plan.md
 
-# Override JDB instrument on the fly (`options` | `mes` | `both` | `jdb_original`)
+# Explicit standalone advisors
 python run.py jdb --account 100000 --risk 0.01 --instrument jdb_original --md-out reports/jdb_original_live_action_plan.md
+python run.py timeflies --profile small_20k_rut --refresh-cache
+```
 
-# 3. Track Live Open Positions (auto-deducted from remaining JDB risk & Max 2/Category caps!)
+### Live Position Tracking & Pre-Trade Option Quote Gate
+```powershell
+# Manage live trades in data/positions.json
 python run.py positions list
 python run.py positions add --sleeve jdb --symbol IWM --category US_Indices --instrument cme_micro_future --direction short --qty 1 --bp 900 --risk 467 --notes "1x M2K @ 2804 SL 2897"
-python run.py positions close --id JDB-2026-12-12-IWM --pnl 650
+python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 
-# 4. Standalone Strategy Advisors & Live Option-Chain Quote Gate
-python run.py timeflies --profile small_20k_rut
-python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
+# Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
+python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# 5. Run All 36 Unit Tests
+# Run full unit test suite (37 tests)
 python run.py test
 ```
 
 ---
 
-## Documentation Index
+## 7. Weekly Operating Workflow (EU Trader)
+
+1. **Daily / Intraday (`15:30–22:00 CET`):** Keep `python run.py app --profile small_20k` (or your chosen strategy) running. Act on **`ENTRY_SIGNAL`** cards (e.g., Tier 2 `C2 50%` bounces, `EXIT_SL`, `HANDOFF_K1`), verify live Bid/Ask in IBKR before sending limit orders, and click **Mark Filled** to keep `data/positions.json` synchronized.
+2. **Thursday Late Session (`19:30–22:00 CET` / `13:30–16:00 ET`) — TimeFlies Window:** If `^RVX <= 30%` / `^VIX <= 25%` and no TimeFlies trade is currently open, the app fires a TimeFlies `ENTRY_SIGNAL`. Enter **Combo A** (Put Diagonal) + **Combo B** (Call BWB) as mid-price limit orders, set `+10%` BP TP / `-18%` BP SL alerts, and mark filled so Wednesday `2 DTE` exit alerts fire automatically.
+3. **Friday After Close / Weekend — Weekly Refresh:** Click **Refresh Yahoo** + **Sync Weekly Setups** in the Web UI (or run `python run.py plan --profile <name> --refresh-cache`) to refresh completed Weekly/Monthly candles and arm next week's levels.
+
+---
+
+## 8. Repository Structure
+
+```text
+Options/
+├── run.py                                  # Single CLI entry point (app, watch, plan, barbell, jdb, timeflies, positions, options-check, profiles, test)
+├── config/
+│   ├── profiles.json                       # Named presets: Barbell (<= $35k) vs. Pure JDB (> $35k)
+│   ├── alerts.example.json                 # Template for Telegram / Discord / Windows Balloon alerts (copy -> config/alerts.json, gitignored)
+│   ├── positions.example.json              # Template for live open-position tracking (copy -> data/positions.json, gitignored)
+│   └── watchlists/
+│       └── jdb_50.json                     # 50-ticker JDB watchlist (19 directly observed + 31 macro/sector peers)
+├── data/
+│   ├── cache/                              # Deduplicated 30y Yahoo Finance daily OHLC cache (auto-sliced in memory; gitignored)
+│   ├── quotes/                             # Live Yahoo Finance option-chain snapshots (audit trail)
+│   ├── positions.json                      # Personal live trade ledger (gitignored)
+│   └── signals.db                          # SQLite state store for armed setups & alert history (gitignored)
+├── docs/
+│   ├── guides/                             # Operator guides (how_to_read_barbell / jdb / timeflies)
+│   ├── jdb/                                # JDB strategy report, quant spec, 15y backtest & 5-point validation report
+│   └── timeflies/                          # TimeFlies strategy report, quant spec, 12y backtest & 5-point validation report
+├── reports/                                # Generated weekly Markdown action plans (barbell / jdb / jdb_original / timeflies)
+├── out/                                    # Generated machine-readable JSON outputs (gitignored)
+├── src/
+│   └── options_lab/
+│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, notifier.py, web.py, static/index.html
+│       ├── core/                           # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original), profiles.py
+│       ├── strategies/
+│       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
+│       │   └── timeflies/                  # backtest.py, advisor.py
+│       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
+└── tests/                                  # 37 unit tests covering core, strategies, barbell guardrail, positions, CLI & Level 1 app
+```
+
+---
+
+## 9. Documentation Index
 
 * **Operator Guides (`docs/guides/`):**
   * [How to Read `barbell_live_action_plan.md`](docs/guides/how_to_read_barbell_action_plan.md)
@@ -87,6 +220,17 @@ python run.py test
   * [Original JDB (`jdb_original`) Live Action Plan](reports/jdb_original_live_action_plan.md)
   * [JDB Live Action Plan](reports/jdb_live_action_plan.md)
   * [TimeFlies Live Action Plan](reports/timeflies_live_action_plan.md)
-* **Research, Specs & Validation Reports:**
+* **Research, Specs & Pre-Live Validation Reports:**
   * JDB (`docs/jdb/`): [Strategy Report](docs/jdb/strategy_report.md) · [Quant Spec](docs/jdb/quantitative_spec.md) · [Backtest Results](docs/jdb/backtest_results_and_interpretation.md) · [Validation Report](docs/jdb/validation_report.md)
   * TimeFlies (`docs/timeflies/`): [Strategy Report](docs/timeflies/strategy_report.md) · [Quant Spec](docs/timeflies/quantitative_spec.md) · [Backtest Results](docs/timeflies/backtest_results_and_interpretation.md) · [Validation Report](docs/timeflies/validation_report.md)
+
+---
+
+## 10. Requirements, Testing & Caveats
+
+* **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
+* **Testing:** Run `python run.py test` (all **37** unit tests execute in `~4.5s` offline).
+* **Operational Caveats (Level 1):**
+  * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
+  * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).
+  * This software is for quantitative research, education, and disciplined decision support — **not financial advice**.
