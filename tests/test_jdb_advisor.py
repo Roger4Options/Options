@@ -7,6 +7,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from options_lab.core.instruments import (  # noqa: E402
     build_futures_proposal,
+    build_jdb_original_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
 )
@@ -111,6 +112,30 @@ class TestJDBAdvisor(unittest.TestCase):
         self.assertIn("MES", inst_both)
         self.assertIn("Opts:", sz_both)
         self.assertIn("Fut:", sz_both)
+
+    def test_jdb_original_cake_cherry_proposal_and_rendering(self) -> None:
+        acfg = AdvisorConfig(account_size=100_000.0, risk_per_trade=0.01, instrument_mode="jdb_original")
+        # Short C2 setup: Entry=280, Stop=290, Target=220 -> 1R=$1,000 (Cake=$667 -> 66 sh; Cherry=$333 -> K1/K2/K3 puts)
+        orig_s = build_jdb_original_proposal("short", 280.0, 290.0, 220.0, 0.25, 100_000.0, 1_000.0, acfg)
+        self.assertEqual(orig_s["action"], "SHORT")
+        self.assertEqual(orig_s["cake_shares"], 66)
+        self.assertGreater(orig_s["strikes"]["K1"], orig_s["strikes"]["K2"])
+        self.assertGreater(orig_s["strikes"]["K2"], orig_s["strikes"]["K3"])
+        self.assertGreater(orig_s["tail_rr_plus20pct"], orig_s["staged_rr_at_target"])
+
+        # Long C3 setup with tight 3.7% stop and 3% risk ($3k -> 2/3=$2k Cake -> $54.2k notional > $50k 50% cap!)
+        orig_l = build_jdb_original_proposal("long", 31.46, 30.30, 56.75, 0.28, 100_000.0, 3_000.0, acfg)
+        self.assertEqual(orig_l["action"], "BUY")
+        self.assertTrue(orig_l["cake_notional_capped"])
+        self.assertLessEqual(orig_l["cake_notional_usd"], 50_000.0)
+        self.assertLess(orig_l["strikes"]["K1"], orig_l["strikes"]["K2"])
+        self.assertLess(orig_l["strikes"]["K2"], orig_l["strikes"]["K3"])
+
+        inst_o, sz_o = format_execution_cell({"jdb_original_proposal": orig_s}, "jdb_original")
+        self.assertIn("SHORT 66 sh", inst_o)
+        self.assertIn("P/", inst_o)
+        self.assertIn("Staged", sz_o)
+        self.assertIn("Cherry:", sz_o)
 
 
 if __name__ == "__main__":

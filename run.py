@@ -5,15 +5,23 @@ Options Lab — Single Unified Command-Line Entry Point.
 Clean 1-line commands backed by named account profiles (config/profiles.json) and
 your live open-position risk ledger (data/positions.json):
 
+  - Small accounts (<= $35k) run BARBELL mode (Simon Black TimeFlies + JDB).
+  - Larger accounts (> $35k) run PURE JDB mode (NO TimeFlies barbell) — either
+    Original @JDB_trading instruments (`jdb_original`: 2/3 Cake Shares + 1/3 K1/K2/K3 OTM Ladder)
+    or EU spreads / CME Micro & E-Mini futures (`options`, `mes`, `both`).
+
+Usage:
   python run.py profiles
-  python run.py barbell --profile small_20k
-  python run.py barbell --profile large_200k --refresh-cache
-  python run.py jdb --profile small_20k --instrument both
+  python run.py plan --profile small_20k              # Auto-routes to Small-Account Barbell
+  python run.py plan --profile small_20k_original     # Small-Account Barbell with Original JDB Cake+Cherry
+  python run.py plan --profile jdb_original_100k      # Pure Original JDB ($100k, NO Barbell)
+  python run.py plan --profile jdb_original_200k      # Pure Original JDB ($200k, NO Barbell)
+  python run.py plan --profile jdb_mes_200k           # Pure JDB CME Micro/E-Mini ($200k, NO Barbell)
+  python run.py barbell --profile small_20k           # Explicit Small-Account Barbell (<= $35k guardrail)
+  python run.py jdb --profile jdb_original_100k       # Explicit Standalone JDB
   python run.py timeflies --profile small_20k_rut
-  python run.py positions list
-  python run.py positions add --sleeve jdb --symbol FXI --category China_EM --instrument option_spread --direction long --qty 2 --bp 356 --risk 356 --notes "2x 32C/50C"
-  python run.py positions close --id JDB-2026-12-11-FXI --pnl 420
-  python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
+  python run.py positions list | add | close
+  python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
   python run.py test
 """
 
@@ -43,6 +51,7 @@ from options_lab.strategies.timeflies import advisor as tf_advisor_mod  # noqa: 
 
 PROFILES_PATH = ROOT / "config" / "profiles.json"
 DEFAULT_POSITIONS_PATH = ROOT / "data" / "positions.json"
+DEFAULT_BARBELL_MAX_ACCOUNT_USD = 35_000.0
 
 
 def load_profile(name: Optional[str], profiles_path: Path = PROFILES_PATH) -> tuple[str, dict[str, Any]]:
@@ -52,30 +61,66 @@ def load_profile(name: Optional[str], profiles_path: Path = PROFILES_PATH) -> tu
     if prof_name not in profiles:
         avail = ", ".join(sorted(profiles.keys()))
         raise SystemExit(f"Unknown profile '{prof_name}'. Available profiles: {avail}")
-    return prof_name, profiles[prof_name]
+    prof = dict(profiles[prof_name])
+    prof.setdefault("barbell_max_account_usd", float(data.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD)))
+    if "strategy_mode" not in prof:
+        prof["strategy_mode"] = "barbell" if float(prof["account"]) <= prof["barbell_max_account_usd"] else "jdb_only"
+    return prof_name, prof
 
 
 def _cmd_profiles() -> int:
     data = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
     default_name = data.get("default_profile", "")
-    print("\nConfigured Account Profiles (config/profiles.json):")
+    max_barbell = float(data.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD))
+    print(f"\nConfigured Account Profiles (config/profiles.json | Barbell limited to accounts <= ${max_barbell:,.0f}):")
     for k, p in data.get("profiles", {}).items():
         tag = " [DEFAULT]" if k == default_name else ""
+        mode = p.get("strategy_mode", "barbell" if float(p["account"]) <= max_barbell else "jdb_only")
+        mode_lbl = "BARBELL (Small Acct)" if mode == "barbell" else "JDB ONLY (No Barbell)"
+        tf_part = (
+            f"TF=${p['timeflies_capital']:,.0f} (BP<=${p['timeflies_bp']:,.0f}) | "
+            if mode == "barbell"
+            else "No TimeFlies | "
+        )
         print(
-            f"  - {k:<15}{tag}: Account=${p['account']:,.0f} | TF=${p['timeflies_capital']:,.0f} (BP<=${p['timeflies_bp']:,.0f}) | "
-            f"JDB Risk={p['jdb_risk']*100:.1f}% | Mode={p['jdb_instrument'].upper()}"
+            f"  - {k:<19}{tag} [{mode_lbl}]: Account=${p['account']:,.0f} | {tf_part}"
+            f"JDB Risk={p['jdb_risk']*100:.1f}% | Inst={p['jdb_instrument'].upper()}"
         )
         print(f"    {p.get('description', '')}")
     return 0
 
 
-def _cmd_barbell(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="run.py barbell", add_help=True)
-    p.add_argument("--profile", type=str, default=None, help="Named profile from config/profiles.json (default: small_20k)")
+def _cmd_plan(argv: list[str]) -> int:
+    """Smart router: runs Barbell for small-account profiles (<= $35k), or pure JDB for larger profiles."""
+    p = argparse.ArgumentParser(prog="run.py plan", add_help=True)
+    p.add_argument("--profile", type=str, default=None, help="Named profile from config/profiles.json")
     known, extra = p.parse_known_args(argv)
     prof_name, prof = load_profile(known.profile)
-    print(f"[Profile: {prof_name}] {prof.get('description', '')}")
+    mode = prof["strategy_mode"]
+    if mode == "barbell":
+        return _cmd_barbell(["--profile", prof_name] + extra)
+    return _cmd_jdb(["--profile", prof_name] + extra)
 
+
+def _cmd_barbell(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="run.py barbell", add_help=True)
+    p.add_argument("--profile", type=str, default=None, help="Named small-account profile from config/profiles.json")
+    known, extra = p.parse_known_args(argv)
+    prof_name, prof = load_profile(known.profile)
+    force = "--force-barbell" in extra
+    max_barbell = float(prof.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD))
+
+    if not force and (prof["strategy_mode"] != "barbell" or float(prof["account"]) > max_barbell):
+        print(
+            f"[Guardrail] Profile '{prof_name}' (${prof['account']:,.0f}) is configured for PURE JDB (no Barbell).\n"
+            f"Barbell (TimeFlies + JDB) is reserved for small accounts (<= ${max_barbell:,.0f}).\n"
+            f"Use `python run.py plan --profile {prof_name}` or `python run.py jdb --profile {prof_name}` instead "
+            f"(or pass `--force-barbell` to explicitly override).",
+            file=sys.stderr,
+        )
+        return 2
+
+    print(f"[Profile: {prof_name} | SMALL-ACCOUNT BARBELL] {prof.get('description', '')}")
     forwarded = [
         "--account", str(prof["account"]),
         "--timeflies-capital", str(prof["timeflies_capital"]),
@@ -97,29 +142,40 @@ def _cmd_jdb(argv: list[str]) -> int:
     forwarded: list[str] = []
     if known.profile is not None:
         prof_name, prof = load_profile(known.profile)
-        jdb_cap = max(1000.0, float(prof["account"]) - float(prof["timeflies_capital"]))
-        print(f"[Profile: {prof_name} -> JDB Sleeve ${jdb_cap:,.0f}]")
+        is_barbell = prof["strategy_mode"] == "barbell"
+        jdb_cap = max(1000.0, float(prof["account"]) - (float(prof["timeflies_capital"]) if is_barbell else 0.0))
+        default_md = prof.get("md_out") if not is_barbell else "reports/jdb_live_action_plan.md"
+        default_json = prof.get("json_out") if not is_barbell else "out/jdb_live_action_plan.json"
+        print(f"[Profile: {prof_name} | PURE JDB ${jdb_cap:,.0f} ({prof['jdb_instrument'].upper()})] {prof.get('description', '')}")
         forwarded = [
             "--account", str(jdb_cap),
             "--risk", str(prof["jdb_risk"]),
             "--instrument", str(prof["jdb_instrument"]),
             "--watchlist", str(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json")),
-            "--md-out", "reports/jdb_live_action_plan.md",
-            "--json-out", "out/jdb_live_action_plan.json",
+            "--md-out", str(default_md),
+            "--json-out", str(default_json),
         ]
     return jdb_advisor_mod.main(forwarded + extra)
 
 
 def _cmd_timeflies(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="run.py timeflies", add_help=True)
-    p.add_argument("--profile", type=str, default=None, help="Optional profile from config/profiles.json")
+    p.add_argument("--profile", type=str, default=None, help="Optional small-account profile from config/profiles.json")
     known, extra = p.parse_known_args(argv)
     forwarded: list[str] = []
     if known.profile is not None:
         prof_name, prof = load_profile(known.profile)
-        print(f"[Profile: {prof_name} -> TimeFlies Sleeve ${prof['timeflies_capital']:,.0f}, BP <= ${prof['timeflies_bp']:,.0f}]")
+        tf_cap = float(prof.get("timeflies_capital", 0.0))
+        if tf_cap <= 0:
+            print(
+                f"[Notice] Profile '{prof_name}' has no TimeFlies allocation (JDB-only profile). "
+                "Use a small-account profile (e.g. `small_20k`, `small_20k_rut`) or pass `--account` directly.",
+                file=sys.stderr,
+            )
+            return 2
+        print(f"[Profile: {prof_name} -> TimeFlies Sleeve ${tf_cap:,.0f}, BP <= ${prof['timeflies_bp']:,.0f}]")
         forwarded = [
-            "--account", str(prof["timeflies_capital"]),
+            "--account", str(tf_cap),
             "--max-util", "1.0",
             "--md-out", "reports/timeflies_live_action_plan.md",
             "--json-out", "out/timeflies_live_action_plan.json",
@@ -138,7 +194,7 @@ def _cmd_positions(argv: list[str]) -> int:
     p_add.add_argument("--sleeve", choices=["timeflies", "jdb"], required=True)
     p_add.add_argument("--symbol", type=str, required=True)
     p_add.add_argument("--category", type=str, default="Uncategorized")
-    p_add.add_argument("--instrument", type=str, default="option_spread", help="option_5leg | option_spread | cme_micro_future")
+    p_add.add_argument("--instrument", type=str, default="option_spread", help="option_5leg | option_spread | cme_micro_future | jdb_original")
     p_add.add_argument("--direction", choices=["long", "short", "neutral"], default="neutral")
     p_add.add_argument("--qty", type=int, default=1)
     p_add.add_argument("--bp", type=float, required=True, help="Deployed Buying Power / debit paid in USD")
@@ -213,6 +269,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     cmd, rest = args[0], args[1:]
     if cmd == "profiles":
         return _cmd_profiles()
+    if cmd == "plan":
+        return _cmd_plan(rest)
     if cmd == "barbell":
         return _cmd_barbell(rest)
     if cmd == "jdb":

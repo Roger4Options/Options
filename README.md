@@ -12,7 +12,7 @@ Modular, zero-dependency Python 3.12 research, backtesting, and weekly EU live e
 Options/
 ├── run.py                           # Single 1-line CLI entry point (barbell, jdb, timeflies, positions, test)
 ├── config/
-│   ├── profiles.json                # Named account presets: small_20k, small_20k_rut, medium_75k, large_200k
+│   ├── profiles.json                # Presets: Barbell (small <= $35k) vs. Pure JDB Original/MES (> $35k)
 │   ├── positions.example.json       # Template for live open-position risk tracking
 │   └── watchlists/
 │       └── jdb_50.json              # 50-ticker JDB watchlist (19 directly observed + 31 macro/sector peers)
@@ -33,7 +33,7 @@ Options/
 │       │   ├── jdb/                 # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/           # backtest.py, advisor.py
 │       └── portfolio/               # barbell.py (unified advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                           # 31 unit tests across core, strategies, barbell, positions & CLI
+└── tests/                           # 32 unit tests across core, strategies, barbell guardrail, positions & CLI
 ```
 
 ---
@@ -41,20 +41,18 @@ Options/
 ## Quick Start (1-Line Commands via `run.py`)
 
 ```powershell
-# 1. Inspect available account profiles (small_20k, small_20k_rut, medium_75k, large_200k)
+# 1. Inspect available account profiles (Barbell <= $35k vs. Pure JDB > $35k)
 python run.py profiles
 
-# 2. Generate Unified Weekly Barbell Action Plan (Small $20k EU Account: $3k TimeFlies <=$1k BP + $17k JDB)
-python run.py barbell --profile small_20k
+# 2. Smart 1-Line Plan Runner (`plan` auto-routes Small -> Barbell, Medium/Large -> Pure JDB)
+python run.py plan --profile small_20k --refresh-cache         # Small $20k Barbell (EU spreads + CME Micros)
+python run.py plan --profile small_20k_original                # Small $20k Barbell (Original JDB Cake+Cherry)
+python run.py plan --profile jdb_original_100k --refresh-cache # Pure Original @JDB_trading ($100k, NO Barbell)
+python run.py plan --profile jdb_original_200k                 # Pure Original @JDB_trading ($200k, NO Barbell)
+python run.py plan --profile jdb_mes_200k                      # Pure JDB CME Micro/E-Mini ($200k, NO Barbell)
 
-# Weekly refresh (downloads latest Yahoo Finance bars into deduplicated cache before scanning)
-python run.py barbell --profile small_20k --refresh-cache
-
-# Larger Account ($200k: $12k TimeFlies ~$6k BP + $188k JDB using CME Micro/E-Mini futures)
-python run.py barbell --profile large_200k --refresh-cache
-
-# Override JDB instrument on the fly (options | mes | both)
-python run.py barbell --profile small_20k --jdb-instrument options
+# Override JDB instrument on the fly (`options` | `mes` | `both` | `jdb_original`)
+python run.py jdb --account 100000 --risk 0.01 --instrument jdb_original --md-out reports/jdb_original_live_action_plan.md
 
 # 3. Track Live Open Positions (auto-deducted from remaining JDB risk & Max 2/Category caps!)
 python run.py positions list
@@ -62,11 +60,10 @@ python run.py positions add --sleeve jdb --symbol IWM --category US_Indices --in
 python run.py positions close --id JDB-2026-12-12-IWM --pnl 650
 
 # 4. Standalone Strategy Advisors & Live Option-Chain Quote Gate
-python run.py jdb --profile small_20k --instrument both
 python run.py timeflies --profile small_20k_rut
-python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
+python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
 
-# 5. Run All 31 Unit Tests
+# 5. Run All 32 Unit Tests
 python run.py test
 ```
 
@@ -79,7 +76,8 @@ python run.py test
   * [How to Read `jdb_live_action_plan.md`](docs/guides/how_to_read_jdb_action_plan.md)
   * [How to Read `timeflies_live_action_plan.md`](docs/guides/how_to_read_timeflies_action_plan.md)
 * **Generated Live Action Plans (`reports/`):**
-  * [Unified Barbell Live Action Plan](reports/barbell_live_action_plan.md)
+  * [Unified Small-Account Barbell Live Action Plan](reports/barbell_live_action_plan.md)
+  * [Original JDB (`jdb_original`) Live Action Plan](reports/jdb_original_live_action_plan.md)
   * [JDB Live Action Plan](reports/jdb_live_action_plan.md)
   * [TimeFlies Live Action Plan](reports/timeflies_live_action_plan.md)
 * **Research, Specs & Validation Reports:**

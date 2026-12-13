@@ -1,8 +1,10 @@
 {
   "default_profile": "small_20k",
+  "barbell_max_account_usd": 35000.0,
   "profiles": {
     "small_20k": {
-      "description": "EU Small Account ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (BOTH EU spreads & CME Micros)",
+      "strategy_mode": "barbell",
+      "description": "Small Account Barbell ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (EU Spreads & CME Micros)",
       "account": 20000.0,
       "timeflies_capital": 3000.0,
       "timeflies_bp": 1000.0,
@@ -14,7 +16,8 @@
       "json_out": "out/barbell_live_action_plan.json"
     },
     "small_20k_rut": {
-      "description": "EU Small Account ($20k) running 1x ^RUT inside $3k TimeFlies Cash Sleeve (~$1,682 BP + $1,318 buffer) + $17k JDB",
+      "strategy_mode": "barbell",
+      "description": "Small Account Barbell ($20k): 1x ^RUT inside $3k TimeFlies Cash Sleeve (~$1,682 BP + $1,318 buffer) + $17k JDB (EU Spreads & CME Micros)",
       "account": 20000.0,
       "timeflies_capital": 3000.0,
       "timeflies_bp": 1700.0,
@@ -25,29 +28,57 @@
       "md_out": "reports/barbell_live_action_plan.md",
       "json_out": "out/barbell_live_action_plan.json"
     },
-    "medium_75k": {
-      "description": "EU Medium Account ($75k): $6k TimeFlies Cash Sleeve (~$3k BP -> 1x ^RUT) + $69k JDB (BOTH options & MES/MNQ/M2K)",
-      "account": 75000.0,
-      "timeflies_capital": 6000.0,
-      "timeflies_bp": 3000.0,
-      "jdb_risk": 0.025,
-      "jdb_instrument": "both",
+    "small_20k_original": {
+      "strategy_mode": "barbell",
+      "description": "Small Account Barbell ($20k): $3k TimeFlies (<= $1k BP) + $17k JDB using Original @JDB_trading instruments (2/3 Cake Shares + 1/3 K1/K2/K3 Ladder)",
+      "account": 20000.0,
+      "timeflies_capital": 3000.0,
+      "timeflies_bp": 1000.0,
+      "jdb_risk": 0.03,
+      "jdb_instrument": "jdb_original",
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
       "md_out": "reports/barbell_live_action_plan.md",
       "json_out": "out/barbell_live_action_plan.json"
     },
-    "large_200k": {
-      "description": "EU Large Account ($200k): $12k TimeFlies Cash Sleeve (~$6k BP -> 2x ^RUT / 1x ^GSPC) + $188k JDB (CME Micro/E-Mini primary)",
+    "jdb_original_100k": {
+      "strategy_mode": "jdb_only",
+      "description": "Original @JDB_trading Strategy ($100k, NO Barbell): 100% JDB using 2/3 Linear Cake Shares + 1/3 3-Strike OTM Option Ladder (K1/K2/K3)",
+      "account": 100000.0,
+      "timeflies_capital": 0.0,
+      "timeflies_bp": 0.0,
+      "jdb_risk": 0.01,
+      "jdb_instrument": "jdb_original",
+      "jdb_watchlist": "config/watchlists/jdb_50.json",
+      "positions_file": "data/positions.json",
+      "md_out": "reports/jdb_original_live_action_plan.md",
+      "json_out": "out/jdb_original_live_action_plan.json"
+    },
+    "jdb_original_200k": {
+      "strategy_mode": "jdb_only",
+      "description": "Original @JDB_trading Strategy ($200k, NO Barbell): 100% JDB using 2/3 Linear Cake Shares + 1/3 3-Strike OTM Option Ladder (K1/K2/K3)",
       "account": 200000.0,
-      "timeflies_capital": 12000.0,
-      "timeflies_bp": 6000.0,
+      "timeflies_capital": 0.0,
+      "timeflies_bp": 0.0,
+      "jdb_risk": 0.015,
+      "jdb_instrument": "jdb_original",
+      "jdb_watchlist": "config/watchlists/jdb_50.json",
+      "positions_file": "data/positions.json",
+      "md_out": "reports/jdb_original_live_action_plan.md",
+      "json_out": "out/jdb_original_live_action_plan.json"
+    },
+    "jdb_mes_200k": {
+      "strategy_mode": "jdb_only",
+      "description": "Pure JDB Large Account ($200k, NO Barbell): 100% JDB via CME Micro/E-Mini Futures (MES/ES, MNQ/NQ, M2K/RTY, MGC) + EU Options fallback",
+      "account": 200000.0,
+      "timeflies_capital": 0.0,
+      "timeflies_bp": 0.0,
       "jdb_risk": 0.02,
       "jdb_instrument": "mes",
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
-      "md_out": "reports/barbell_live_action_plan.md",
-      "json_out": "out/barbell_live_action_plan.json"
+      "md_out": "reports/jdb_live_action_plan.md",
+      "json_out": "out/jdb_live_action_plan.json"
     }
   }
 }

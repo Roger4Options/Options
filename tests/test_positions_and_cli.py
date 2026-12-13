@@ -85,8 +85,18 @@ class TestPositionsAndCLI(unittest.TestCase):
     def test_barbell_integrates_open_positions_and_profiles_load(self) -> None:
         name, prof = run_cli.load_profile("small_20k")
         self.assertEqual(name, "small_20k")
+        self.assertEqual(prof["strategy_mode"], "barbell")
         self.assertEqual(prof["account"], 20000.0)
         self.assertEqual(prof["timeflies_bp"], 1000.0)
+
+        # Larger profiles are strictly JDB-only (no Barbell) and default to jdb_original
+        n_orig, p_orig = run_cli.load_profile("jdb_original_100k")
+        self.assertEqual(n_orig, "jdb_original_100k")
+        self.assertEqual(p_orig["strategy_mode"], "jdb_only")
+        self.assertEqual(p_orig["jdb_instrument"], "jdb_original")
+        self.assertEqual(p_orig["timeflies_capital"], 0.0)
+        # Calling `run.py barbell` on a large JDB-only profile is blocked by the small-account guardrail
+        self.assertEqual(run_cli.main(["barbell", "--profile", "jdb_original_100k"]), 2)
 
         jdb_w = generate_synthetic_multi_ticker_bars()
         cat_map = {k: "Synthetic" for k in jdb_w}

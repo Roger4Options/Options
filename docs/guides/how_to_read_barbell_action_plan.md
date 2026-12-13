@@ -10,15 +10,22 @@ This guide explains every section, column, risk guardrail, and execution rule in
 
 Pick the preset from [`config/profiles.json`](../../config/profiles.json) matching your account size:
 
+> **Small-Account Barbell Rule (`<= \$35,000`):** Barbell (TimeFlies + JDB) is intentionally reserved for **small accounts (`<= \$35,000`)**. Accounts above `\$35,000` automatically route via `python run.py plan --profile ...` to **pure JDB** (`jdb_original_100k`, `jdb_original_200k`, or `jdb_mes_200k`) with zero TimeFlies sleeve (calling `run.py barbell` above `\$35k` is blocked by default unless `--force-barbell` is explicitly passed).
+
 ```powershell
-# Small EU Account ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (BOTH options & CME Micros)
-python run.py barbell --profile small_20k --refresh-cache
+# Small EU Account Barbell ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (EU Spreads & CME Micros)
+python run.py plan --profile small_20k --refresh-cache
 
-# Small EU Account preferring 1x ^RUT inside the same $3k TimeFlies cash sleeve (~$1,682 BP + $1,318 buffer)
-python run.py barbell --profile small_20k_rut --refresh-cache
+# Small EU Account Barbell preferring 1x ^RUT inside the same $3k cash sleeve (~$1,682 BP + $1,318 buffer)
+python run.py plan --profile small_20k_rut --refresh-cache
 
-# Larger Account ($200k): $12k TimeFlies Cash Sleeve (~$6k BP) + $188k JDB (CME Micro/E-Mini Futures primary)
-python run.py barbell --profile large_200k --refresh-cache
+# Small Account Barbell using Original @JDB_trading instruments (2/3 Cake Shares + 1/3 K1/K2/K3 Ladder)
+python run.py plan --profile small_20k_original --refresh-cache
+
+# Larger Accounts (> $35k) automatically skip Barbell and run Pure JDB:
+python run.py plan --profile jdb_original_100k --refresh-cache
+python run.py plan --profile jdb_original_200k --refresh-cache
+python run.py plan --profile jdb_mes_200k --refresh-cache
 
 # Optional: Log any live trade you open so future runs deduct used risk & flag held tickers / full sectors
 python run.py positions add --sleeve jdb --symbol IWM --category US_Indices --instrument cme_micro_future --direction short --qty 1 --bp 900 --risk 467

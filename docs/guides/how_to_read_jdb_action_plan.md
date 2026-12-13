@@ -9,11 +9,11 @@ This guide explains every section, column, number, and decision rule in [`report
 Run the advisor once per week (Friday after market close or Monday before the open) using a preset from [`config/profiles.json`](../../config/profiles.json) or explicit flags:
 
 ```powershell
-# Recommended 1-line profile run (small EU account, BOTH options & CME Micro futures)
-python run.py jdb --profile small_20k --refresh-cache
+# Pure Original @JDB_trading Strategy ($100k+, NO Barbell): 2/3 Linear Cake Shares + 1/3 K1/K2/K3 OTM Ladder
+python run.py plan --profile jdb_original_100k --refresh-cache
 
-# Or customize account size, risk, and execution instrument (options | mes | both)
-python run.py jdb --refresh-cache --account 20000 --risk 0.02 --instrument both --md-out reports/jdb_live_action_plan.md
+# Or customize account size, risk, and execution instrument (options | mes | both | jdb_original)
+python run.py jdb --refresh-cache --account 100000 --risk 0.01 --instrument jdb_original --md-out reports/jdb_original_live_action_plan.md
 ```
 
 Then read `reports/jdb_live_action_plan.md` strictly **top to bottom**:
@@ -36,7 +36,7 @@ Example line:
 | **`Account` & `Risk/Trade`** | Defines `1R = Account × Risk/Trade` (e.g., `\$20,000 × 5% = \$1,000`, or `\$20,000 × 1% = \$200`). | Every position size in Sections 3 & 4 is scaled to this exact dollar risk (`1R`). |
 | **Portfolio Open-Risk Cap (`10%` default)** | Limits total simultaneous open risk to `10%` of equity (`--max-open-risk 0.10`). | At **`1%` risk/trade**, you can hold up to **10** concurrent trades. At **`5%` risk/trade**, you can only hold **2** concurrent trades (`2 × 5% = 10%`) — which is why raising `--risk` from `1%` to `5%` cuts backtest trade count and raises `Max DD` (`31%–40%`). |
 | **Notional Cap (`50%` per trade)** | Caps any single linear stock/ETF position at `50%` of account equity (`\$10,000` on a `\$20,000` account) so tight stops never create dangerous margin leverage. | Whenever `Linear Shares` and `Cake Shares` show the **same number** (e.g., `FXI: 317.9 sh` = `\$10,000`), the 50% notional cap is active and your actual linear risk is *smaller* than `1R`. |
-| **`Instrument Mode` (`options` / `mes` / `both`)** | Selects EU execution vehicle: defined-risk **Vertical Option Spreads**, **CME Micro/E-Mini Futures** (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MYM`, `MGC`), or **both** side-by-side. | On small accounts, if `1x` micro stop exceeds `1R` (e.g., `MES` weekly stop `\$2,367 > \$510`), the advisor outputs `0x` and auto-redirects to a vertical option spread. On large accounts (`>= 10` micros), it auto-consolidates into Full E-Minis + micro remainder + 2/3 Cake / 1/3 Cherry options. |
+| **`Instrument Mode` (`options` / `mes` / `both` / `jdb_original`)** | Selects execution vehicle: **`jdb_original`** (authentic `@JDB_trading` **2/3 Linear Cake Shares** + **1/3 3-Strike OTM Option Ladder `K1/K2/K3`**, ~12M DTE, staged hand-off & free `K3` runner), EU **Vertical Option Spreads** (`options`), **CME Micro/E-Mini Futures** (`mes`), or **`both`**. | Larger accounts (`> \$35k`) run **pure JDB** (no TimeFlies barbell) via `python run.py plan --profile jdb_original_100k` or `jdb_original_200k`. Small accounts (`<= \$35k`) use Barbell (`small_20k`) where `0x MES` auto-redirects oversized futures to EU spreads. |
 | **`Sector Cap`** | `Max 2/Category` prevents stacking 6 correlated semiconductor or index bets at once. | Only the top 2 highest-scoring setups per category are promoted; extra setups are deferred. |
 | **`Short Gate`** | `QQQ < Weekly EMA20` (validated causal macro filter). | Blocks all Tier 1 & Tier 2 short proposals whenever `QQQ` is above its Weekly `EMA20`. |
 

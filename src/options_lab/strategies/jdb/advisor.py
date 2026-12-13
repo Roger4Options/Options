@@ -35,6 +35,7 @@ from options_lab.core.data import Bar
 from options_lab.core.instruments import (
     CME_FUTURES_SPECS,
     build_futures_proposal,
+    build_jdb_original_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
 )
@@ -68,9 +69,10 @@ class AdvisorConfig:
     max_entry_drift_pct: float = 0.08     # Warn/demote if price already moved >8% past trigger toward target
     opt_spread_stress: float = 0.15       # Validated realistic half-spread for stressed CC metrics
     iv_mult_stress: float = 1.15          # Validated realistic put-skew IV multiplier
-    instrument_mode: Literal["options", "mes", "both"] = "options"  # EU options spreads, CME Micro futures (MES/MNQ/M2K), or both
-    eu_options_only: bool = True          # European trader mode: no stock shorting; use vertical spreads or CME Micro futures
+    instrument_mode: Literal["options", "mes", "both", "jdb_original"] = "options"  # options, mes, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 OTM Ladder)
+    eu_options_only: bool = True          # European trader mode: no stock shorting; auto-False when instrument_mode=="jdb_original"
     spread_maturity_years: float = 0.5    # Default 6-month (180 DTE) vertical option spread maturity
+    original_option_maturity_years: float = 1.0  # Default 12-month (365 DTE) OTM option ladder for jdb_original mode
     spread_half_spread_pct: float = 0.05  # Conservative 5% half-spread slippage per leg on liquid spreads
     futures_max_margin_pct: float = 0.30  # Max 30% of JDB sleeve allocated to initial/maint margin on any 1 futures trade
     risk_free_rate: float = 0.04
@@ -316,8 +318,13 @@ def _scan_timeframe(
                         sym, sig.direction, last_close, sig.stop_price, sig.target_price,
                         acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
                     ),
+                    "jdb_original_proposal": build_jdb_original_proposal(
+                        sig.direction, last_close, sig.stop_price, sig.target_price, rvol,
+                        acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
+                    ),
                     "execution_guidance": _instrument_guidance(
-                        sig.direction, rvol, sig.low_iv_regime, pct_from_entry, acfg.eu_options_only
+                        sig.direction, rvol, sig.low_iv_regime, pct_from_entry,
+                        eu_options_only=(acfg.eu_options_only and acfg.instrument_mode != "jdb_original"),
                     ),
                 }
             )
@@ -371,9 +378,14 @@ def _scan_timeframe(
                                     sym, "short", entry_50, stop_70, ma200,
                                     acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
                                 ),
+                                "jdb_original_proposal": build_jdb_original_proposal(
+                                    "short", entry_50, stop_70, ma200, rvol,
+                                    acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
+                                ),
                                 "execution_guidance": (
-                                    "EU Mode: When price bounces to 50% Entry (low IV), enter Bear Put Debit Spread "
-                                    "(no stock shorting needed; verify live Bid/Ask via jdb_options_check.py --spread)"
+                                    "Original JDB Cake+Cherry: When price bounces to 50% Entry (low IV), short 2/3 Cake shares (SL @ 69.44%, close @ K1) + buy 1/3 Cherry 3-strike OTM Put Ladder K1/K2/K3 (verify live Ask via `python run.py options-check`)"
+                                    if acfg.instrument_mode == "jdb_original"
+                                    else "EU Mode: When price bounces to 50% Entry (low IV), enter Bear Put Debit Spread or CME Micro Future (verify live Bid/Ask via `python run.py options-check --mode spread`)"
                                 ),
                             }
                         )
@@ -499,6 +511,18 @@ def scan_possible_setups_now(
                     acfg.account_size * acfg.risk_per_trade,
                     acfg,
                 )
+            if "jdb_original_proposal" not in item:
+                ref_px = item["trigger_level"] if item["status"] in ("NEAR_RR_ARMED_C2", "DEFERRED_BY_SECTOR_CAP") else item["last_close"]
+                item["jdb_original_proposal"] = build_jdb_original_proposal(
+                    item["direction"],
+                    ref_px,
+                    item["stop"],
+                    item["target"],
+                    rvol_val,
+                    acfg.account_size,
+                    acfg.account_size * acfg.risk_per_trade,
+                    acfg,
+                )
             possible.append(item)
 
     # 1. Include any Tier 1 / Tier 2 setups deferred strictly by sector cap
@@ -589,7 +613,11 @@ def scan_possible_setups_now(
                                     "target": round(ma200, 2),
                                     "est_rr": round(rr, 2),
                                     "why_possible": f"Armed C2 ({c2.reason}) with {rr:.2f}x linear R/R (just below {acfg.min_rr:.1f}x gate)",
-                                    "what_to_wait_for": f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> enter Bear Put Spread (no short stock)",
+                                    "what_to_wait_for": (
+                                        f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> Short 2/3 Cake + 1/3 Put Ladder (K1/K2/K3)"
+                                        if acfg.instrument_mode == "jdb_original"
+                                        else f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> Bear Put Spread or CME Micro Future"
+                                    ),
                                 },
                                 rvol_val=rvol,
                             )
@@ -622,7 +650,11 @@ def scan_possible_setups_now(
                                 "target": round(ma200, 2),
                                 "est_rr": round(rr, 2),
                                 "why_possible": f"Just closed above {tf} {ma_name} after {prev_bear_streak} bear bars (R/R {rr:.2f}x to MA200)",
-                                "what_to_wait_for": f"Hold above {ma_val:.2f} -> Bull Call Spread or UCITS ETF",
+                                "what_to_wait_for": (
+                                    f"Hold above {ma_val:.2f} -> Buy 2/3 Cake + 1/3 Call Ladder (K1/K2/K3)"
+                                    if acfg.instrument_mode == "jdb_original"
+                                    else f"Hold above {ma_val:.2f} -> Bull Call Spread or UCITS ETF"
+                                ),
                             },
                             rvol_val=rvol,
                         )
@@ -646,7 +678,11 @@ def scan_possible_setups_now(
                                 "target": round(ma200, 2),
                                 "est_rr": round(rr, 2),
                                 "why_possible": f"{cur_bear_streak} {tf} bars below {ma_name}, now within {abs(dist_pct):.1f}% of breakout",
-                                "what_to_wait_for": f"{tf} close above {ma_val:.2f} -> Bull Call Spread",
+                                "what_to_wait_for": (
+                                    f"{tf} close above {ma_val:.2f} -> Buy 2/3 Cake + 1/3 Call Ladder"
+                                    if acfg.instrument_mode == "jdb_original"
+                                    else f"{tf} close above {ma_val:.2f} -> Bull Call Spread"
+                                ),
                             },
                             rvol_val=rvol,
                         )
@@ -683,7 +719,11 @@ def scan_possible_setups_now(
                                 "target": round(target, 2),
                                 "est_rr": round(rr, 2),
                                 "why_possible": f"Uptrend (>MA200, rising BB mid) within {dist_bbl:+.1f}% of {tf} Lower BB ({bb_l:.2f})",
-                                "what_to_wait_for": f"Wick touch of {bb_l:.2f} closing above band -> Bull Call Spread",
+                                "what_to_wait_for": (
+                                    f"Wick touch of {bb_l:.2f} closing above band -> Buy 2/3 Cake + 1/3 Call Ladder"
+                                    if acfg.instrument_mode == "jdb_original"
+                                    else f"Wick touch of {bb_l:.2f} closing above band -> Bull Call Spread"
+                                ),
                             },
                             rvol_val=rvol,
                         )
@@ -719,7 +759,11 @@ def scan_possible_setups_now(
                                 "target": round(ma200, 2),
                                 "est_rr": round(rr, 2),
                                 "why_possible": f"Within {dist_bbu:.1f}% of flattening W Upper BB ({bb_u:.2f}){div_note}",
-                                "what_to_wait_for": f"Rejection wick at {bb_u:.2f} closing below band -> Bear Put Spread (no short stock)",
+                                "what_to_wait_for": (
+                                    f"Rejection wick at {bb_u:.2f} closing below band -> Short 2/3 Cake + 1/3 Put Ladder"
+                                    if acfg.instrument_mode == "jdb_original"
+                                    else f"Rejection wick at {bb_u:.2f} closing below band -> Bear Put Spread or CME Micro"
+                                ),
                             },
                             rvol_val=rvol,
                         )
@@ -854,11 +898,12 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     m = report["macro_regime"]
     cfg = report["config"]
     bt = report["validated_backtest_summary"]
-    inst_mode: Literal["options", "mes", "both"] = cfg.get("instrument_mode", "options")
+    inst_mode: Literal["options", "mes", "both", "jdb_original"] = cfg.get("instrument_mode", "options")
     inst_header = {
         "options": "EU Vertical Option Spread (No Short Stock)",
         "mes": "CME Micro Futures (MES/MNQ/M2K/MGC -> Opts Fallback)",
         "both": "EU Options Spread / CME Micro Futures (MES/MNQ/M2K)",
+        "jdb_original": "Original JDB Cake (2/3 Shares) + Cherry (1/3 K1/K2/K3 Ladder)",
     }[inst_mode]
     lines: list[str] = [
         f"# JDB (`@JDB_trading`) Live Strategy Action Plan — `{m['as_of']}`",
@@ -928,11 +973,16 @@ def render_markdown_report(report: dict[str, Any]) -> str:
 
     lines.extend(["", "## 5. Possible Setups Right Now (Developing / Near-R/R / EU Option Spreads & CME Micro Futures)", ""])
     poss = report.get("possible_setups_now", [])
+    poss_note = (
+        "*Not strict Tier 1/2 entries yet — emerging setups formatted in **Original `@JDB_trading` Cake+Cherry** mode: `2/3` Linear Underlying Shares (hard stop, hand-off at `K1`) + `1/3` 3-Strike OTM Option Ladder (`K1`/`K2`/`K3`, ~12M maturity, uncapped `K3` runner).*"
+        if inst_mode == "jdb_original"
+        else f"*Not strict Tier 1/2 entries yet — emerging setups formatted for **`{inst_mode.upper()}`** execution (CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` auto-upgrade to `ES`/`NQ`/`RTY` at `>=10` micros for larger accounts, and safely fall back to EU Vertical Option Spreads when `1x` micro risk exceeds `1R` on small accounts or no direct CME micro exists).*"
+    )
     if not poss:
         lines.append("_No developing or near-trigger setups detected right now._")
     else:
         lines.extend([
-            f"*Not strict Tier 1/2 entries yet — emerging setups formatted for **`{inst_mode.upper()}`** execution (CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` auto-upgrade to `ES`/`NQ`/`RTY` at `>=10` micros for larger accounts, and safely fall back to EU Vertical Option Spreads when `1x` micro risk exceeds `1R` on small accounts or no direct CME micro exists).*",
+            poss_note,
             "",
             f"| Status | Ticker | Category | TF | Setup | Close | Trigger (Dist) | Stop | Target | Linear R/R | {inst_header} | Est R/R & Sizing | What to Wait For |",
             "| :--- | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- | :--- |",
@@ -984,6 +1034,10 @@ def print_terminal_report(report: dict[str, Any]) -> None:
         print(f"  Stressed Cake+Cherry: ${bc['final_equity']:,.0f} ({bc['total_return_pct']:+.1f}% | CAGR {bc['cagr_pct']:+.2f}% | DD {bc['max_drawdown_pct']:.1f}% | PF {bc['profit_factor']})")
 
     def _print_exec(item: dict[str, Any], suffix: str = "") -> None:
+        if inst_mode == "jdb_original":
+            orig = item.get("jdb_original_proposal", {})
+            print(f"             JDB Orig  : {orig.get('summary', 'N/A')}{suffix}")
+            return
         sp = item.get("option_spread", {})
         fp = item.get("futures_proposal", {})
         sp_str = f"{sp['legs_label']} | Debit~${sp['est_debit']} | SpreadR/R={sp['est_spread_rr']}x | {sp['sizing_note']}" if sp else "N/A"
@@ -1048,8 +1102,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--max-per-category", type=int, default=2, help="Max picks per sector category (default: 2)")
     parser.add_argument("--short-regime-ticker", type=str, default="QQQ", help="Macro short-regime reference ticker (default: QQQ)")
     parser.add_argument("--short-regime-ma", choices=["EMA20", "SMA20", "EMA50", "SMA50"], default="EMA20")
-    parser.add_argument("--instrument", choices=["options", "mes", "both"], default="both", help="JDB execution instrument: options, mes (CME Micro/E-Mini futures), or both (default: both)")
+    parser.add_argument("--instrument", choices=["options", "mes", "both", "jdb_original"], default="both", help="JDB execution instrument: options, mes (CME Micro/E-Mini futures), both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 OTM Ladder)")
     parser.add_argument("--spread-dte", type=int, default=180, help="Target DTE for EU vertical option spreads (default: 180)")
+    parser.add_argument("--original-dte", type=int, default=365, help="Target DTE for Original JDB 3-strike OTM option ladder (default: 365)")
     parser.add_argument("--skip-backtest", action="store_true", help="Skip 15y portfolio backtest context for faster scanning")
     parser.add_argument("--md-out", type=Path, help="Optional path to save Markdown Action Plan")
     parser.add_argument("--json-out", type=Path, help="Optional path to save JSON Action Plan")
@@ -1063,7 +1118,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         short_regime_ticker=args.short_regime_ticker,
         short_regime_ma=args.short_regime_ma,
         instrument_mode=args.instrument,
+        eu_options_only=(args.instrument != "jdb_original"),
         spread_maturity_years=max(30, args.spread_dte) / 365.0,
+        original_option_maturity_years=max(90, args.original_dte) / 365.0,
     )
 
     if args.demo:

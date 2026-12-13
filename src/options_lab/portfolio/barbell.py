@@ -64,7 +64,9 @@ class BarbellConfig:
     timeflies_capital: float = 3_000.0          # Total cash sleeve reserved for TimeFlies (default $3,000)
     timeflies_target_bp: float = 1_000.0        # Target deployed Buying Power per TimeFlies position (~$1,000 inside $3k sleeve)
     jdb_risk_pct_of_sleeve: float = 0.03        # 3% of JDB sleeve ($510 on $17k = 2.55% of total $20k)
-    jdb_instrument: Literal["options", "mes", "both"] = "both"  # options spreads, CME Micro futures (MES/MNQ/M2K), or both
+    jdb_instrument: Literal["options", "mes", "both", "jdb_original"] = "both"  # options, mes, both, or jdb_original
+    max_barbell_account_usd: float = 35_000.0   # Barbell (TimeFlies + JDB) is reserved for small accounts <= $35k
+    allow_large_barbell: bool = False           # Must explicitly pass --force-barbell to run Barbell above $35k
     jdb_min_rr: float = 5.0
     jdb_max_per_category: int = 2
     jdb_short_regime_ticker: str = "QQQ"
@@ -248,6 +250,12 @@ def run_barbell_advisor(
     positions: Optional[list[Position]] = None,
 ) -> dict[str, Any]:
     bcfg = bcfg or BarbellConfig()
+    if not bcfg.allow_large_barbell and bcfg.total_account > bcfg.max_barbell_account_usd:
+        raise ValueError(
+            f"Barbell (TimeFlies + JDB) is restricted to small accounts (<= ${bcfg.max_barbell_account_usd:,.0f}). "
+            f"For a ${bcfg.total_account:,.0f} account, run pure JDB (`python run.py plan --profile jdb_original_200k` or "
+            f"`python run.py jdb --account {int(bcfg.total_account)} --instrument jdb_original`), or pass --force-barbell to override."
+        )
     if bcfg.timeflies_capital >= bcfg.total_account:
         raise ValueError("timeflies_capital must be strictly less than total_account.")
 
@@ -279,7 +287,7 @@ def run_barbell_advisor(
         short_regime_ticker=bcfg.jdb_short_regime_ticker,
         short_regime_ma=bcfg.jdb_short_regime_ma,
         instrument_mode=bcfg.jdb_instrument,
-        eu_options_only=True,
+        eu_options_only=(bcfg.jdb_instrument != "jdb_original"),
         spread_maturity_years=max(30, bcfg.jdb_spread_dte) / 365.0,
     )
     jdb_report = run_advisor(jdb_bars_w, jdb_bars_m, cat_map, jdb_acfg, include_backtest=include_backtest)
@@ -391,11 +399,12 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     s1 = report["sleeve1_timeflies"]
     s2 = report["sleeve2_jdb"]
 
-    inst_mode: Literal["options", "mes", "both"] = cap.get("jdb_instrument_mode", "both")
+    inst_mode: Literal["options", "mes", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
     jdb_role_label = {
         "options": "EU Vertical Option Spreads",
         "mes": "CME Micro Futures (`MES`/`MNQ`/`M2K` -> Opts Fallback)",
         "both": "EU Options Spreads + CME Micro Futures (`MES`/`MNQ`/`M2K`)",
+        "jdb_original": "Original JDB Cake (2/3 Shares) + Cherry (1/3 K1/K2/K3 Ladder)",
     }[inst_mode]
 
     lines: list[str] = [
@@ -506,11 +515,12 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             )
 
     # Sleeve 2 — JDB EU Spreads / CME Micro Futures (MES/MNQ/M2K/MGC)
-    inst_mode: Literal["options", "mes", "both"] = cap.get("jdb_instrument_mode", "both")
+    inst_mode: Literal["options", "mes", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
     inst_col_name = {
         "options": "EU Vertical Spread (`~180d`)",
         "mes": "CME Micro Futures (`MES`/`MNQ`/`M2K` -> Opts Fallback)",
         "both": "EU Options Spread / CME Micro Futures (`MES`/`MNQ`/`M2K`)",
+        "jdb_original": "Original JDB Cake (2/3 Shares) + Cherry (1/3 K1/K2/K3 Ladder)",
     }[inst_mode]
 
     lines.extend([
@@ -619,39 +629,26 @@ def print_terminal_summary(report: dict[str, Any]) -> None:
     inst_mode = cap.get("jdb_instrument_mode", "both")
     print(f"\n[SLEEVE 2 — JDB ${cap['jdb_sleeve_usd']:,.0f}, 1R=${cap['jdb_1r_usd']:,.0f}, Mode={inst_mode.upper()}]")
     print(f"  Account Tier: {cap['account_tier']}")
+    def _fmt_term_exec(p: dict[str, Any]) -> str:
+        if inst_mode == "jdb_original":
+            return p.get("jdb_original_proposal", {}).get("summary", "N/A")
+        sp = p.get("option_spread", {})
+        fp = p.get("futures_proposal", {})
+        if inst_mode == "mes" and fp.get("supported"):
+            return fp["summary"]
+        if inst_mode == "both" and fp.get("supported"):
+            return f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x) | Fut: {fp['summary']}"
+        return f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x, {sp.get('sizing_note','')})"
+
     print(f"  Tier 1 Actionable ({len(s2['tier1_actionable_picks'])}):")
     for p in s2["tier1_actionable_picks"]:
-        sp = p.get("option_spread", {})
-        fp = p.get("futures_proposal", {})
-        if inst_mode == "mes" and fp.get("supported"):
-            line = fp["summary"]
-        elif inst_mode == "both" and fp.get("supported"):
-            line = f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x) | Fut: {fp['summary']}"
-        else:
-            line = f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x, {sp.get('sizing_note','')})"
-        print(f"    [S{p['score']:2d}] {p['ticker']:<5} {p['timeframe']} {p['component']:<16} | {line}")
+        print(f"    [S{p['score']:2d}] {p['ticker']:<5} {p['timeframe']} {p['component']:<16} | {_fmt_term_exec(p)}")
     print(f"  Tier 2 Armed Limits ({len(s2['tier2_armed_limit_picks'])}):")
     for p in s2["tier2_armed_limit_picks"]:
-        sp = p.get("option_spread", {})
-        fp = p.get("futures_proposal", {})
-        if inst_mode == "mes" and fp.get("supported"):
-            line = fp["summary"]
-        elif inst_mode == "both" and fp.get("supported"):
-            line = f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x) | Fut: {fp['summary']}"
-        else:
-            line = f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x, {sp.get('sizing_note','')})"
-        print(f"    [S{p['score']:2d}] {p['ticker']:<5} Limit50={p['limit_entry_50']:<6} (+{p['bounce_needed_pct']:.1f}%) | {line}")
+        print(f"    [S{p['score']:2d}] {p['ticker']:<5} Limit50={p['limit_entry_50']:<6} (+{p['bounce_needed_pct']:.1f}%) | {_fmt_term_exec(p)}")
     print(f"  Possible Setups Right Now ({len(s2['possible_setups_now'])} total; top 6 shown):")
     for p in s2["possible_setups_now"][:6]:
-        sp = p.get("option_spread", {})
-        fp = p.get("futures_proposal", {})
-        if inst_mode == "mes" and fp.get("supported"):
-            line = fp["summary"]
-        elif inst_mode == "both" and fp.get("supported"):
-            line = f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x) | Fut: {fp['summary']}"
-        else:
-            line = f"Opts: {sp.get('legs_label','')} ({sp.get('est_spread_rr')}x, {sp.get('sizing_note','')})"
-        print(f"    [{p['status']:<24}] {p['ticker']:<5} {p['timeframe']} {p['setup_type']:<16} ({p['distance_pct']:+.1f}%) | {line}")
+        print(f"    [{p['status']:<24}] {p['ticker']:<5} {p['timeframe']} {p['setup_type']:<16} ({p['distance_pct']:+.1f}%) | {_fmt_term_exec(p)}")
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -661,7 +658,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--timeflies-capital", type=float, default=3_000.0, help="Cash sleeve reserved for Simon Black TimeFlies (default: 3000)")
     parser.add_argument("--timeflies-bp", type=float, default=1_000.0, help="Target deployed Buying Power per TimeFlies position inside cash sleeve (default: 1000)")
     parser.add_argument("--jdb-risk", type=float, default=0.03, help="JDB risk per trade as fraction of JDB sleeve (default: 0.03)")
-    parser.add_argument("--jdb-instrument", choices=["options", "mes", "both"], default="both", help="JDB execution instrument: options, mes (CME Micro/E-Mini futures), or both (default: both)")
+    parser.add_argument("--jdb-instrument", choices=["options", "mes", "both", "jdb_original"], default="both", help="JDB execution instrument: options, mes, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 Ladder)")
+    parser.add_argument("--force-barbell", action="store_true", help="Override small-account Barbell guardrail (> $35k accounts default to pure JDB)")
     parser.add_argument("--jdb-watchlist", type=Path, default=Path("config/watchlists/jdb_50.json"))
     parser.add_argument("--positions", type=Path, default=Path("data/positions.json"), help="Optional JSON ledger of live open positions")
     parser.add_argument("--tf-symbols", type=str, default=",".join(DEFAULT_CANDIDATES))
@@ -678,6 +676,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         timeflies_target_bp=args.timeflies_bp,
         jdb_risk_pct_of_sleeve=args.jdb_risk,
         jdb_instrument=args.jdb_instrument,
+        allow_large_barbell=args.force_barbell,
     )
 
     if args.demo:

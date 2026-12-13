@@ -53,7 +53,7 @@ class TestBarbellAdvisor(unittest.TestCase):
         self.assertEqual(cap["jdb_instrument_mode"], "both")
         self.assertTrue(cap["account_tier"].startswith("SMALL ("))
 
-    def test_barbell_large_account_and_mes_vs_options_modes(self) -> None:
+    def test_barbell_small_account_guardrail_and_modes(self) -> None:
         jdb_w = generate_synthetic_multi_ticker_bars()
         cat_map = {k: "Synthetic" for k in jdb_w}
         tb, tiv = generate_synthetic_rut_daily_bars(320)
@@ -61,6 +61,20 @@ class TestBarbellAdvisor(unittest.TestCase):
             "^GSPC": (tb, tiv, SYMBOL_PROFILES["^GSPC"]),
             "^RUT": (tb, tiv, SYMBOL_PROFILES["^RUT"]),
         }
+        # Default guardrail blocks Barbell on accounts > $35,000
+        bcfg_blocked = BarbellConfig(
+            total_account=200_000.0,
+            timeflies_capital=12_000.0,
+            timeflies_target_bp=6_000.0,
+            jdb_risk_pct_of_sleeve=0.02,
+            jdb_instrument="mes",
+            jdb_short_regime_ticker="LEADER_A",
+        )
+        with self.assertRaises(ValueError) as ctx:
+            run_barbell_advisor(jdb_w, {}, cat_map, tf_map, bcfg_blocked, include_backtest=False)
+        self.assertIn("restricted to small accounts", str(ctx.exception))
+
+        # Explicit allow_large_barbell=True override still works when requested
         bcfg_large = BarbellConfig(
             total_account=200_000.0,
             timeflies_capital=12_000.0,
@@ -68,6 +82,7 @@ class TestBarbellAdvisor(unittest.TestCase):
             jdb_risk_pct_of_sleeve=0.02,
             jdb_instrument="mes",
             jdb_short_regime_ticker="LEADER_A",
+            allow_large_barbell=True,
         )
         rep_large = run_barbell_advisor(jdb_w, {}, cat_map, tf_map, bcfg_large, include_backtest=False)
         cap_l = rep_large["capital_allocation"]
@@ -77,6 +92,7 @@ class TestBarbellAdvisor(unittest.TestCase):
         md_l = render_markdown_report(rep_large)
         self.assertIn("CME Micro Futures", md_l)
 
+        # Small account ($20k) with options and jdb_original modes both succeed
         bcfg_opt = BarbellConfig(
             total_account=20_000.0,
             timeflies_capital=3_000.0,
@@ -86,8 +102,18 @@ class TestBarbellAdvisor(unittest.TestCase):
         )
         rep_opt = run_barbell_advisor(jdb_w, {}, cat_map, tf_map, bcfg_opt, include_backtest=False)
         self.assertEqual(rep_opt["capital_allocation"]["jdb_instrument_mode"], "options")
-        md_o = render_markdown_report(rep_opt)
-        self.assertIn("EU Vertical Option Spread", md_o)
+        self.assertIn("EU Vertical Option Spread", render_markdown_report(rep_opt))
+
+        bcfg_orig = BarbellConfig(
+            total_account=20_000.0,
+            timeflies_capital=3_000.0,
+            timeflies_target_bp=1_000.0,
+            jdb_instrument="jdb_original",
+            jdb_short_regime_ticker="LEADER_A",
+        )
+        rep_orig = run_barbell_advisor(jdb_w, {}, cat_map, tf_map, bcfg_orig, include_backtest=False)
+        self.assertEqual(rep_orig["capital_allocation"]["jdb_instrument_mode"], "jdb_original")
+        self.assertIn("Original JDB Cake", render_markdown_report(rep_orig))
 
 
 if __name__ == "__main__":

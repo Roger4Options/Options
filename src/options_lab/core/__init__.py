@@ -12,6 +12,7 @@ from options_lab.core.data import (
 from options_lab.core.instruments import (
     CME_FUTURES_SPECS,
     build_futures_proposal,
+    build_jdb_original_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "black_scholes_price",
     "bs_price_and_greeks",
     "build_futures_proposal",
+    "build_jdb_original_proposal",
     "build_vertical_spread_proposal",
     "fetch_yahoo_bars",
     "format_execution_cell",

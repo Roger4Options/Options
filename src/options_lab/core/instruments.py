@@ -221,8 +221,142 @@ def build_vertical_spread_proposal(
     }
 
 
-def format_execution_cell(item: dict[str, Any], mode: Literal["options", "mes", "both"]) -> tuple[str, str]:
-    """Return (instrument_col, sizing_col) formatted cleanly for options, mes, or both."""
+def build_jdb_original_proposal(
+    direction: Literal["long", "short"],
+    entry_price: float,
+    stop_price: float,
+    target_price: float,
+    rvol: float,
+    account_size: float,
+    risk_usd: float,
+    acfg: Any,
+) -> dict[str, Any]:
+    """
+    Build the authentic original @JDB_trading Cake + Cherry execution proposal:
+      - 2/3 Risk -> Linear "Cake" (direct long/short underlying shares, capped at 50% notional,
+                    hard stop at stop_price, closed at K1 to hand off to the option ladder).
+      - 1/3 Risk -> 3-Strike OTM Option Ladder "Cherry" (K1 at 1/3 move, K2 at 2/3 move, K3 at Target;
+                    1:1:1 equal contracts, ~12M maturity, NO stop-loss; staged hand-off K1->K2->K3 runner).
+    """
+    stop_dist = abs(entry_price - stop_price)
+    target_dist = abs(target_price - entry_price)
+    if entry_price <= 0 or target_price <= 0 or stop_dist <= 0 or target_dist <= 0 or risk_usd <= 0:
+        return {}
+
+    cake_risk_usd = risk_usd * (2.0 / 3.0)
+    cherry_risk_usd = risk_usd * (1.0 / 3.0)
+
+    # Linear Cake shares (respecting 50% max notional cap)
+    max_notional = account_size * 0.50
+    raw_cake_shares = cake_risk_usd / stop_dist
+    cake_shares = int(min(raw_cake_shares, max_notional / entry_price))
+    cake_notional = cake_shares * entry_price
+    actual_cake_risk = cake_shares * stop_dist
+    notional_capped = (raw_cake_shares * entry_price) > max_notional
+
+    # 3-Strike OTM Option Ladder (K1 = 1/3 way, K2 = 2/3 way, K3 = Target)
+    sign = 1.0 if direction == "long" else -1.0
+    k1 = round_exchange_strike(entry_price + sign * (1.0 / 3.0) * target_dist)
+    k2 = round_exchange_strike(entry_price + sign * (2.0 / 3.0) * target_dist)
+    k3 = round_exchange_strike(target_price)
+    # Ensure strict strike ordering
+    if direction == "long":
+        if k2 <= k1:
+            k2 = round_exchange_strike(k1 * 1.05)
+        if k3 <= k2:
+            k3 = round_exchange_strike(k2 * 1.05)
+    else:
+        if k2 >= k1:
+            k2 = round_exchange_strike(k1 * 0.95)
+        if k3 >= k2:
+            k3 = round_exchange_strike(k2 * 0.95)
+
+    # Original JDB uses longer-dated 6M-12M options (default 365d for higher-timeframe swings)
+    t_years = getattr(acfg, "original_option_maturity_years", 1.0)
+    dte = int(round(t_years * 365))
+    iv_base = max(0.15, min(1.20, rvol))
+    slip = getattr(acfg, "spread_half_spread_pct", 0.05)
+    rfr = getattr(acfg, "risk_free_rate", 0.04)
+    opt_type: Literal["call", "put"] = "call" if direction == "long" else "put"
+    leg_tag = "C" if direction == "long" else "P"
+
+    # Realistic strike skew across K1/K2/K3 (deeper OTM puts carry steeper skew)
+    iv_mults = (1.00, 0.97, 0.95) if direction == "long" else (1.05, 1.12, 1.20)
+    est_asks: list[float] = []
+    for k, ivm in zip((k1, k2, k3), iv_mults):
+        theo = black_scholes_price(entry_price, k, t_years, rfr, iv_base * ivm, opt_type)
+        est_asks.append(max(0.05, theo * (1.0 + slip)))
+
+    p1, p2, p3 = est_asks
+    ladder_cost_1set_usd = (p1 + p2 + p3) * 100.0
+    ladder_sets = int(cherry_risk_usd // ladder_cost_1set_usd) if ladder_cost_1set_usd > 0 else 0
+    actual_cherry_cost = ladder_sets * ladder_cost_1set_usd if ladder_sets >= 1 else ladder_cost_1set_usd
+
+    # Staged hand-off intrinsic payoff at Target (K3) + 20% tail extension for free K3 runner
+    cake_profit_at_k1 = abs(k1 - entry_price) * cake_shares
+    eff_sets = max(1, ladder_sets)
+    k1_payoff_at_k2 = abs(k2 - k1) * 100.0 * eff_sets
+    k2_payoff_at_k3 = abs(k3 - k2) * 100.0 * eff_sets
+    k3_tail_payoff = (0.20 * target_dist) * 100.0 * eff_sets
+    total_deployed_risk = max(1.0, actual_cake_risk + (ladder_sets * ladder_cost_1set_usd if ladder_sets >= 1 else cherry_risk_usd))
+    net_cherry_k3 = (k1_payoff_at_k2 + k2_payoff_at_k3 - eff_sets * ladder_cost_1set_usd) if ladder_sets >= 1 else (
+        (k1_payoff_at_k2 + k2_payoff_at_k3) * (cherry_risk_usd / ladder_cost_1set_usd) - cherry_risk_usd
+    )
+    net_cake_cherry_k3 = cake_profit_at_k1 + net_cherry_k3
+    staged_rr = net_cake_cherry_k3 / total_deployed_risk
+    tail_bonus = (k3_tail_payoff if ladder_sets >= 1 else k3_tail_payoff * (cherry_risk_usd / ladder_cost_1set_usd))
+    tail_rr = (net_cake_cherry_k3 + tail_bonus) / total_deployed_risk
+
+    action = "BUY" if direction == "long" else "SHORT"
+    ladder_str = f"{k1:g}{leg_tag}/{k2:g}{leg_tag}/{k3:g}{leg_tag}"
+    cherry_note = (
+        f"{ladder_sets}x sets ({ladder_sets}x each strike, cost ${ladder_sets * ladder_cost_1set_usd:,.0f})"
+        if ladder_sets >= 1
+        else f"1x min set costs ${ladder_cost_1set_usd:,.0f} (>1/3R=${cherry_risk_usd:,.0f}; use K1/K2 only or larger account)"
+    )
+    cap_tag = " [50% cap]" if notional_capped else ""
+    return {
+        "strategy": "JDB Original Cake (2/3 Shares) + Cherry (1/3 3-Strike OTM Ladder)",
+        "action": action,
+        "dte": dte,
+        "cake_shares": cake_shares,
+        "cake_notional_usd": round(cake_notional, 0),
+        "cake_risk_usd": round(actual_cake_risk, 0),
+        "cake_notional_capped": notional_capped,
+        "strikes": {"K1": k1, "K2": k2, "K3": k3},
+        "est_asks": {"K1": round(p1, 2), "K2": round(p2, 2), "K3": round(p3, 2)},
+        "ladder_label": f"{ladder_str} (~{dte}d)",
+        "ladder_cost_1set_usd": round(ladder_cost_1set_usd, 0),
+        "ladder_sets_for_cherry": ladder_sets,
+        "cherry_budget_usd": round(cherry_risk_usd, 0),
+        "actual_cherry_cost_usd": round(actual_cherry_cost, 0),
+        "staged_rr_at_target": round(staged_rr, 2),
+        "tail_rr_plus20pct": round(tail_rr, 2),
+        "cake_label": f"{action} {cake_shares:,} sh{cap_tag}",
+        "cherry_sizing_note": cherry_note,
+        "summary": (
+            f"Cake: {action} {cake_shares:,} sh (${cake_notional:,.0f}, risk ${actual_cake_risk:,.0f}, exit @ {k1:g}) · "
+            f"Cherry: {ladder_str} {cherry_note} · Staged R/R {staged_rr:.1f}x (Tail {tail_rr:.1f}x)"
+        ),
+    }
+
+
+def format_execution_cell(
+    item: dict[str, Any], mode: Literal["options", "mes", "both", "jdb_original"]
+) -> tuple[str, str]:
+    """Return (instrument_col, sizing_col) formatted cleanly for options, mes, both, or jdb_original."""
+    if mode == "jdb_original":
+        orig = item.get("jdb_original_proposal", {})
+        if not orig:
+            return "—", "—"
+        inst = f"**{orig['cake_label']}** + `{orig['ladder_label']}`"
+        sizing = (
+            f"Staged **`{orig['staged_rr_at_target']}x`** (Tail `{orig['tail_rr_plus20pct']}x`) · "
+            f"Cake risk `${orig['cake_risk_usd']:,.0f}` (handoff `{orig['strikes']['K1']:g}`) · "
+            f"Cherry: {orig['cherry_sizing_note']}"
+        )
+        return inst, sizing
+
     sp = item.get("option_spread", {})
     fp = item.get("futures_proposal", {})
     sp_legs = sp.get("legs_label", "—")
