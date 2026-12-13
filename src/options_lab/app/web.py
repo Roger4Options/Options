@@ -16,6 +16,7 @@ from options_lab.app.db import SignalDB
 from options_lab.app.journal import export_positions_csv
 from options_lab.app.market_feed import is_us_market_hours
 from options_lab.app.notifier import AlertNotifier, load_alert_config
+from options_lab.app.scheduler import maybe_run_scheduled_jobs, send_weekly_digest
 from options_lab.app.signal_engine import (
     build_dashboard_snapshot,
     poll_live_and_evaluate,
@@ -184,6 +185,10 @@ class SignalAppController:
         )
         return {"position_id": pos_id, "realized_pnl_usd": closed.realized_pnl_usd}
 
+    def send_digest(self, digest_type: str = "auto", force: bool = True) -> dict[str, Any]:
+        with self._op_lock:
+            return send_weekly_digest(self, digest_type=digest_type, force=force)
+
     def start_background_watcher(self) -> None:
         if self._thread and self._thread.is_alive():
             return
@@ -195,6 +200,7 @@ class SignalAppController:
                 try:
                     if not self.market_hours_only or is_us_market_hours():
                         self.poll_now()
+                    maybe_run_scheduled_jobs(self)
                 except Exception as exc:
                     self.db.set_meta("last_error", str(exc)[:240])
 
@@ -340,6 +346,13 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                     aid = body.get("id")
                     cnt = ctrl.db.acknowledge_alerts(int(aid) if aid is not None else None)
                     self._send_json({"ok": True, "acknowledged": cnt, "state": ctrl.get_state()})
+                    return
+                if path == "/api/actions/send-digest":
+                    res = ctrl.send_digest(
+                        digest_type=str(body.get("digest_type", "auto")),
+                        force=bool(body.get("force", True)),
+                    )
+                    self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
                     return
                 self._send_json({"error": "Unknown endpoint"}, status=HTTPStatus.NOT_FOUND)
             except Exception as exc:

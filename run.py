@@ -14,6 +14,8 @@ Usage:
   python run.py profiles
   python run.py app --profile small_20k               # Launch Level 1 Signal-to-Entry Web UI + 5m Watcher
   python run.py watch --profile small_20k --once      # Headless CLI signal check (great for Task Scheduler)
+  python run.py digest --profile small_20k --send     # Print & push Thursday TimeFlies / Friday JDB digest
+  python run.py schedule show --profile small_20k     # Print/export Windows Task Scheduler automation commands
   python run.py plan --profile small_20k              # Auto-routes to Small-Account Barbell
   python run.py plan --profile small_20k_original     # Small-Account Barbell with Original JDB Cake+Cherry
   python run.py plan --profile jdb_original_100k      # Pure Original JDB ($100k, NO Barbell)
@@ -41,7 +43,13 @@ SRC_DIR = ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from options_lab.app.web import run_headless_watcher, run_web_app  # noqa: E402
+from options_lab.app.scheduler import (  # noqa: E402
+    build_weekly_digest,
+    build_windows_scheduler_spec,
+    render_windows_tasks_ps1,
+    send_weekly_digest,
+)
+from options_lab.app.web import SignalAppController, run_headless_watcher, run_web_app  # noqa: E402
 from options_lab.core.profiles import (  # noqa: E402
     DEFAULT_BARBELL_MAX_ACCOUNT_USD,
     list_profiles as _list_profiles_core,
@@ -352,6 +360,50 @@ def _cmd_watch(argv: list[str]) -> int:
     )
 
 
+def _cmd_digest(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="run.py digest", description="Build and optionally push Thursday TimeFlies / Friday JDB digest")
+    p.add_argument("--profile", type=str, default=None, help="Profile from config/profiles.json")
+    _add_custom_setup_args(p)
+    p.add_argument("--type", dest="digest_type", choices=["auto", "thursday_timeflies", "friday_jdb", "full"], default="auto")
+    p.add_argument("--sync", action="store_true", help="Refresh Yahoo cache and run Slow Clock sync before building digest")
+    p.add_argument("--send", action="store_true", help="Dispatch digest via configured AlertNotifier channels (Telegram/Discord/Balloon)")
+    p.add_argument("--force", action="store_true", help="Send even if this digest type was already sent today")
+    args = p.parse_args(argv)
+    override = _build_profile_override(args)
+    ctrl = SignalAppController(root_dir=ROOT, profile_name=args.profile, profile_override=override)
+    if args.sync:
+        ctrl.sync_now(ctrl.active_profile, refresh_cache=True)
+    if args.send:
+        res = send_weekly_digest(ctrl, digest_type=args.digest_type, force=args.force)
+        print(res["digest"]["markdown"])
+        status_s = "SENT" if res["sent"] else f"SKIPPED ({res.get('skipped_reason')})"
+        print(f"\n[Digest] Status: {status_s}")
+    else:
+        d = build_weekly_digest(ctrl, digest_type=args.digest_type)
+        print(d["markdown"])
+    return 0
+
+
+def _cmd_schedule(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="run.py schedule", description="Windows Task Scheduler helper for automated Options Lab runs")
+    p.add_argument("action", nargs="?", choices=["show", "export-ps1"], default="show")
+    p.add_argument("--profile", type=str, default="small_20k", help="Profile to schedule (default: small_20k)")
+    p.add_argument("--out", type=str, default=None, help="Output .ps1 file path for export-ps1")
+    p.add_argument("--uninstall", action="store_true", help="Generate uninstall/delete commands instead of install")
+    args = p.parse_args(argv)
+    spec = build_windows_scheduler_spec(ROOT, python_exe=sys.executable, profile=args.profile)
+    ps1 = render_windows_tasks_ps1(spec, uninstall=args.uninstall)
+    if args.action == "export-ps1":
+        default_name = "uninstall_options_lab_tasks.ps1" if args.uninstall else "install_options_lab_tasks.ps1"
+        out_path = Path(args.out) if args.out else (ROOT / "out" / default_name)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(ps1, encoding="utf-8")
+        print(f"[Schedule] Wrote PowerShell Task Scheduler script to: {out_path}")
+        return 0
+    print(ps1)
+    return 0
+
+
 def _cmd_test() -> int:
     loader = unittest.TestLoader()
     suite = loader.discover(start_dir=str(ROOT / "tests"), pattern="test_*.py")
@@ -372,6 +424,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_app(rest)
     if cmd == "watch":
         return _cmd_watch(rest)
+    if cmd == "digest":
+        return _cmd_digest(rest)
+    if cmd == "schedule":
+        return _cmd_schedule(rest)
     if cmd == "plan":
         return _cmd_plan(rest)
     if cmd == "barbell":

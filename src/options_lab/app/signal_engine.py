@@ -21,7 +21,11 @@ from options_lab.app.events import (
     get_cached_earnings_date,
     get_upcoming_macro_events,
 )
-from options_lab.app.journal import compute_portfolio_analytics
+from options_lab.app.journal import (
+    check_candidate_correlation_cap,
+    compute_directional_exposure,
+    compute_portfolio_analytics,
+)
 from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
 from options_lab.core.profiles import list_profiles, load_profile
@@ -894,6 +898,18 @@ def build_dashboard_snapshot(
         positions, live_quotes, initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
     )
 
+    # #4: Portfolio Net Beta & Cross-Sector Correlation Check
+    jdb_cap_usd = float(cap.get("jdb_sleeve_usd", cap.get("total_account_usd", 20_000.0)) or 20_000.0)
+    directional_exposure = compute_directional_exposure(positions, jdb_capital=jdb_cap_usd)
+    jdb_1r = float(cap.get("jdb_1r_usd", 0.0) or 0.0)
+    for s in signals:
+        if s["sleeve"] == "jdb":
+            s["correlation_risk"] = check_candidate_correlation_cap(
+                directional_exposure, s["category"], s["direction"], candidate_risk_usd=jdb_1r
+            )
+        else:
+            s["correlation_risk"] = {"would_breach": False, "badge": None, "warning": None}
+
     alerts = db.list_alerts(limit=40)
     return {
         "active_profile": active_profile,
@@ -904,12 +920,15 @@ def build_dashboard_snapshot(
             "last_quotes_count": int(meta.get("last_quotes_count", "0") or 0),
             "poll_interval_sec": int(meta.get("poll_interval_sec", "300") or 300),
             "watcher_running": meta.get("watcher_running", "false") == "true",
+            "last_digest_sent_at": meta.get("last_digest_sent_at", "never"),
+            "last_digest_type": meta.get("last_digest_type", ""),
             "last_error": meta.get("last_error", ""),
         },
         "capital": cap,
         "macro": macro,
         "upcoming_macro_events": upcoming_macro,
         "positions_summary": pos_summary,
+        "directional_exposure": directional_exposure,
         "journal": journal,
         "signals": signals,
         "alerts": alerts,

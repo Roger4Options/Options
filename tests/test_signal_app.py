@@ -14,7 +14,19 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from options_lab.app.db import SignalDB  # noqa: E402
 from options_lab.app.events import evaluate_signal_event_risk, get_upcoming_macro_events  # noqa: E402
-from options_lab.app.journal import compute_portfolio_analytics, export_positions_csv  # noqa: E402
+from options_lab.app.journal import (
+    check_candidate_correlation_cap,
+    compute_directional_exposure,
+    compute_portfolio_analytics,
+    export_positions_csv,
+)
+from options_lab.app.scheduler import (
+    build_weekly_digest,
+    build_windows_scheduler_spec,
+    maybe_run_scheduled_jobs,
+    render_windows_tasks_ps1,
+    send_weekly_digest,
+)  # noqa: E402
 from options_lab.app.market_feed import (  # noqa: E402
     LiveQuote,
     is_timeflies_entry_window,
@@ -388,6 +400,18 @@ class TestSignalApp(unittest.TestCase):
                 csv_text = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/journal/export.csv", timeout=5).read().decode("utf-8")
                 self.assertIn("ID,Sleeve,Status,Symbol", csv_text)
                 self.assertIn("FXI", csv_text)
+
+                # #5: HTTP POST /api/actions/send-digest
+                dg_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/actions/send-digest",
+                    data=json.dumps({"digest_type": "full", "force": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-OptionsLab-Client": "1"},
+                    method="POST",
+                )
+                dg_res = json.loads(urllib.request.urlopen(dg_req, timeout=5).read().decode("utf-8"))
+                self.assertTrue(dg_res["ok"])
+                self.assertTrue(dg_res["result"]["sent"])
+                self.assertIn("directional_exposure", dg_res["state"])
             finally:
                 srv.shutdown()
                 srv.server_close()
@@ -433,6 +457,73 @@ class TestSignalApp(unittest.TestCase):
             self.assertEqual(len(jrn["equity_curve"]), 2)
             csv_out = export_positions_csv(load_positions(pfile))
             self.assertIn("62.0", csv_out)
+
+    def test_directional_correlation_cap_weekly_digest_and_scheduler(self) -> None:
+        # #4: Portfolio Net Beta & Cross-Sector Correlation Check
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "p.json"
+            add_position(
+                pfile, sleeve="jdb", symbol="SPY", category="US_Indices", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=500.0, risk_usd=500.0,
+            )
+            add_position(
+                pfile, sleeve="jdb", symbol="NVDA", category="Semiconductors_AI", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=550.0, risk_usd=550.0,
+            )
+            # Non-equity hedge (GLD) should NOT count toward correlated equity bucket
+            add_position(
+                pfile, sleeve="jdb", symbol="GLD", category="Bonds_Commodities_FX", instrument="option_spread",
+                direction="long", qty=1, buying_power_usd=400.0, risk_usd=400.0,
+            )
+            exp = compute_directional_exposure(load_positions(pfile), jdb_capital=17_000.0, directional_cap_pct=0.06)
+            # Cap = 6% of 17,000 = $1,020. Correlated equity short = $500 + $550 = $1,050 (6.18%) -> breached!
+            self.assertEqual(exp["long_risk_usd"], 400.0)
+            self.assertEqual(exp["short_risk_usd"], 1050.0)
+            self.assertEqual(exp["net_direction"], "SHORT")
+            self.assertEqual(exp["equity_short_risk_usd"], 1050.0)
+            self.assertEqual(exp["uncorrelated_risk_usd"], 400.0)
+            self.assertTrue(exp["cap_breached"])
+            self.assertIsNotNone(exp["warning_message"])
+
+            # Candidate check: adding another correlated equity short breaches; adding Bonds_Commodities_FX does not
+            cand_short = check_candidate_correlation_cap(exp, "EU_Global_Indices", "short", 500.0)
+            self.assertTrue(cand_short["would_breach"])
+            self.assertIn("Corr Cap", cand_short["badge"])
+            cand_gold = check_candidate_correlation_cap(exp, "Bonds_Commodities_FX", "short", 500.0)
+            self.assertFalse(cand_gold["would_breach"])
+
+            # #5: Weekly Digest (deduplicated once/day) + Scheduled Jobs + Windows Task Scheduler PS1
+            ctrl = SignalAppController(
+                root_dir=ROOT,
+                profile_name="small_20k",
+                db_path=Path(tmp) / "signals.db",
+                positions_path=pfile,
+            )
+            thu_utc = dt.datetime(2026, 12, 17, 19, 0, tzinfo=dt.timezone.utc)  # Thu 14:00 ET (20:00 CET)
+            d = build_weekly_digest(ctrl, digest_type="auto", now_utc=thu_utc)
+            self.assertEqual(d["digest_type"], "thursday_timeflies")
+            self.assertIn("TimeFlies Digest", d["title"])
+            self.assertIn("CORR WARNING", d["summary_text"])
+
+            sched1 = maybe_run_scheduled_jobs(ctrl, now_utc=thu_utc)
+            self.assertIn("sent_thursday_timeflies_digest", sched1["actions"])
+            # Second call same Thursday must NOT double-send
+            sched2 = maybe_run_scheduled_jobs(ctrl, now_utc=thu_utc)
+            self.assertEqual(sched2["actions"], [])
+
+            # Force send still works
+            res_force = send_weekly_digest(ctrl, digest_type="thursday_timeflies", force=True, now_utc=thu_utc)
+            self.assertTrue(res_force["sent"])
+
+            # Windows Task Scheduler spec & PowerShell script rendering
+            spec = build_windows_scheduler_spec(ROOT, python_exe="python", profile="small_20k")
+            self.assertEqual(len(spec["tasks"]), 3)
+            ps1_install = render_windows_tasks_ps1(spec, uninstall=False)
+            self.assertIn("OptionsLab_IntradayWatch", ps1_install)
+            self.assertIn("OptionsLab_ThuTimeFliesDigest", ps1_install)
+            self.assertIn("OptionsLab_FriJDBSyncDigest", ps1_install)
+            ps1_remove = render_windows_tasks_ps1(spec, uninstall=True)
+            self.assertIn("schtasks /Delete", ps1_remove)
 
 
 if __name__ == "__main__":

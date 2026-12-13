@@ -159,6 +159,151 @@ def compute_portfolio_analytics(
     }
 
 
+EQUITY_BETA_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "US_Indices",
+        "EU_Global_Indices",
+        "HighBeta_Momentum",
+        "MegaCap_Growth",
+        "Quality_Multiple_Risk",
+        "Sectors_Macro",
+        "Semiconductors_AI",
+    }
+)
+DEFAULT_DIRECTIONAL_CAP_PCT = 0.06  # 6.0% max same-direction correlated equity risk
+
+
+def compute_directional_exposure(
+    positions: list[Position],
+    jdb_capital: float,
+    directional_cap_pct: float = DEFAULT_DIRECTIONAL_CAP_PCT,
+) -> dict[str, Any]:
+    """Compute Net Long vs. Net Short risk ($) and correlated cross-sector equity beta exposure."""
+    open_jdb = [p for p in positions if p.status == "open" and p.sleeve == "jdb"]
+    cap_base = max(float(jdb_capital), 1.0)
+    cap_usd = round(cap_base * directional_cap_pct, 2)
+
+    long_risk = 0.0
+    short_risk = 0.0
+    eq_long_risk = 0.0
+    eq_short_risk = 0.0
+    uncorr_risk = 0.0
+    by_cat: dict[str, dict[str, Any]] = {}
+
+    for p in open_jdb:
+        r = max(float(p.risk_usd or 0.0), 0.0)
+        d = (p.direction or "").lower()
+        cat = p.category or "Other"
+        is_eq = cat in EQUITY_BETA_CATEGORIES
+        c_row = by_cat.setdefault(
+            cat,
+            {"long_risk_usd": 0.0, "short_risk_usd": 0.0, "net_risk_usd": 0.0, "count": 0, "is_equity_beta": is_eq},
+        )
+        c_row["count"] += 1
+        if d == "long":
+            long_risk += r
+            c_row["long_risk_usd"] = round(c_row["long_risk_usd"] + r, 2)
+            if is_eq:
+                eq_long_risk += r
+            else:
+                uncorr_risk += r
+        elif d == "short":
+            short_risk += r
+            c_row["short_risk_usd"] = round(c_row["short_risk_usd"] + r, 2)
+            if is_eq:
+                eq_short_risk += r
+            else:
+                uncorr_risk += r
+        c_row["net_risk_usd"] = round(c_row["long_risk_usd"] - c_row["short_risk_usd"], 2)
+
+    net_risk = round(long_risk - short_risk, 2)
+    gross_risk = round(long_risk + short_risk, 2)
+    net_dir = "LONG" if net_risk > 1e-6 else ("SHORT" if net_risk < -1e-6 else "FLAT")
+
+    eq_net = round(eq_long_risk - eq_short_risk, 2)
+    if eq_long_risk >= eq_short_risk and eq_long_risk > 0:
+        eq_dom_side = "LONG"
+        eq_dom_risk = eq_long_risk
+    elif eq_short_risk > 0:
+        eq_dom_side = "SHORT"
+        eq_dom_risk = eq_short_risk
+    else:
+        eq_dom_side = "FLAT"
+        eq_dom_risk = 0.0
+
+    eq_dom_pct = round((eq_dom_risk / cap_base) * 100.0, 2)
+    cap_pct_display = round(directional_cap_pct * 100.0, 1)
+    cap_breached = eq_dom_risk > (cap_usd + 1e-6)
+    near_cap = (not cap_breached) and (eq_dom_risk >= cap_usd * 0.80) and (eq_dom_risk > 0)
+
+    warning_msg = None
+    if cap_breached:
+        warning_msg = (
+            f"Correlated Equity {eq_dom_side} risk ${eq_dom_risk:,.0f} ({eq_dom_pct:.1f}% of JDB sleeve) "
+            f"exceeds {cap_pct_display:.1f}% directional cap (${cap_usd:,.0f}) — avoid stacking more correlated equity {eq_dom_side.lower()}s."
+        )
+    elif near_cap:
+        warning_msg = (
+            f"Correlated Equity {eq_dom_side} risk ${eq_dom_risk:,.0f} ({eq_dom_pct:.1f}%) "
+            f"is approaching {cap_pct_display:.1f}% directional cap (${cap_usd:,.0f})."
+        )
+
+    return {
+        "jdb_capital": round(cap_base, 2),
+        "long_risk_usd": round(long_risk, 2),
+        "short_risk_usd": round(short_risk, 2),
+        "net_risk_usd": net_risk,
+        "gross_risk_usd": gross_risk,
+        "net_direction": net_dir,
+        "equity_long_risk_usd": round(eq_long_risk, 2),
+        "equity_short_risk_usd": round(eq_short_risk, 2),
+        "equity_net_risk_usd": eq_net,
+        "equity_dominant_side": eq_dom_side,
+        "equity_dominant_risk_usd": round(eq_dom_risk, 2),
+        "equity_dominant_pct": eq_dom_pct,
+        "uncorrelated_risk_usd": round(uncorr_risk, 2),
+        "cap_pct": cap_pct_display,
+        "cap_usd": cap_usd,
+        "cap_breached": cap_breached,
+        "near_cap": near_cap,
+        "warning_message": warning_msg,
+        "by_category": by_cat,
+    }
+
+
+def check_candidate_correlation_cap(
+    exposure: dict[str, Any],
+    category: str,
+    direction: str,
+    candidate_risk_usd: float,
+) -> dict[str, Any]:
+    """Check whether adding a candidate JDB trade would breach the correlated equity directional cap."""
+    d = (direction or "").lower()
+    if category not in EQUITY_BETA_CATEGORIES or d not in ("long", "short") or candidate_risk_usd <= 0:
+        return {"would_breach": False, "badge": None, "warning": None}
+
+    cur_side = float(exposure["equity_long_risk_usd"] if d == "long" else exposure["equity_short_risk_usd"])
+    proj_risk = round(cur_side + float(candidate_risk_usd), 2)
+    cap_usd = float(exposure["cap_usd"])
+    cap_base = max(float(exposure["jdb_capital"]), 1.0)
+    proj_pct = round((proj_risk / cap_base) * 100.0, 1)
+    cap_pct = float(exposure["cap_pct"])
+
+    if proj_risk > (cap_usd + 1e-6):
+        return {
+            "would_breach": True,
+            "projected_risk_usd": proj_risk,
+            "projected_pct": proj_pct,
+            "cap_pct": cap_pct,
+            "badge": f"Corr Cap ({proj_pct:.1f}%>{cap_pct:.0f}%)",
+            "warning": (
+                f"Adding this {d.upper()} ({category}) pushes correlated equity {d.upper()} risk to "
+                f"${proj_risk:,.0f} ({proj_pct:.1f}% > {cap_pct:.1f}% cap)."
+            ),
+        }
+    return {"would_breach": False, "projected_risk_usd": proj_risk, "projected_pct": proj_pct, "cap_pct": cap_pct, "badge": None, "warning": None}
+
+
 def export_positions_csv(positions: list[Position]) -> str:
     """Export full trade ledger (open + closed) as UTF-8 CSV for Excel / EU tax reporting."""
     buf = io.StringIO()

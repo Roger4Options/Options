@@ -86,7 +86,8 @@ Every trade logged in `data/positions.json` is automatically watched on every Fa
 * **Custom Strategy Modal:** Switch live between **`Both (Barbell)`**, **`JDB Only`**, or **`TimeFlies Only`** with custom capital, BP, risk `%`, and instrument — zero restart or JSON edits needed.
 * **Action Queue Cards & Hard Guards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, **Hard `VRP < 0` TimeFlies Guard** (`BLOCKED_NEG_VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **1-Click "Mark Filled"** + **1-Click "Close"**.
 * **Interactive Entry Visualizer & Broker Quote Auditor:** Click **Visualize** on any JDB setup for a pure-SVG candlestick chart (`EMA20`, `SMA50/200`, `BB20`, Risk/Reward zones) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click **Visualize** on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
-* **Performance Journal & EU Tax CSV Export:** Live mark-to-market **Unrealized PnL (`$` & `R`)** on open positions, closed-trade KPI strip (Win Rate, Realized PnL, Profit Factor, Avg R, Max DD, Sleeve Breakdown), inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
+* **Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live mark-to-market **Unrealized PnL (`$` & `R`)** on open positions, **Portfolio Net Beta & Cross-Sector Correlation Check** (Long vs. Short risk `$` + `6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), closed-trade KPI strip (Win Rate, Realized PnL, Profit Factor, Avg R, Max DD, Sleeve Breakdown), inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
+* **Automated Weekly Digests & Built-In Scheduler:** Auto-dispatches a **Thursday TimeFlies Digest** (`19:30 CET / 13:30 ET`) and runs a **Friday Post-Close Slow Sync + JDB Digest** (`22:15 CET / 16:15 ET`) while the app is running, plus an on-demand **Send Digest** button (`POST /api/actions/send-digest`) and `python run.py schedule` Windows Task Scheduler helper.
 * **Security:** Bound strictly to `127.0.0.1` with JSON-only + `X-OptionsLab-Client` + localhost `Origin` CSRF protection on all `POST /api/*` routes.
 
 ### Push Notifications (Optional)
@@ -130,10 +131,11 @@ python run.py app --strategy timeflies --account 3000 --timeflies-bp 1000
 python run.py app --strategy jdb --account 50000 --jdb-risk 0.02 --jdb-instrument options
 python run.py app --strategy both --account 20000 --timeflies-capital 3000 --timeflies-bp 1000 --jdb-instrument mes
 
-# Headless CLI Watcher (use --once for Windows Task Scheduler, or omit --once for continuous terminal monitor)
+# Headless CLI Watcher, Weekly Digest & Windows Task Scheduler Helper
 python run.py watch --profile small_20k --once
-python run.py watch --strategy timeflies --account 3000 --timeflies-bp 1000 --once
-python run.py watch --strategy jdb --account 50000 --jdb-risk 0.02 --jdb-instrument options --interval 300
+python run.py digest --profile small_20k --type auto --send
+python run.py schedule show --profile small_20k
+python run.py schedule export-ps1 --profile small_20k --out out/install_options_lab_tasks.ps1
 ```
 
 ### Static Weekly Markdown Action Plans (`reports/`)
@@ -162,7 +164,7 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit, integration & E2E test suite (41 tests)
+# Run full unit, integration & E2E test suite (42 tests)
 python run.py test
 ```
 
@@ -201,13 +203,13 @@ Options/
 ├── out/                                    # Generated machine-readable JSON outputs (gitignored)
 ├── src/
 │   └── options_lab/
-│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, events.py, visualizer.py, journal.py, notifier.py, web.py, static/index.html
+│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, events.py, visualizer.py, journal.py, scheduler.py, notifier.py, web.py, static/index.html
 │       ├── core/                           # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original), profiles.py
 │       ├── strategies/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/                  # backtest.py, advisor.py
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 41 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
+└── tests/                                  # 42 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
 ```
 
 ---
@@ -232,7 +234,7 @@ Options/
 ## 10. Requirements, Testing & Caveats
 
 * **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **41** unit, integration, and CLI E2E tests execute offline).
+* **Testing:** Run `python run.py test` (all **42** unit, integration, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).

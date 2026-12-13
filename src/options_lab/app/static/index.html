@@ -146,6 +146,7 @@
         <input type="checkbox" id="chkRefresh" style="padding:0;width:auto;" /> Refresh Yahoo
       </label>
       <button id="btnSync">Sync Weekly Setups</button>
+      <button id="btnDigest" title="Push Thursday TimeFlies / Friday JDB digest to alerts & Telegram/Discord">Send Digest</button>
       <button id="btnNotif">Enable Browser Alerts</button>
     </div>
   </header>
@@ -181,6 +182,7 @@
     <div class="split-2">
       <div>
         <h2>Open Live Positions (<span id="posCount">0</span>)</h2>
+        <div class="banner" id="betaExposureBox" style="margin-bottom:10px;padding:9px 12px;font-size:12px;"></div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -414,6 +416,7 @@
             <div>
               <span class="sym">${s.symbol}</span> <span class="muted">${s.tier} · ${s.setup_type} (${s.direction.toUpperCase()})</span>
               ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" style="margin-left:6px;">&#9888; ${s.event_risk.badge}</span>` : ''}
+              ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" style="margin-left:6px;" title="${s.correlation_risk.warning}">&#9888; ${s.correlation_risk.badge}</span>` : ''}
             </div>
             <span class="badge ${badgeClass(s.state)}">${s.state}</span>
           </div>
@@ -453,7 +456,7 @@
       return `
       <tr>
         <td><span class="badge ${badgeClass(s.state)}">${s.state}</span></td>
-        <td><b>${s.symbol}</b>${(s.event_risk && s.event_risk.has_warning) ? ` <span class="badge b-approach" title="${s.event_risk.note}">&#9888; ${s.event_risk.badge}</span>` : ''}<div class="muted">${s.category}</div></td>
+        <td><b>${s.symbol}</b>${(s.event_risk && s.event_risk.has_warning) ? ` <span class="badge b-approach" title="${s.event_risk.note}">&#9888; ${s.event_risk.badge}</span>` : ''}${(s.correlation_risk && s.correlation_risk.would_breach) ? ` <span class="badge b-invalid" title="${s.correlation_risk.warning}">&#9888; ${s.correlation_risk.badge}</span>` : ''}<div class="muted">${s.category}</div></td>
         <td>${s.tier} (${s.timeframe})<div class="muted">${s.setup_type} · ${s.direction.toUpperCase()}</div></td>
         <td class="mono">${s.last_price}</td>
         <td class="mono">${trigCell}</td>
@@ -466,6 +469,25 @@
       </tr>
     `;
     }).join("") || `<tr><td colspan="8" class="muted">No signals in this filter.</td></tr>`;
+
+    // #4 Portfolio Net Beta & Cross-Sector Correlation Check
+    const exp = state.directional_exposure || {};
+    const expBox = document.getElementById("betaExposureBox");
+    if (expBox) {
+      const capCol = exp.cap_breached ? "var(--red)" : (exp.near_cap ? "var(--amber)" : "var(--green)");
+      const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
+      expBox.style.borderColor = exp.cap_breached ? "rgba(239,68,68,0.65)" : (exp.near_cap ? "rgba(245,158,11,0.55)" : "var(--border)");
+      expBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:8px;align-items:center;">
+          <div><b>Net Beta Risk:</b> <span style="color:var(--green)">Long ${fmtUsd(exp.long_risk_usd)}</span> vs <span style="color:var(--red)">Short ${fmtUsd(exp.short_risk_usd)}</span> (Net: <b>${exp.net_direction || 'FLAT'} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b>)</div>
+          <div><b>Correlated Equity (${exp.equity_dominant_side || 'FLAT'}):</b> <b style="color:${capCol}">${exp.equity_dominant_pct ?? 0}%</b> / ${exp.cap_pct ?? 6}% cap (${fmtUsd(exp.cap_usd)})</div>
+        </div>
+        <div style="width:100%;height:6px;background:var(--panel-2);border-radius:4px;overflow:hidden;margin-top:4px;">
+          <div style="width:${pctFill}%;height:100%;background:${capCol};"></div>
+        </div>
+        ${exp.warning_message ? `<div style="width:100%;color:${capCol};font-weight:600;margin-top:4px;">&#9888; ${exp.warning_message}</div>` : ''}
+      `;
+    }
 
     // Open Positions (+ #3 Live Mark / Unrealized PnL)
     const jrn = state.journal || {};
@@ -917,6 +939,16 @@
       renderAll((await api("/api/poll", "POST")).state);
     } catch (err) { alert(err.message); }
     finally { document.getElementById("btnSync").disabled = false; }
+  };
+
+  document.getElementById("btnDigest").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Sending...";
+    try {
+      const res = await api("/api/actions/send-digest", "POST", { digest_type: "auto", force: true });
+      renderAll(res.state);
+      alert(`${res.result.digest.title}\n\n${res.result.digest.summary_text}`);
+    } catch (err) { alert(err.message); }
+    finally { e.target.disabled = false; e.target.textContent = "Send Digest"; }
   };
 
   document.getElementById("btnAckAll").onclick = async () => {
