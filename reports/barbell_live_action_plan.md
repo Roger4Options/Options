@@ -1,6 +1,6 @@
 # Unified EU Options Barbell Action Plan — `2026-12-11`
 
-*Generated: `2026-12-12T19:02:31` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
+*Generated: `2026-12-13T18:12:05` | Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
 
 > **Account-Tier Execution Guidance:** SMALL ($10k-$35k: prioritize EU vertical spreads; use MES/M2K only when 1x stop <= 1R)
 
@@ -14,7 +14,7 @@
 
 ## 2. Combined Macro Trend & Volatility Posture
 
-- **Sleeve 1 (TimeFlies Vol Posture):** ACTIVE on `XSP` (ENTER_PRIMARY, IV `23.2%`, VRP `-4.6`, BP `~$623` inside `$3,000` cash sleeve)
+- **Sleeve 1 (TimeFlies Vol Posture):** STAND DOWN on `XSP` (STAND_DOWN_NEG_VRP, VRP `-4.6` < 0 — Hard Guard: DO NOT ENTER)
 - **Sleeve 2 (JDB Trend Posture):** DEFENSIVE / SHORTS ACTIVE (Leader/Index below weekly regime MA — C2/C3-C4 shorts & selective C1/C3 longs active)
 - **50-Ticker Breadth:** `24.0%` > Weekly `EMA20` | `82.0%` > Weekly `MA200` | Semiconductors < Weekly `EMA20`: `10/11`
 
@@ -31,13 +31,13 @@
 | Score | Verdict | Symbol | Fits `~$1,000` BP / `$3,000` Sleeve? | Spot | ATM IV (Cap) | VRP | Lots / Deployed BP | Cash Buffer |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **85** | `TOO_LARGE_FOR_ACCOUNT` | **`^RUT`** | NO (1-lot BP `$1,682`) | `2646.16` | `29.1%` (`<=30%`) | `+4.6` | `1x` (`~$1,682` BP) | `$1,318` |
-| **80** | `ENTER_PRIMARY` | **`XSP`** | YES | `706.62` | `23.2%` (`<=25%`) | `-4.6` | `1x` (`~$623` BP) | `$2,377` |
-| **75** | `TOO_LARGE_FOR_ACCOUNT` | **`^GSPC`** | NO (1-lot BP `$3,163`) | `7066.17` | `23.2%` (`<=25%`) | `-4.6` | `1x` (`~$3,163` BP) | `$2,837` |
-| **60** | `ENTER_ALTERNATIVE` | **`SPY`** | YES | `705.29` | `23.2%` (`<=25%`) | `-4.4` | `1x` (`~$618` BP) | `$2,382` |
+| **65** | `STAND_DOWN_NEG_VRP` | **`XSP`** | YES | `706.62` | `23.2%` (`<=25%`) | `-4.6` | `1x` (`~$623` BP) | `$2,377` |
+| **60** | `STAND_DOWN_NEG_VRP` | **`^GSPC`** | NO (1-lot BP `$3,163`) | `7066.17` | `23.2%` (`<=25%`) | `-4.6` | `1x` (`~$3,163` BP) | `$2,837` |
 | **50** | `SKIP_FEE_DRAG` | **`IWM`** | YES | `263.25` | `29.1%` (`<=30%`) | `+4.1` | `3x` (`~$804` BP) | `$2,196` |
-| **25** | `STAND_DOWN_HIGH_IV` | **`QQQ`** | YES | `640.57` | `31.0%` (`<=30%`) | `-10.8` | `1x` (`~$582` BP) | `$2,418` |
+| **45** | `STAND_DOWN_NEG_VRP` | **`SPY`** | YES | `705.29` | `23.2%` (`<=25%`) | `-4.4` | `1x` (`~$618` BP) | `$2,382` |
+| **10** | `STAND_DOWN_HIGH_IV` | **`QQQ`** | YES | `640.57` | `31.0%` (`<=30%`) | `-10.8` | `1x` (`~$582` BP) | `$2,418` |
 
-### Active TimeFlies Ticket: **`XSP`** (`ENTER_PRIMARY`, `1x` lot → `~$623` Buying Power backed by `$3,000` cash sleeve)
+### Active TimeFlies Ticket: **`XSP`** (`STAND_DOWN_NEG_VRP`, `1x` lot → `~$623` Buying Power backed by `$3,000` cash sleeve)
 
 - **Expirations:** Front **`2026-12-18`** (`7 DTE`) | Back **`2026-12-25`** (`14 DTE`; use holiday-adjusted Thursday `Dec 24` if Friday is a holiday!) | **Hard Exit:** **`2026-12-16`** (`2 DTE`)
 - **Buying Power & Targets:** Deployed BP **`~$623`** (`$2,377` cash buffer held for adjustments) | Profit Target **`+$62`** (`+10%` of BP / `+2.1%` of `$3,000` sleeve) | Hard Stop **`-$112`** (`-18%` of BP / `-0.56%` of total account)
@@ -86,19 +86,19 @@
 | `NEAR_LOWER_BB_LONG` | **`EWG`** | `M` | `C3_BB_BULL_LONG` (LONG) | `39.41` | `38.66` (`+1.9%`) | `13.92x` | `Buy 41C / Sell 49C (~180d)` *(Opts only)* | **`4.99x`** (debit `~$1.34`, 3x contracts (max loss $401)) | Wick touch of 38.66 closing above band -> Bull Call Spread |
 | `NEAR_LOWER_BB_LONG` | **`XLE`** | `W` | `C3_BB_BULL_LONG` (LONG) | `58.82` | `56.74` (`+3.7%`) | `13.65x` | `Buy 61C / Sell 83C (~180d)` *(Opts only)* | **`3.46x`** (debit `~$4.94`, 1x contracts (max loss $494)) | Wick touch of 56.74 closing above band -> Bull Call Spread |
 | `NEAR_LOWER_BB_LONG` | **`HYG`** | `M` | `C3_BB_BULL_LONG` (LONG) | `76.12` | `73.25` (`+3.9%`) | `4.32x` | `Buy 78C / Sell 87C (~180d)` *(Opts only)* | **`2.34x`** (debit `~$2.69`, 1x contracts (max loss $269)) | Wick touch of 73.25 closing above band -> Bull Call Spread |
-| `NEAR_FLAT_UPPER_BB_SHORT` | **`UUP`** | `W` | `C3_C4_TOP_SHORT` (SHORT) | `30.17` | `30.2` (`+0.1%`) | `13.77x` | `Buy 29P / Sell 28P (~180d)` *(Opts only)* | **`4.56x`** (debit `~$0.18`, 28x contracts (max loss $504)) | Rejection wick at 30.20 closing below band -> Bear Put Spread (no short stock) |
+| `NEAR_FLAT_UPPER_BB_SHORT` | **`UUP`** | `W` | `C3_C4_TOP_SHORT` (SHORT) | `30.17` | `30.2` (`+0.1%`) | `13.77x` | `Buy 29P / Sell 28P (~180d)` *(Opts only)* | **`4.56x`** (debit `~$0.18`, 28x contracts (max loss $504)) | Rejection wick at 30.20 closing below band -> Bear Put Spread or CME Micro |
 | `APPROACHING_C1_LONG` | **`TLT`** | `W` | `C1_MA_BREAK_LONG` (LONG) | `81.78` | `81.79` (`-0.0%`) | `0.85x` | `Buy 84C / Sell 97C (~180d)` *(Opts only)* | **`3.22x`** (debit `~$3.08`, 1x contracts (max loss $308)) | W close above 81.79 -> Bull Call Spread |
 | `APPROACHING_C1_LONG` | **`TLT`** | `M` | `C1_MA_BREAK_LONG` (LONG) | `81.78` | `86.56` (`-5.5%`) | `0.55x` | `Buy 84C / Sell 88C (~180d)` *(Opts only)* | **`1.19x`** (debit `~$1.83`, 2x contracts (max loss $366)) | M close above 86.56 -> Bull Call Spread |
-| `NEAR_RR_ARMED_C2` | **`EEM`** | `W` | `C2_FIB50_SHORT` (SHORT) | `57.3` | `62.61` (`+9.3%`) | `4.55x` | `Buy 61P / Sell 51P (~180d)` *(Opts only)* | **`2.52x`** (debit `~$2.84`, 1x contracts (max loss $284)) | Bounce to 62.61 (+9.3%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`AVGO`** | `W` | `C2_FIB50_SHORT` (SHORT) | `350.8` | `385.66` (`+9.9%`) | `4.03x` | `Buy 375P / Sell 260P (~180d)` *(Opts only)* | **`1.93x`** (debit `~$39.23`, 1x min contract costs $3,923 (>1R=$510; narrow width or use 1x)) | Bounce to 385.66 (+9.9%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`MU`** | `W` | `C2_FIB50_SHORT` (SHORT) | `756.75` | `901.37` (`+19.1%`) | `4.69x` | `Buy 875P / Sell 420P (~180d)` *(Opts only)* | **`1.66x`** (debit `~$170.94`, 1x min contract costs $17,094 (>1R=$510; narrow width or use 1x)) | Bounce to 901.37 (+19.1%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`GLD`** | `W` | `C2_FIB50_SHORT` (SHORT) | `340.79` | `411.83` (`+20.8%`) | `3.4x` | `Buy 400P / Sell 315P (~180d)` / CME `MGC` | Opts: **`2.96x`** (debit `~$21.45`, 1x min contract costs $2,145 (>1R=$510; narrow width or use 1x)) <br> Fut: **`MGC`:** SELL 0x MGC (1x stop risk $4,109 > 1R=$510 -> use EU Option Spread instead) · E~4,448 SL~4,859 T~3,052 (3.4x) | Bounce to 411.83 (+20.8%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`ASML`** | `W` | `C2_FIB50_SHORT` (SHORT) | `1313.11` | `1614.92` (`+23.0%`) | `4.4x` | `Buy 1565P / Sell 1130P (~180d)` *(Opts only)* | **`2.2x`** (debit `~$135.84`, 1x min contract costs $13,584 (>1R=$510; narrow width or use 1x)) | Bounce to 1614.92 (+23.0%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`GOOGL`** | `W` | `C2_FIB50_SHORT` (SHORT) | `268.85` | `334.93` (`+24.6%`) | `4.51x` | `Buy 325P / Sell 240P (~180d)` *(Opts only)* | **`2.39x`** (debit `~$25.04`, 1x min contract costs $2,504 (>1R=$510; narrow width or use 1x)) | Bounce to 334.93 (+24.6%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`SOXX`** | `W` | `C2_FIB50_SHORT` (SHORT) | `133.75` | `168.34` (`+25.9%`) | `4.03x` | `Buy 162.5P / Sell 110P (~180d)` *(Opts only)* | **`1.97x`** (debit `~$17.67`, 1x min contract costs $1,767 (>1R=$510; narrow width or use 1x)) | Bounce to 168.34 (+25.9%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`KLAC`** | `W` | `C2_FIB50_SHORT` (SHORT) | `142.1` | `214.47` (`+50.9%`) | `3.34x` | `Buy 210P / Sell 125P (~180d)` *(Opts only)* | **`1.64x`** (debit `~$32.2`, 1x min contract costs $3,220 (>1R=$510; narrow width or use 1x)) | Bounce to 214.47 (+50.9%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`AMAT`** | `W` | `C2_FIB50_SHORT` (SHORT) | `309.87` | `513.62` (`+65.8%`) | `3.21x` | `Buy 500P / Sell 305P (~180d)` *(Opts only)* | **`1.71x`** (debit `~$71.97`, 1x min contract costs $7,197 (>1R=$510; narrow width or use 1x)) | Bounce to 513.62 (+65.8%) -> enter Bear Put Spread (no short stock) |
-| `NEAR_RR_ARMED_C2` | **`LRCX`** | `W` | `C2_FIB50_SHORT` (SHORT) | `182.15` | `304.3` (`+67.1%`) | `3.37x` | `Buy 295P / Sell 172.5P (~180d)` *(Opts only)* | **`1.67x`** (debit `~$45.8`, 1x min contract costs $4,580 (>1R=$510; narrow width or use 1x)) | Bounce to 304.30 (+67.1%) -> enter Bear Put Spread (no short stock) |
+| `NEAR_RR_ARMED_C2` | **`EEM`** | `W` | `C2_FIB50_SHORT` (SHORT) | `57.3` | `62.61` (`+9.3%`) | `4.55x` | `Buy 61P / Sell 51P (~180d)` *(Opts only)* | **`2.52x`** (debit `~$2.84`, 1x contracts (max loss $284)) | Bounce to 62.61 (+9.3%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`AVGO`** | `W` | `C2_FIB50_SHORT` (SHORT) | `350.8` | `385.66` (`+9.9%`) | `4.03x` | `Buy 375P / Sell 260P (~180d)` *(Opts only)* | **`1.93x`** (debit `~$39.23`, 1x min contract costs $3,923 (>1R=$510; narrow width or use 1x)) | Bounce to 385.66 (+9.9%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`MU`** | `W` | `C2_FIB50_SHORT` (SHORT) | `756.75` | `901.37` (`+19.1%`) | `4.69x` | `Buy 875P / Sell 420P (~180d)` *(Opts only)* | **`1.66x`** (debit `~$170.94`, 1x min contract costs $17,094 (>1R=$510; narrow width or use 1x)) | Bounce to 901.37 (+19.1%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`GLD`** | `W` | `C2_FIB50_SHORT` (SHORT) | `340.79` | `411.83` (`+20.8%`) | `3.4x` | `Buy 400P / Sell 315P (~180d)` / CME `MGC` | Opts: **`2.96x`** (debit `~$21.45`, 1x min contract costs $2,145 (>1R=$510; narrow width or use 1x)) <br> Fut: **`MGC`:** SELL 0x MGC (1x stop risk $4,109 > 1R=$510 -> use EU Option Spread instead) · E~4,448 SL~4,859 T~3,052 (3.4x) | Bounce to 411.83 (+20.8%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`ASML`** | `W` | `C2_FIB50_SHORT` (SHORT) | `1313.11` | `1614.92` (`+23.0%`) | `4.4x` | `Buy 1565P / Sell 1130P (~180d)` *(Opts only)* | **`2.2x`** (debit `~$135.84`, 1x min contract costs $13,584 (>1R=$510; narrow width or use 1x)) | Bounce to 1614.92 (+23.0%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`GOOGL`** | `W` | `C2_FIB50_SHORT` (SHORT) | `268.85` | `334.93` (`+24.6%`) | `4.51x` | `Buy 325P / Sell 240P (~180d)` *(Opts only)* | **`2.39x`** (debit `~$25.04`, 1x min contract costs $2,504 (>1R=$510; narrow width or use 1x)) | Bounce to 334.93 (+24.6%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`SOXX`** | `W` | `C2_FIB50_SHORT` (SHORT) | `133.75` | `168.34` (`+25.9%`) | `4.03x` | `Buy 162.5P / Sell 110P (~180d)` *(Opts only)* | **`1.97x`** (debit `~$17.67`, 1x min contract costs $1,767 (>1R=$510; narrow width or use 1x)) | Bounce to 168.34 (+25.9%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`KLAC`** | `W` | `C2_FIB50_SHORT` (SHORT) | `142.1` | `214.47` (`+50.9%`) | `3.34x` | `Buy 210P / Sell 125P (~180d)` *(Opts only)* | **`1.64x`** (debit `~$32.2`, 1x min contract costs $3,220 (>1R=$510; narrow width or use 1x)) | Bounce to 214.47 (+50.9%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`AMAT`** | `W` | `C2_FIB50_SHORT` (SHORT) | `309.87` | `513.62` (`+65.8%`) | `3.21x` | `Buy 500P / Sell 305P (~180d)` *(Opts only)* | **`1.71x`** (debit `~$71.97`, 1x min contract costs $7,197 (>1R=$510; narrow width or use 1x)) | Bounce to 513.62 (+65.8%) -> Bear Put Spread or CME Micro Future |
+| `NEAR_RR_ARMED_C2` | **`LRCX`** | `W` | `C2_FIB50_SHORT` (SHORT) | `182.15` | `304.3` (`+67.1%`) | `3.37x` | `Buy 295P / Sell 172.5P (~180d)` *(Opts only)* | **`1.67x`** (debit `~$45.8`, 1x min contract costs $4,580 (>1R=$510; narrow width or use 1x)) | Bounce to 304.30 (+67.1%) -> Bear Put Spread or CME Micro Future |
 
 ## 6. Unified Weekly Execution Cadence (EU Trader)
 

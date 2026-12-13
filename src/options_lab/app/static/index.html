@@ -256,7 +256,8 @@
   const badgeClass = (st) => ({
     ENTRY_SIGNAL: "b-entry", APPROACHING: "b-approach", ARMED: "b-armed",
     INVALIDATED: "b-invalid", FILLED: "b-filled", DISMISSED: "b-invalid",
-    BLOCKED_HELD: "b-approach", BLOCKED_SECTOR: "b-approach", BLOCKED_RISK: "b-invalid", BLOCKED_OPEN: "b-approach"
+    BLOCKED_HELD: "b-approach", BLOCKED_SECTOR: "b-approach", BLOCKED_RISK: "b-invalid", BLOCKED_OPEN: "b-approach",
+    BLOCKED_NEG_VRP: "b-invalid"
   }[st] || "b-armed");
 
   async function api(url, method = "GET", body = null) {
@@ -370,7 +371,7 @@
       const isTf = s.sleeve === "timeflies";
       const pl = s.payload || {};
       const trigCell = isTf
-        ? `<b>IV ${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b><div class="muted">Margin: ${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}% (${pl.vol_symbol || '^VIX'})</div>`
+        ? `<b>IV ${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b><div class="muted" style="color:${s.distance_pct < 0 ? 'var(--red)' : 'var(--green)'}">VRP: ${s.distance_pct >= 0 ? '+' : ''}${s.distance_pct} pts (${s.distance_pct < 0 ? 'NO ENTRY' : 'OK'})</div>`
         : `<b>${s.trigger_price}</b><div class="muted">${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%</div>`;
       const levelsCell = isTf
         ? `2-DTE BE: ${s.stop_price} – ${s.target_price}<div class="muted">Exit: ${pl.hard_exit_date || '2 DTE'}</div>`

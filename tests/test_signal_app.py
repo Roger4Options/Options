@@ -276,6 +276,14 @@ class TestSignalApp(unittest.TestCase):
             self.assertEqual(db.get_signal(k_w2)["state"], "ENTRY_SIGNAL")
             self.assertEqual(len(r_tf["alerts_emitted"]), 1)
 
+            # Negative VRP hard guard: live IV (22%) < 20d RVol (27%) -> BLOCKED_NEG_VRP, 0 entry alerts!
+            k_neg = "small_20k:timeflies:XSP:2026-12-31:TIMEFLIES_5LEG"
+            db.upsert_armed_signal(dict(base_tf, signal_key=k_neg, payload={"vol_symbol": "^VIX", "max_iv_cap_pct": 25.0, "rvol_20d_pct": 27.0, "vrp_pts": -5.0}))
+            q_neg = {"XSP": LiveQuote("XSP", 700, 701, 699, 700, 0, "R", ""), "^VIX": LiveQuote("^VIX", 22.0, 22.5, 21.5, 22.0, 0, "R", "")}
+            r_neg = evaluate_fast_tick(db, "small_20k", q_neg, pos_path, now_utc=thu)
+            self.assertEqual(db.get_signal(k_neg)["state"], "BLOCKED_NEG_VRP")
+            self.assertEqual(len(r_neg["alerts_emitted"]), 0)
+
             # #2: Tier 1 SPY short with live R/R = 3.60x (< 5.0x gate) MUST NOT fire ENTRY_SIGNAL
             k_spy = "small_20k:jdb:SPY:W:2026-12-04:T1_C2_FIB50_SHORT"
             db.upsert_armed_signal(dict(signal_key=k_spy, profile="small_20k", sleeve="jdb", symbol="SPY",

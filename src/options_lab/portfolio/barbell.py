@@ -330,7 +330,11 @@ def run_barbell_advisor(
     tf_posture = (
         f"ACTIVE on `{tf_selected['symbol']}` ({tf_selected['verdict']}, IV `{tf_selected['atm_iv_pct']:.1f}%`, VRP `{tf_selected['vrp_pts']:+.1f}`, BP `~${tf_deployed_bp_usd:,.0f}` inside `${tf_alloc_usd:,.0f}` cash sleeve)"
         if tf_selected and tf_selected["verdict"] in ("ENTER_PRIMARY", "ENTER_ALTERNATIVE")
-        else "STAND DOWN / CAUTION on TimeFlies"
+        else (
+            f"STAND DOWN on `{tf_selected['symbol']}` ({tf_selected['verdict']}, VRP `{tf_selected['vrp_pts']:+.1f}` < 0 — Hard Guard: DO NOT ENTER)"
+            if tf_selected and tf_selected["verdict"] == "STAND_DOWN_NEG_VRP"
+            else "STAND DOWN / CAUTION on TimeFlies"
+        )
     )
 
     return {

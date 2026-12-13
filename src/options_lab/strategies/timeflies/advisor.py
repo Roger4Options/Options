@@ -67,6 +67,7 @@ class TimeFliesAdvisorConfig:
     stop_loss_pct: float = 0.18                 # -18% hard stop of deployed buying power
     exit_dte: int = 2                           # Hard gamma exit (Wednesday close before Friday expiry)
     years_backtest: int = 12                    # 12y validated context
+    require_positive_vrp: bool = True           # Hard guard: VRP (IV - 20d RVol) < 0 -> STAND_DOWN_NEG_VRP (do not enter)
 
 
 def compute_position_bpr_per_lot(
@@ -387,6 +388,7 @@ def evaluate_candidate(
         score += 10
         reasons.append(f"Healthy IV {iv_pct:.1f}% (<= {max_iv:.0f}%)")
 
+    vrp_ok = (vrp_pts >= 0.0) if acfg.require_positive_vrp else True
     if vrp_pts >= 3.0:
         score += 10
         reasons.append(f"Strong positive VRP ({vrp_pts:+.1f} pts)")
@@ -394,8 +396,8 @@ def evaluate_candidate(
         score += 5
         reasons.append(f"Positive VRP ({vrp_pts:+.1f} pts)")
     else:
-        score -= 10
-        reasons.append(f"Negative VRP ({vrp_pts:+.1f} pts; realized vol > IV)")
+        score -= 25
+        reasons.append(f"HARD GUARD: Negative VRP ({vrp_pts:+.1f} pts < 0; realized vol > IV — DO NOT ENTER)")
 
     # 4. Short-Term 5-Day Shock Penalty (avoid entering mid-3%+ crash or squeeze)
     if abs(ret_5d_pct) >= 3.5:
@@ -415,11 +417,13 @@ def evaluate_candidate(
 
     score = max(1, min(100, score))
 
-    # Action Verdict
+    # Action Verdict (VRP < 0 is a hard no-entry guard!)
     if drag_bpr > 8.5 or (bt_ctx is not None and bt_ctx["profit_factor"] < 1.0):
         verdict = "SKIP_FEE_DRAG"
     elif not iv_ok:
         verdict = "STAND_DOWN_HIGH_IV"
+    elif not vrp_ok:
+        verdict = "STAND_DOWN_NEG_VRP"
     elif not ticket["fits_30pct_guardrail"]:
         verdict = "TOO_LARGE_FOR_ACCOUNT"
     elif score >= 75:

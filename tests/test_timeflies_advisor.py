@@ -53,6 +53,16 @@ class TestTimeFliesAdvisor(unittest.TestCase):
         self.assertIn("Combo B (Call BWB)", md)
         self.assertIn("Perfect Curve", md)
 
+    def test_negative_vrp_hard_guard_blocks_entry(self) -> None:
+        bars, ivs = generate_synthetic_rut_daily_bars(320)
+        # Force ATM IV to 10% while realized vol is higher -> negative VRP (< 0)
+        low_ivs = {d: 0.10 for d in ivs}
+        data_map = {"^RUT": (bars, low_ivs, SYMBOL_PROFILES["^RUT"])}
+        report = run_timeflies_advisor(data_map, TimeFliesAdvisorConfig(account_size=20_000.0), include_backtest=False)
+        cand = report["candidates"][0]
+        self.assertLess(cand["vrp_pts"], 0.0)
+        self.assertEqual(cand["verdict"], "STAND_DOWN_NEG_VRP")
+
 
 if __name__ == "__main__":
     unittest.main()

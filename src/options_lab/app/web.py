@@ -255,6 +255,7 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             return True
 
         def do_POST(self) -> None:
+            body = self._read_json_body()
             if not self._check_csrf():
                 self._send_json(
                     {"ok": False, "error": "Forbidden: JSON Content-Type and X-OptionsLab-Client header required."},
@@ -263,7 +264,6 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
-            body = self._read_json_body()
             try:
                 if path == "/api/sync":
                     res = ctrl.sync_now(

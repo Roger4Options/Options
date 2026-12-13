@@ -144,6 +144,7 @@ class TimeFliesConfig:
     # Volatility Regime Filter
     min_vix: float = 0.0                         # 0 = disabled
     max_vix: float = 0.0                         # 0 = disabled (e.g. 25 or 30 to skip panic regimes)
+    require_positive_vrp: bool = False           # Hard guard: skip entry whenever VRP (IV - 20d RVol) < 0
 
     # Pricing, Skew & Combo Transaction Friction
     risk_free_rate: float = 0.04
@@ -453,7 +454,9 @@ class TimeFliesBacktester:
         active: Optional[TimeFliesTrade] = None
         closed: list[TimeFliesTrade] = []
         skipped_by_vix = 0
+        skipped_by_neg_vrp = 0
         trade_seq = 0
+        rvols = compute_realized_vol([b.close for b in self.bars], bars_per_year=252.0, window=20)
 
         for i, bar in enumerate(self.bars):
             cur_iv = self.iv_by_date[bar.date]
@@ -526,8 +529,11 @@ class TimeFliesBacktester:
             # 2. Check for new weekly Thursday entry (requires >= 15 bars remaining or normal cycle)
             if active is None and i < len(self.bars) - 3 and bar.date.weekday() == self.cfg.entry_weekday:
                 vix_pct = cur_iv * 100.0
+                rvol_pct = rvols[i] * 100.0
                 if (self.cfg.max_vix > 0 and vix_pct > self.cfg.max_vix) or (self.cfg.min_vix > 0 and vix_pct < self.cfg.min_vix):
                     skipped_by_vix += 1
+                elif self.cfg.require_positive_vrp and (vix_pct - rvol_pct) < 0.0:
+                    skipped_by_neg_vrp += 1
                 else:
                     lots = (
                         self.cfg.fixed_lots
@@ -554,7 +560,9 @@ class TimeFliesBacktester:
 
             equity_curve.append((bar.date, equity))
 
-        return self._summarize(equity_curve, closed, skipped_by_vix)
+        res = self._summarize(equity_curve, closed, skipped_by_vix)
+        res["skipped_by_neg_vrp"] = skipped_by_neg_vrp
+        return res
 
     def _summarize(
         self,

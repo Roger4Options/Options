@@ -216,14 +216,16 @@ def sync_armed_setups(
                         f"Combo A: {t['combo_a_put_diagonal']['legs']} | Combo B: {t['combo_b_call_bwb']['legs']}"
                     ),
                     "wait_note": (
-                        f"Thursday 13:30-16:00 ET with {vol_sym} <= {cand['max_iv_cap_pct']:.0f}% "
-                        f"(Front {t['front_expiry']} / Back {t['back_expiry']}, Exit 2 DTE {t['hard_exit_date']})"
+                        f"Thursday 13:30-16:00 ET with {vol_sym} <= {cand['max_iv_cap_pct']:.0f}% & VRP >= 0 "
+                        f"(VRP {cand['vrp_pts']:+.1f} | Front {t['front_expiry']} / Back {t['back_expiry']}, Exit {t['hard_exit_date']})"
                     ),
                     "payload": {
                         "vol_symbol": vol_sym,
                         "max_iv_cap_pct": cand["max_iv_cap_pct"],
                         "atm_iv_pct": cand["atm_iv_pct"],
+                        "rvol_20d_pct": cand["realized_vol_20d_pct"],
                         "vrp_pts": cand["vrp_pts"],
+                        "verdict": cand["verdict"],
                         "recommended_instrument": "option_5leg",
                         "recommended_qty": t["recommended_lots"],
                         "recommended_bp_usd": t["deployed_buying_power_usd"],
@@ -306,14 +308,16 @@ def sync_armed_setups(
                         f"Combo A: {t['combo_a_put_diagonal']['legs']} | Combo B: {t['combo_b_call_bwb']['legs']}"
                     ),
                     "wait_note": (
-                        f"Thursday 13:30-16:00 ET (19:30-22:00 CET) with {vol_sym} <= {tf_sel['max_iv_cap_pct']:.0f}% "
-                        f"(Front {t['front_expiry']} / Back {t['back_expiry']}, Exit 2 DTE {t['hard_exit_date']})"
+                        f"Thursday 13:30-16:00 ET (19:30-22:00 CET) with {vol_sym} <= {tf_sel['max_iv_cap_pct']:.0f}% & VRP >= 0 "
+                        f"(VRP {tf_sel['vrp_pts']:+.1f} | Front {t['front_expiry']} / Back {t['back_expiry']}, Exit {t['hard_exit_date']})"
                     ),
                     "payload": {
                         "vol_symbol": vol_sym,
                         "max_iv_cap_pct": tf_sel["max_iv_cap_pct"],
                         "atm_iv_pct": tf_sel["atm_iv_pct"],
+                        "rvol_20d_pct": tf_sel["realized_vol_20d_pct"],
                         "vrp_pts": tf_sel["vrp_pts"],
+                        "verdict": tf_sel["verdict"],
                         "recommended_instrument": "option_5leg",
                         "recommended_qty": t["recommended_lots"],
                         "recommended_bp_usd": t["deployed_buying_power_usd"],
@@ -604,13 +608,18 @@ def evaluate_fast_tick(
             max_iv = float(payload.get("max_iv_cap_pct", 25.0))
             vq = live_quotes.get(vol_sym)
             live_iv = vq.price if vq else float(payload.get("atm_iv_pct", 20.0))
+            rvol_20d = payload.get("rvol_20d_pct")
+            live_vrp = (live_iv - float(rvol_20d)) if rvol_20d is not None else float(payload.get("vrp_pts", 0.0))
             if live_iv > max_iv:
                 new_state = "INVALIDATED"
+            elif live_vrp < 0.0:
+                # Hard Guard: VRP < 0 (realized vol > implied vol) -> NEVER enter TimeFlies!
+                new_state = "BLOCKED_NEG_VRP"
             elif is_timeflies_entry_window(now_t):
                 new_state = "BLOCKED_OPEN" if tf_open_cnt >= 1 else "ENTRY_SIGNAL"
             else:
                 new_state = "ARMED"
-            dist_pct = round(live_iv - max_iv, 2)
+            dist_pct = round(live_vrp, 2)
         else:
             direction = s["direction"]
             tier = s["tier"]
