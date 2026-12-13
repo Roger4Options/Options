@@ -69,7 +69,7 @@ class AdvisorConfig:
     max_entry_drift_pct: float = 0.08     # Warn/demote if price already moved >8% past trigger toward target
     opt_spread_stress: float = 0.15       # Validated realistic half-spread for stressed CC metrics
     iv_mult_stress: float = 1.15          # Validated realistic put-skew IV multiplier
-    instrument_mode: Literal["options", "mes", "both", "jdb_original"] = "options"  # options, mes, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 OTM Ladder)
+    instrument_mode: Literal["options", "mes", "both", "jdb_original"] = "both"  # options, mes, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 OTM Ladder)
     eu_options_only: bool = True          # European trader mode: no stock shorting; auto-False when instrument_mode=="jdb_original"
     spread_maturity_years: float = 0.5    # Default 6-month (180 DTE) vertical option spread maturity
     original_option_maturity_years: float = 1.0  # Default 12-month (365 DTE) OTM option ladder for jdb_original mode
@@ -1133,8 +1133,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if acfg.short_regime_ticker not in tickers:
             tickers.append(acfg.short_regime_ticker)
             cat_map[acfg.short_regime_ticker] = "Regime_Ref"
-        bars_w, err_w = fetch_watchlist_bars(tickers, "W", args.years_weekly, args.cache_dir, args.refresh_cache)
-        bars_m, err_m = fetch_watchlist_bars(tickers, "M", args.years_monthly, args.cache_dir, args.refresh_cache)
+        bars_w, err_w = fetch_watchlist_bars(tickers, "W", args.years_weekly, args.cache_dir, args.refresh_cache, drop_incomplete=True)
+        bars_m, err_m = fetch_watchlist_bars(tickers, "M", args.years_monthly, args.cache_dir, args.refresh_cache, drop_incomplete=True)
         if err_w or err_m:
             print(f"Note: fetch warnings weekly={len(err_w)}, monthly={len(err_m)}", file=sys.stderr)
 

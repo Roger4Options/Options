@@ -20,7 +20,12 @@ class Bar:
     close: float
 
 
-def resample_bars(daily_bars: list[Bar], timeframe: Literal["D", "W", "M", "Q"]) -> list[Bar]:
+def resample_bars(
+    daily_bars: list[Bar],
+    timeframe: Literal["D", "W", "M", "Q"],
+    drop_incomplete: bool = False,
+    reference_date: Optional[dt.date] = None,
+) -> list[Bar]:
     if timeframe == "D" or not daily_bars:
         return list(daily_bars)
 
@@ -56,6 +61,20 @@ def resample_bars(daily_bars: list[Bar], timeframe: Literal["D", "W", "M", "Q"])
 
     if cur_key is not None:
         grouped.append(Bar(cur_d, cur_o, cur_h, cur_l, cur_c))
+
+    # Drop in-progress current week/month bar on mid-week runs so signals don't flicker before candle close
+    if drop_incomplete and grouped:
+        ref = reference_date or dt.date.today()
+        last_d = grouped[-1].date
+        if timeframe == "W":
+            # Incomplete if last bar is in the current ISO week and it's Mon-Thu (Friday close hasn't happened)
+            if last_d.isocalendar()[:2] == ref.isocalendar()[:2] and ref.weekday() < 4:
+                grouped.pop()
+        elif timeframe == "M":
+            # Incomplete if last bar is in the current calendar month and month hasn't ended yet
+            next_day = ref + dt.timedelta(days=1)
+            if (last_d.year, last_d.month) == (ref.year, ref.month) and next_day.month == ref.month:
+                grouped.pop()
     return grouped
 
 
@@ -132,14 +151,24 @@ def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
     return sorted(bars, key=lambda b: b.date)
 
 
+def _is_cache_fresh(path: Path, max_age_hours: Optional[float]) -> bool:
+    if not path.exists():
+        return False
+    if max_age_hours is None or max_age_hours <= 0:
+        return True
+    age_h = (dt.datetime.now().timestamp() - path.stat().st_mtime) / 3600.0
+    return age_h <= max_age_hours
+
+
 def load_or_fetch_yahoo_bars(
     ticker: str,
     years: int = 15,
     cache_dir: Optional[Path] = None,
     refresh_cache: bool = False,
+    max_cache_age_hours: Optional[float] = None,
 ) -> list[Bar]:
     """
-    Load daily OHLC from local CSV cache if available, otherwise fetch from Yahoo Finance.
+    Load daily OHLC from local CSV cache if fresh, otherwise fetch from Yahoo Finance.
     Smart deduplication: if a longer cached file (e.g. 30y) already exists, slice it in memory
     instead of storing duplicate 12y/15y CSV copies for the same ticker.
     """
@@ -150,28 +179,37 @@ def load_or_fetch_yahoo_bars(
         unified_30y = cache_dir / f"{safe_name}_30y_1d.csv"
         cache_path = exact_path
         if not refresh_cache:
-            # Prefer exact match first, then reuse longer 30y cache sliced in memory
-            if exact_path.exists():
+            if _is_cache_fresh(exact_path, max_cache_age_hours):
                 cached = load_csv_bars(exact_path)
                 if cached:
                     return cached
-            if years < 30 and unified_30y.exists():
+            if years < 30 and _is_cache_fresh(unified_30y, max_cache_age_hours):
                 cached = load_csv_bars(unified_30y)
                 if cached:
                     return _slice_bars_to_years(cached, years)
-            # Also check any other larger horizon cached file (e.g. 15y serving 12y)
             if cache_dir.exists():
                 for cand in sorted(cache_dir.glob(f"{safe_name}_*y_1d.csv")):
                     try:
                         cand_years = int(cand.stem.split("_")[-2].rstrip("y"))
                     except (ValueError, IndexError):
                         continue
-                    if cand_years >= years:
+                    if cand_years >= years and _is_cache_fresh(cand, max_cache_age_hours):
                         cached = load_csv_bars(cand)
                         if cached:
                             return _slice_bars_to_years(cached, years)
-    fetch_years = max(years, 30) if (cache_dir is not None and refresh_cache) else years
-    bars = fetch_yahoo_bars(ticker, years=fetch_years)
+    fetch_years = max(years, 30) if (cache_dir is not None and (refresh_cache or max_cache_age_hours is not None)) else years
+    try:
+        bars = fetch_yahoo_bars(ticker, years=fetch_years)
+    except Exception:
+        # Graceful fallback to stale cache if Yahoo is momentarily unreachable
+        if cache_dir is not None:
+            safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
+            for fallback in (cache_dir / f"{safe_name}_{years}y_1d.csv", cache_dir / f"{safe_name}_30y_1d.csv"):
+                if fallback.exists():
+                    cached = load_csv_bars(fallback)
+                    if cached:
+                        return _slice_bars_to_years(cached, years)
+        raise
     if cache_dir is not None and bars:
         safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
         save_path = (cache_dir / f"{safe_name}_30y_1d.csv") if fetch_years >= 30 else cache_path

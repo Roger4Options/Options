@@ -223,6 +223,7 @@ def load_symbol_and_vol_series(
     years: int = 12,
     cache_dir: Optional[Path] = Path("data/cache"),
     refresh_cache: bool = False,
+    max_cache_age_hours: Optional[float] = None,
 ) -> tuple[list[Bar], dict[dt.date, float], dict[str, Any]]:
     """Fetch/load daily OHLC for `symbol` and aligned daily 30d ATM IV (as decimal) from ^RVX/^VIX."""
     key = symbol.upper()
@@ -241,7 +242,9 @@ def load_symbol_and_vol_series(
         },
     )
 
-    raw_bars = load_or_fetch_yahoo_bars(profile["yahoo_symbol"], years=years, cache_dir=cache_dir, refresh_cache=refresh_cache)
+    raw_bars = load_or_fetch_yahoo_bars(
+        profile["yahoo_symbol"], years=years, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=max_cache_age_hours
+    )
     scale = profile["price_scale"]
     bars = [
         Bar(b.date, b.open * scale, b.high * scale, b.low * scale, b.close * scale)
@@ -252,7 +255,9 @@ def load_symbol_and_vol_series(
     iv_map: dict[dt.date, float] = {}
     for vol_sym, mult in ((profile["vol_symbol"], 1.0), ("^VIX", profile["vol_fallback_mult"])):
         try:
-            vbars = load_or_fetch_yahoo_bars(vol_sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache)
+            vbars = load_or_fetch_yahoo_bars(
+                vol_sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=max_cache_age_hours
+            )
             if vbars:
                 for vb in vbars:
                     if vb.date not in iv_map and vb.close > 0:

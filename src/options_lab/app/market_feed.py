@@ -24,22 +24,93 @@ class LiveQuote:
     as_of: str
 
 
-def is_us_market_hours(now_utc: Optional[dt.datetime] = None) -> bool:
-    """True during regular U.S. equities/options session (Mon-Fri 13:30-21:10 UTC, covering DST/CET)."""
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
+    """Return the nth occurrence (1-based) of `weekday` (0=Mon..6=Sun) in (year, month)."""
+    first = dt.date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + dt.timedelta(days=offset + (n - 1) * 7)
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> dt.date:
+    """Return the last occurrence of `weekday` in (year, month)."""
+    nxt = dt.date(year + 1, 1, 1) if month == 12 else dt.date(year, month + 1, 1)
+    last = nxt - dt.timedelta(days=1)
+    offset = (last.weekday() - weekday) % 7
+    return last - dt.timedelta(days=offset)
+
+
+def _easter_sunday(year: int) -> dt.date:
+    """Anonymous Gregorian algorithm for Easter Sunday (used for NYSE Good Friday)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return dt.date(year, month, day)
+
+
+def _observed_fixed_holiday(d: dt.date) -> dt.date:
+    if d.weekday() == 5:  # Saturday -> observed Friday
+        return d - dt.timedelta(days=1)
+    if d.weekday() == 6:  # Sunday -> observed Monday
+        return d + dt.timedelta(days=1)
+    return d
+
+
+def is_us_market_holiday(d: dt.date) -> bool:
+    """True on standard NYSE market holidays (pure stdlib, year-independent)."""
+    y = d.year
+    holidays = {
+        _observed_fixed_holiday(dt.date(y, 1, 1)),          # New Year's Day
+        _nth_weekday(y, 1, 0, 3),                           # MLK Jr. Day
+        _nth_weekday(y, 2, 0, 3),                           # Presidents' Day
+        _easter_sunday(y) - dt.timedelta(days=2),           # Good Friday
+        _last_weekday(y, 5, 0),                             # Memorial Day
+        _observed_fixed_holiday(dt.date(y, 6, 19)),         # Juneteenth
+        _observed_fixed_holiday(dt.date(y, 7, 4)),          # Independence Day
+        _nth_weekday(y, 9, 0, 1),                           # Labor Day
+        _nth_weekday(y, 11, 3, 4),                          # Thanksgiving
+        _observed_fixed_holiday(dt.date(y, 12, 25)),        # Christmas
+    }
+    return d in holidays
+
+
+def to_ny_time(now_utc: Optional[dt.datetime] = None) -> dt.datetime:
+    """Convert UTC datetime to exact US Eastern time (handles EDT/EST DST cleanly on Windows without tzdata)."""
     t = now_utc or dt.datetime.now(dt.timezone.utc)
-    if t.weekday() >= 5:
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    else:
+        t = t.astimezone(dt.timezone.utc)
+    y = t.year
+    dst_start_utc = dt.datetime.combine(_nth_weekday(y, 3, 6, 2), dt.time(7, 0), tzinfo=dt.timezone.utc)
+    dst_end_utc = dt.datetime.combine(_nth_weekday(y, 11, 6, 1), dt.time(6, 0), tzinfo=dt.timezone.utc)
+    offset = dt.timedelta(hours=-4) if (dst_start_utc <= t < dst_end_utc) else dt.timedelta(hours=-5)
+    return t.astimezone(dt.timezone(offset))
+
+
+def is_us_market_hours(now_utc: Optional[dt.datetime] = None) -> bool:
+    """True during regular NYSE/CBOE session (Mon-Fri 09:30-16:05 ET, excluding NYSE holidays)."""
+    ny = to_ny_time(now_utc)
+    if ny.weekday() >= 5 or is_us_market_holiday(ny.date()):
         return False
-    mins = t.hour * 60 + t.minute
-    return (13 * 60 + 25) <= mins <= (21 * 60 + 15)
+    mins = ny.hour * 60 + ny.minute
+    return (9 * 60 + 25) <= mins <= (16 * 60 + 5)
 
 
 def is_timeflies_entry_window(now_utc: Optional[dt.datetime] = None) -> bool:
-    """True on Thursday late U.S. session (~18:30-21:00 UTC / 19:30-22:00 CET) for Simon Black TimeFlies."""
-    t = now_utc or dt.datetime.now(dt.timezone.utc)
-    if t.weekday() != 3:  # 3 = Thursday
+    """True on Thursday late U.S. session (13:30-16:00 ET, excluding holidays) for Simon Black TimeFlies."""
+    ny = to_ny_time(now_utc)
+    if ny.weekday() != 3 or is_us_market_holiday(ny.date()):
         return False
-    mins = t.hour * 60 + t.minute
-    return (18 * 60) <= mins <= (21 * 60 + 5)
+    mins = ny.hour * 60 + ny.minute
+    return (13 * 60 + 30) <= mins <= (16 * 60)
 
 
 def _yahoo_symbol_for_ticker(symbol: str) -> tuple[str, float]:

@@ -105,10 +105,6 @@ def run_combined_barbell_backtest(
 ) -> dict[str, Any]:
     """Run exact split historical simulation: $timeflies_capital in TimeFlies + $jdb_capital in JDB."""
     jdb_cap = bcfg.jdb_capital
-    tf_cap = bcfg.timeflies_capital
-    tf_lots = max(1, int(tf_cap // tf_profile["allocated_capital_per_lot"]))
-    tf_max_iv = 30.0 if tf_symbol in ("^RUT", "IWM", "QQQ") else 25.0
-
     # 1. TimeFlies sleeve backtest: ~$1,000 Buying Power position backed by $3,000 cash sleeve
     tf_cap = bcfg.timeflies_capital
     tf_bp_target = min(bcfg.timeflies_target_bp, tf_cap)

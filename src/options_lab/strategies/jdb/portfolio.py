@@ -101,6 +101,8 @@ def fetch_watchlist_bars(
     cache_dir: Optional[Path] = None,
     refresh_cache: bool = False,
     max_workers: int = 6,
+    max_cache_age_hours: Optional[float] = None,
+    drop_incomplete: bool = False,
 ) -> tuple[dict[str, list[Bar]], dict[str, str]]:
     """Fetch/load daily bars for all tickers in parallel and resample to `timeframe`."""
     bars_by_ticker: dict[str, list[Bar]] = {}
@@ -108,10 +110,12 @@ def fetch_watchlist_bars(
 
     def _load_one(sym: str) -> tuple[str, Optional[list[Bar]], Optional[str]]:
         try:
-            daily = load_or_fetch_yahoo_bars(sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache)
+            daily = load_or_fetch_yahoo_bars(
+                sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=max_cache_age_hours
+            )
             if not daily:
                 return sym, None, "no bars returned"
-            resampled = resample_bars(daily, timeframe)
+            resampled = resample_bars(daily, timeframe, drop_incomplete=drop_incomplete)
             return sym, resampled, None
         except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError, OSError) as exc:
             return sym, None, str(exc)

@@ -36,6 +36,7 @@ class SignalAppController:
         market_hours_only: bool = True,
         db_path: Optional[Path] = None,
         positions_path: Optional[Path] = None,
+        profile_override: Optional[dict[str, Any]] = None,
     ) -> None:
         self.root_dir = root_dir
         self.profiles_path = root_dir / "config" / "profiles.json"
@@ -46,17 +47,20 @@ class SignalAppController:
         self.notifier = AlertNotifier(load_alert_config(self.alerts_cfg_path))
         self.poll_interval_sec = max(30, poll_interval_sec)
         self.market_hours_only = market_hours_only
+        self.profile_override = profile_override
         self._op_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
-        self.active_profile = profile_name or self.db.get_meta("active_profile") or "small_20k"
+        default_name = (profile_override.get("name") if profile_override else None) or profile_name or self.db.get_meta("active_profile") or "small_20k"
+        self.active_profile = str(default_name)
         self.db.set_meta("active_profile", self.active_profile)
         self.db.set_meta("poll_interval_sec", str(self.poll_interval_sec))
 
     def sync_now(self, profile_name: Optional[str] = None, refresh_cache: bool = False) -> dict[str, Any]:
         with self._op_lock:
             target = profile_name or self.active_profile
+            use_override = self.profile_override if (self.profile_override and target == self.profile_override.get("name")) else None
             res = sync_armed_setups(
                 self.db,
                 target,
@@ -64,13 +68,21 @@ class SignalAppController:
                 self.cache_dir,
                 self.positions_path,
                 refresh_cache=refresh_cache,
+                profile_override=use_override,
             )
             self.active_profile = res["profile"]
             return res
 
-    def poll_now(self) -> dict[str, Any]:
+    def poll_now(self, market_closed_tag: Optional[bool] = None) -> dict[str, Any]:
         with self._op_lock:
-            return poll_live_and_evaluate(self.db, self.active_profile, self.positions_path, notifier=self.notifier)
+            closed = (not is_us_market_hours()) if market_closed_tag is None else market_closed_tag
+            return poll_live_and_evaluate(
+                self.db,
+                self.active_profile,
+                self.positions_path,
+                notifier=self.notifier,
+                market_closed_tag=closed,
+            )
 
     def get_state(self) -> dict[str, Any]:
         return build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
@@ -80,10 +92,10 @@ class SignalAppController:
         if sig is None:
             raise KeyError(f"Signal not found: {signal_key}")
         payload = sig.get("payload", {})
-        qty = int(body.get("qty", payload.get("recommended_lots", 1)))
-        bp = float(body.get("buying_power_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0))))
-        risk = float(body.get("risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0))))
-        inst = str(body.get("instrument", "option_5leg" if sig["sleeve"] == "timeflies" else payload.get("instrument_mode", "option_spread")))
+        qty = int(body.get("qty", payload.get("recommended_qty", payload.get("recommended_lots", 1))))
+        bp = float(body.get("buying_power_usd", payload.get("recommended_bp_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0)))))
+        risk = float(body.get("risk_usd", payload.get("recommended_risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0)))))
+        inst = str(body.get("instrument", payload.get("recommended_instrument", "option_5leg" if sig["sleeve"] == "timeflies" else "option_spread")))
         notes = str(body.get("notes", sig.get("execution_summary", "")))[:240]
         entry_px = float(body.get("entry_price", sig["last_price"] or sig["trigger_price"]))
         stop_px = float(body.get("stop_price", sig["stop_price"])) if sig["stop_price"] else None
@@ -199,7 +211,25 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 return
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
+        def _check_csrf(self) -> bool:
+            """Reject cross-origin / non-JSON form POSTs (#14 CSRF hardening)."""
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            if not ctype.startswith("application/json"):
+                return False
+            if self.headers.get("X-OptionsLab-Client") != "1":
+                return False
+            origin = (self.headers.get("Origin") or "").lower()
+            if origin and not (origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost")):
+                return False
+            return True
+
         def do_POST(self) -> None:
+            if not self._check_csrf():
+                self._send_json(
+                    {"ok": False, "error": "Forbidden: JSON Content-Type and X-OptionsLab-Client header required."},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             body = self._read_json_body()
@@ -248,12 +278,14 @@ def run_web_app(
     market_hours_only: bool = True,
     open_browser: bool = True,
     initial_sync: bool = True,
+    profile_override: Optional[dict[str, Any]] = None,
 ) -> int:
     ctrl = SignalAppController(
         root_dir=root_dir,
         profile_name=profile_name,
         poll_interval_sec=poll_interval_sec,
         market_hours_only=market_hours_only,
+        profile_override=profile_override,
     )
     if initial_sync or not ctrl.db.list_signals(ctrl.active_profile):
         print(f"[App] Running initial Slow Clock sync for profile '{ctrl.active_profile}'...", flush=True)
@@ -293,6 +325,7 @@ def run_headless_watcher(
     market_hours_only: bool = False,
     once: bool = False,
     refresh_cache: bool = False,
+    profile_override: Optional[dict[str, Any]] = None,
 ) -> int:
     """Headless CLI signal watcher (run once for Task Scheduler or continuously in terminal)."""
     ctrl = SignalAppController(
@@ -300,6 +333,7 @@ def run_headless_watcher(
         profile_name=profile_name,
         poll_interval_sec=poll_interval_sec,
         market_hours_only=market_hours_only,
+        profile_override=profile_override,
     )
     if refresh_cache or not ctrl.db.list_signals(ctrl.active_profile):
         sres = ctrl.sync_now(ctrl.active_profile, refresh_cache=refresh_cache)

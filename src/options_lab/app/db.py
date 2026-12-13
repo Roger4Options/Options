@@ -181,16 +181,18 @@ class SignalDB:
             )
 
     def prune_stale_profile_signals(self, profile: str, valid_keys: set[str]) -> int:
-        """Remove ARMED/APPROACHING setups no longer returned by the latest Slow Clock scan."""
+        """
+        Remove setups no longer returned by the latest Slow Clock scan, including old-cycle
+        FILLED rows (live fills remain safely persisted in data/positions.json).
+        """
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT signal_key, state FROM armed_signals WHERE profile = ?", (profile,)
+                "SELECT signal_key FROM armed_signals WHERE profile = ?", (profile,)
             ).fetchall()
             removed = 0
             for r in rows:
                 k = str(r["signal_key"])
-                st = str(r["state"])
-                if k not in valid_keys and st not in ("FILLED",):
+                if k not in valid_keys:
                     conn.execute("DELETE FROM armed_signals WHERE signal_key = ?", (k,))
                     removed += 1
             return removed

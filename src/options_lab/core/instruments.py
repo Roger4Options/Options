@@ -307,6 +307,16 @@ def build_jdb_original_proposal(
     tail_bonus = (k3_tail_payoff if ladder_sets >= 1 else k3_tail_payoff * (cherry_risk_usd / ladder_cost_1set_usd))
     tail_rr = (net_cake_cherry_k3 + tail_bonus) / total_deployed_risk
 
+    # Bug #3 fix: enforce JDB's >= 5.0x R/R gate on Cake+Cherry; if ladder drags R/R < 5.0x,
+    # explicitly recommend 100% Linear Shares (full 1R to Target) and flag the ladder as FAIL!
+    min_rr_gate = float(getattr(acfg, "min_rr", 5.0))
+    linear_rr = target_dist / stop_dist if stop_dist > 0 else 0.0
+    full_linear_shares = int(min(risk_usd / stop_dist, max_notional / entry_price))
+    full_linear_notional = full_linear_shares * entry_price
+    full_linear_risk = full_linear_shares * stop_dist
+    passes_5x_staged = staged_rr >= min_rr_gate
+    recommended_vehicle = "cake_cherry" if passes_5x_staged else ("linear_only" if linear_rr >= min_rr_gate else "skip_below_5x")
+
     action = "BUY" if direction == "long" else "SHORT"
     ladder_str = f"{k1:g}{leg_tag}/{k2:g}{leg_tag}/{k3:g}{leg_tag}"
     cherry_note = (
@@ -315,6 +325,26 @@ def build_jdb_original_proposal(
         else f"1x min set costs ${ladder_cost_1set_usd:,.0f} (>1/3R=${cherry_risk_usd:,.0f}; use K1/K2 only or larger account)"
     )
     cap_tag = " [50% cap]" if notional_capped else ""
+    if passes_5x_staged:
+        verdict_badge = "PASS >=5x"
+        summary_str = (
+            f"[PASS >=5x] Cake: {action} {cake_shares:,} sh (${cake_notional:,.0f}, risk ${actual_cake_risk:,.0f}, exit @ {k1:g}) · "
+            f"Cherry: {ladder_str} {cherry_note} · Staged R/R {staged_rr:.1f}x (Tail {tail_rr:.1f}x)"
+        )
+    elif linear_rr >= min_rr_gate:
+        verdict_badge = f"LADDER FAIL ({staged_rr:.1f}x < 5x) -> USE LINEAR ONLY"
+        summary_str = (
+            f"[LADDER FAIL {staged_rr:.1f}x < 5x -> USE 100% LINEAR] {action} {full_linear_shares:,} sh "
+            f"(${full_linear_notional:,.0f}, risk ${full_linear_risk:,.0f}, Linear R/R {linear_rr:.1f}x to {target_price:g}) · "
+            f"Skip overpriced ladder {ladder_str}"
+        )
+    else:
+        verdict_badge = f"FAIL ({staged_rr:.1f}x < 5x)"
+        summary_str = (
+            f"[FAIL <5x] Linear {linear_rr:.1f}x / Staged {staged_rr:.1f}x (below 5x gate) · "
+            f"Ref: {action} {cake_shares:,} sh + {ladder_str}"
+        )
+
     return {
         "strategy": "JDB Original Cake (2/3 Shares) + Cherry (1/3 3-Strike OTM Ladder)",
         "action": action,
@@ -323,6 +353,13 @@ def build_jdb_original_proposal(
         "cake_notional_usd": round(cake_notional, 0),
         "cake_risk_usd": round(actual_cake_risk, 0),
         "cake_notional_capped": notional_capped,
+        "full_linear_shares": full_linear_shares,
+        "full_linear_notional_usd": round(full_linear_notional, 0),
+        "full_linear_risk_usd": round(full_linear_risk, 0),
+        "linear_rr": round(linear_rr, 2),
+        "passes_5x_staged": passes_5x_staged,
+        "recommended_vehicle": recommended_vehicle,
+        "verdict_badge": verdict_badge,
         "strikes": {"K1": k1, "K2": k2, "K3": k3},
         "est_asks": {"K1": round(p1, 2), "K2": round(p2, 2), "K3": round(p3, 2)},
         "ladder_label": f"{ladder_str} (~{dte}d)",
@@ -334,10 +371,7 @@ def build_jdb_original_proposal(
         "tail_rr_plus20pct": round(tail_rr, 2),
         "cake_label": f"{action} {cake_shares:,} sh{cap_tag}",
         "cherry_sizing_note": cherry_note,
-        "summary": (
-            f"Cake: {action} {cake_shares:,} sh (${cake_notional:,.0f}, risk ${actual_cake_risk:,.0f}, exit @ {k1:g}) · "
-            f"Cherry: {ladder_str} {cherry_note} · Staged R/R {staged_rr:.1f}x (Tail {tail_rr:.1f}x)"
-        ),
+        "summary": summary_str,
     }
 
 
@@ -349,12 +383,23 @@ def format_execution_cell(
         orig = item.get("jdb_original_proposal", {})
         if not orig:
             return "—", "—"
-        inst = f"**{orig['cake_label']}** + `{orig['ladder_label']}`"
-        sizing = (
-            f"Staged **`{orig['staged_rr_at_target']}x`** (Tail `{orig['tail_rr_plus20pct']}x`) · "
-            f"Cake risk `${orig['cake_risk_usd']:,.0f}` (handoff `{orig['strikes']['K1']:g}`) · "
-            f"Cherry: {orig['cherry_sizing_note']}"
-        )
+        if orig.get("passes_5x_staged"):
+            inst = f"**{orig['cake_label']}** + `{orig['ladder_label']}`"
+            sizing = (
+                f"**`PASS {orig['staged_rr_at_target']}x`** (Tail `{orig['tail_rr_plus20pct']}x`) · "
+                f"Cake risk `${orig['cake_risk_usd']:,.0f}` (handoff `{orig['strikes']['K1']:g}`) · "
+                f"Cherry: {orig['cherry_sizing_note']}"
+            )
+            return inst, sizing
+        if orig.get("recommended_vehicle") == "linear_only":
+            inst = f"**`{orig['action']} {orig['full_linear_shares']:,} sh`** *(100% Linear; skip ladder)*"
+            sizing = (
+                f"**`Linear {orig['linear_rr']}x`** (risk `${orig['full_linear_risk_usd']:,.0f}`) · "
+                f"Ladder `{orig['ladder_label']}` **FAILS 5x (`{orig['staged_rr_at_target']}x`)**"
+            )
+            return inst, sizing
+        inst = f"~~{orig['cake_label']}~~ *(FAIL <5x)*"
+        sizing = f"**`FAIL {orig['staged_rr_at_target']}x`** (Linear `{orig['linear_rr']}x` < 5x gate)"
         return inst, sizing
 
     sp = item.get("option_spread", {})

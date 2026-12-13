@@ -1,16 +1,27 @@
 import datetime as dt
+import json
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from options_lab.app.db import SignalDB  # noqa: E402
-from options_lab.app.market_feed import LiveQuote, is_timeflies_entry_window, is_us_market_hours  # noqa: E402
+from options_lab.app.market_feed import (  # noqa: E402
+    LiveQuote,
+    is_timeflies_entry_window,
+    is_us_market_holiday,
+    is_us_market_hours,
+)
 from options_lab.app.signal_engine import evaluate_fast_tick  # noqa: E402
-from options_lab.app.web import SignalAppController  # noqa: E402
+from options_lab.app.web import SignalAppController, _make_handler  # noqa: E402
+from options_lab.core.data import Bar, resample_bars  # noqa: E402
 from options_lab.portfolio.positions import add_position, load_positions  # noqa: E402
 
 
@@ -140,7 +151,8 @@ class TestSignalApp(unittest.TestCase):
             }
             res = evaluate_fast_tick(db, "small_20k", quotes, pos_path, now_utc=thu_utc)
             ev_types = {e["event_type"] for e in res["alerts_emitted"]}
-            self.assertIn("ENTRY_SIGNAL", ev_types)   # TimeFlies Thu window + VIX 21.5 <= 25
+            # Because an open TimeFlies trade already exists, new TimeFlies entry is BLOCKED_OPEN (#6), while exits fire!
+            self.assertEqual(db.get_signal(tf_key)["state"], "BLOCKED_OPEN")
             self.assertIn("HANDOFF_K1", ev_types)     # FXI hit K1 = 39.90
             self.assertIn("EXIT_2DTE", ev_types)      # Open XSP hit exit_by_date 2026-12-17
 
@@ -214,6 +226,118 @@ class TestSignalApp(unittest.TestCase):
             # Close position via controller
             close_res = ctrl.close_open_position(fill_res["position_id"], 620.0)
             self.assertEqual(close_res["realized_pnl_usd"], 620.0)
+
+    def test_regression_bugs_1_2_6_7_8_14_15(self) -> None:
+        # #15: Holidays & NY DST (Thanksgiving Thu 2026-11-26 is closed; Summer EDT 19:30 UTC = 15:30 ET is open)
+        self.assertTrue(is_us_market_holiday(dt.date(2026, 11, 26)))
+        self.assertTrue(is_us_market_holiday(dt.date(2026, 12, 25)))
+        self.assertTrue(is_us_market_holiday(dt.date(2026, 7, 3)))  # July 4 Sat -> observed Fri
+        thx = dt.datetime(2026, 11, 26, 19, 30, tzinfo=dt.timezone.utc)
+        self.assertFalse(is_us_market_hours(thx))
+        self.assertFalse(is_timeflies_entry_window(thx))
+        # Summer EDT: Thu Jul 16, 2026 20:30 UTC = 16:30 EDT (after 16:00 close -> False!)
+        summer_after_close = dt.datetime(2026, 7, 16, 20, 30, tzinfo=dt.timezone.utc)
+        self.assertFalse(is_timeflies_entry_window(summer_after_close))
+        # Summer EDT: Thu Jul 16, 2026 19:00 UTC = 15:00 EDT (inside 13:30-16:00 ET -> True!)
+        summer_in_window = dt.datetime(2026, 7, 16, 19, 0, tzinfo=dt.timezone.utc)
+        self.assertTrue(is_timeflies_entry_window(summer_in_window))
+
+        # #7: drop_incomplete drops unfinished Wednesday weekly bar
+        daily = [
+            Bar(dt.date(2026, 12, 11), 100, 102, 99, 101),  # Fri week 50
+            Bar(dt.date(2026, 12, 14), 101, 103, 100, 102), # Mon week 51 (in-progress)
+            Bar(dt.date(2026, 12, 16), 102, 104, 101, 103), # Wed week 51 (in-progress)
+        ]
+        res_midweek = resample_bars(daily, "W", drop_incomplete=True, reference_date=dt.date(2026, 12, 16))
+        self.assertEqual(len(res_midweek), 1)
+        self.assertEqual(res_midweek[-1].date, dt.date(2026, 12, 11))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db = SignalDB(tdir / "s.db")
+            pos_path = tdir / "p.json"
+            db.set_meta("capital_summary_json", json.dumps({"timeflies_sleeve_usd": 3000.0, "timeflies_target_bp_usd": 1000.0, "jdb_max_open_risk_usd": 1000.0}))
+
+            # #1: Cycle-scoped TimeFlies keys allow Week-2 entry after Week-1 FILLED + pruned
+            k_w1 = "small_20k:timeflies:XSP:2026-12-18:TIMEFLIES_5LEG"
+            k_w2 = "small_20k:timeflies:XSP:2026-12-24:TIMEFLIES_5LEG"
+            base_tf = dict(profile="small_20k", sleeve="timeflies", symbol="XSP", category="TF", timeframe="W",
+                           setup_type="TIMEFLIES_5LEG", direction="neutral", tier="TIMEFLIES",
+                           trigger_price=700, stop_price=670, target_price=715, last_price=700,
+                           payload={"vol_symbol": "^VIX", "max_iv_cap_pct": 25.0})
+            db.upsert_armed_signal(dict(base_tf, signal_key=k_w1))
+            db.set_signal_status(k_w1, "FILLED")
+            db.upsert_armed_signal(dict(base_tf, signal_key=k_w2))
+            pruned = db.prune_stale_profile_signals("small_20k", {k_w2})
+            self.assertEqual(pruned, 1)
+            thu = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.timezone.utc)
+            q_tf = {"XSP": LiveQuote("XSP", 700, 701, 699, 700, 0, "R", ""), "^VIX": LiveQuote("^VIX", 18, 18, 18, 18, 0, "R", "")}
+            r_tf = evaluate_fast_tick(db, "small_20k", q_tf, pos_path, now_utc=thu)
+            self.assertEqual(db.get_signal(k_w2)["state"], "ENTRY_SIGNAL")
+            self.assertEqual(len(r_tf["alerts_emitted"]), 1)
+
+            # #2: Tier 1 SPY short with live R/R = 3.60x (< 5.0x gate) MUST NOT fire ENTRY_SIGNAL
+            k_spy = "small_20k:jdb:SPY:W:2026-12-04:T1_C2_FIB50_SHORT"
+            db.upsert_armed_signal(dict(signal_key=k_spy, profile="small_20k", sleeve="jdb", symbol="SPY",
+                                        category="US_Indices", timeframe="W", setup_type="C2_FIB50_SHORT",
+                                        direction="short", tier="TIER1", trigger_price=734.18, stop_price=752.63,
+                                        target_price=570.24, last_price=705.0, payload={"min_rr": 5.0}))
+            q_spy = {"SPY": LiveQuote("SPY", 713.0, 714.0, 711.0, 705.0, 1.1, "R", "")}
+            evaluate_fast_tick(db, "small_20k", q_spy, pos_path)
+            self.assertNotEqual(db.get_signal(k_spy)["state"], "ENTRY_SIGNAL")
+
+            # #6: Open position blocks duplicate symbol (BLOCKED_HELD) and emits ZERO ACTION alerts
+            add_position(pos_path, sleeve="jdb", symbol="FXI", category="China", instrument="option_spread",
+                         direction="long", qty=2, buying_power_usd=356.0, risk_usd=356.0)
+            k_fxi = "small_20k:jdb:FXI:M:2026-11-30:T1_C3_BB_BULL_LONG"
+            db.upsert_armed_signal(dict(signal_key=k_fxi, profile="small_20k", sleeve="jdb", symbol="FXI",
+                                        category="China", timeframe="M", setup_type="C3_BB_BULL_LONG",
+                                        direction="long", tier="TIER1", trigger_price=31.78, stop_price=30.30,
+                                        target_price=56.75, last_price=31.46,
+                                        payload={"min_rr": 5.0, "recommended_risk_usd": 356.0}))
+            q_fxi = {"FXI": LiveQuote("FXI", 31.46, 31.80, 31.20, 31.50, -0.1, "R", "")}
+            r_blk = evaluate_fast_tick(db, "small_20k", q_fxi, pos_path)
+            self.assertEqual(db.get_signal(k_fxi)["state"], "BLOCKED_HELD")
+            self.assertEqual(len(r_blk["alerts_emitted"]), 0)
+
+            # #8 & #14: CSRF blocks text/plain POST (403) while valid JSON+header succeeds & uses exact fill defaults
+            ctrl = SignalAppController(ROOT, profile_name="small_20k", db_path=tdir / "w.db", positions_path=tdir / "wp.json")
+            ctrl.db.upsert_armed_signal(dict(
+                signal_key="k_fill", profile="small_20k", sleeve="jdb", symbol="FXI", category="China",
+                timeframe="M", setup_type="C3_BB_BULL_LONG", direction="long", tier="TIER1",
+                trigger_price=31.78, stop_price=30.30, target_price=56.75, last_price=31.46,
+                payload={"recommended_instrument": "option_spread", "recommended_qty": 2,
+                         "recommended_bp_usd": 356.0, "recommended_risk_usd": 356.0},
+            ))
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(ctrl))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                bad_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/signals/dismiss",
+                    data=b'{"signal_key":"k_fill"}', headers={"Content-Type": "text/plain"}, method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as http_err:
+                    urllib.request.urlopen(bad_req, timeout=5)
+                self.assertEqual(http_err.exception.code, 403)
+                self.assertEqual(ctrl.db.get_signal("k_fill")["state"], "ARMED")
+
+                # Valid POST to /api/signals/fill uses exact recommended_risk_usd=356 & qty=2
+                good_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/signals/fill",
+                    data=b'{"signal_key":"k_fill"}',
+                    headers={"Content-Type": "application/json", "X-OptionsLab-Client": "1"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(good_req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                saved = load_positions(tdir / "wp.json")
+                self.assertEqual(saved[0].instrument, "option_spread")
+                self.assertEqual(saved[0].qty, 2)
+                self.assertEqual(saved[0].risk_usd, 356.0)
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

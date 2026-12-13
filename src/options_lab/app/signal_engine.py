@@ -1,10 +1,11 @@
 """
 Two-Clock Signal-to-Entry Engine:
   - Slow Clock (`sync_armed_setups`): runs options_lab Weekly/Monthly + TimeFlies scan for the active
-    profile and upserts armed setups into SQLite without resetting FILLED/notified items.
-  - Fast Clock (`evaluate_fast_tick`): compares live intraday quotes against armed triggers,
-    invalidation stops, TimeFlies Thursday window + IV caps, and open-position SL / K1 hand-off /
-    Target / 2-DTE exit levels, emitting deduplicated ENTRY / EXIT alerts.
+    profile (auto-refreshing cache > 20h old, dropping incomplete mid-week bars, deduplicating M+W
+    dual-timeframe signals, and using cycle-scoped keys so old FILLED rows never block new cycles).
+  - Fast Clock (`evaluate_fast_tick`): compares live intraday quotes against armed triggers, enforces
+    JDB's live >= 5.0x R/R gate, blocks entries violating open-position / sector / risk caps, and
+    monitors open positions for SL / K1 hand-off / Target / TimeFlies 2-DTE exits.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any, Optional
 from options_lab.app.db import SignalDB
 from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
+from options_lab.core.profiles import list_profiles, load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
 from options_lab.portfolio.positions import load_positions, summarize_open_positions
 from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
@@ -45,23 +47,65 @@ def _format_exec_summary(item: dict[str, Any], inst_mode: str) -> str:
     return f"Opts: {sp_str}"
 
 
+def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd: float) -> dict[str, Any]:
+    """Compute exact pre-fill instrument, qty, buying power, and risk for the 'Mark Filled' modal (#8)."""
+    sp = item.get("option_spread", {})
+    fp = item.get("futures_proposal", {})
+    orig = item.get("jdb_original_proposal", {})
+
+    if inst_mode == "jdb_original" and orig:
+        if orig.get("passes_5x_staged"):
+            return {
+                "recommended_instrument": "jdb_original",
+                "recommended_qty": max(1, int(orig.get("cake_shares", 1))),
+                "recommended_bp_usd": round(float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2),
+                "recommended_risk_usd": round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2),
+            }
+        return {
+            "recommended_instrument": "linear_shares",
+            "recommended_qty": max(1, int(orig.get("full_linear_shares", 1))),
+            "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", default_1r_usd)), 2),
+            "recommended_risk_usd": round(float(orig.get("full_linear_risk_usd", default_1r_usd)), 2),
+        }
+
+    if inst_mode in ("mes", "both") and fp.get("supported") and fp.get("fits_1r"):
+        return {
+            "recommended_instrument": "cme_micro_future",
+            "recommended_qty": max(1, int(fp.get("micro_contracts", 1))),
+            "recommended_bp_usd": round(float(fp.get("actual_margin_usd", 1000.0)), 2),
+            "recommended_risk_usd": round(float(fp.get("actual_risk_usd", default_1r_usd)), 2),
+        }
+
+    if sp:
+        qty = max(1, int(sp.get("contracts_for_1R", 0) or 1))
+        total_debit = float(sp.get("total_max_risk_usd", default_1r_usd))
+        return {
+            "recommended_instrument": "option_spread",
+            "recommended_qty": qty,
+            "recommended_bp_usd": round(total_debit, 2),
+            "recommended_risk_usd": round(total_debit, 2),
+        }
+
+    return {
+        "recommended_instrument": "option_spread",
+        "recommended_qty": 1,
+        "recommended_bp_usd": round(default_1r_usd, 2),
+        "recommended_risk_usd": round(default_1r_usd, 2),
+    }
+
+
 def _k1_level(entry: float, target: float) -> float:
     if entry <= 0 or target <= 0:
         return 0.0
     return round(entry + (target - entry) / 3.0, 2)
 
 
-def _load_profile_dict(profile_name: Optional[str], profiles_path: Path) -> tuple[str, dict[str, Any]]:
-    data = json.loads(profiles_path.read_text(encoding="utf-8"))
-    name = profile_name or data.get("default_profile", "small_20k")
-    profiles = data.get("profiles", {})
-    if name not in profiles:
-        raise ValueError(f"Unknown profile '{name}'. Available: {', '.join(sorted(profiles))}")
-    prof = dict(profiles[name])
-    max_b = float(data.get("barbell_max_account_usd", 35_000.0))
-    prof.setdefault("barbell_max_account_usd", max_b)
-    prof.setdefault("strategy_mode", "barbell" if float(prof["account"]) <= max_b else "jdb_only")
-    return name, prof
+def _live_rr(direction: str, px: float, stop: float, target: float) -> float:
+    if px <= 0 or stop <= 0 or target <= 0:
+        return 0.0
+    if direction == "long":
+        return (target - px) / (px - stop) if px > stop and target > px else 0.0
+    return (px - target) / (stop - px) if stop > px and px > target else 0.0
 
 
 def sync_armed_setups(
@@ -71,9 +115,15 @@ def sync_armed_setups(
     cache_dir: Path,
     positions_path: Path,
     refresh_cache: bool = False,
+    max_cache_age_hours: Optional[float] = 20.0,
+    profile_override: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    """Slow Clock: run Weekly/Monthly + TimeFlies scan (without heavy backtest) and populate armed_signals."""
-    prof_name, prof = _load_profile_dict(profile_name, profiles_path)
+    """Slow Clock: run Weekly/Monthly + TimeFlies scan and populate armed_signals."""
+    if profile_override is not None:
+        prof_name = str(profile_override.get("name") or profile_name or "custom")
+        prof = dict(profile_override)
+    else:
+        prof_name, prof = load_profile(profile_name, profiles_path)
     strategy_mode = prof["strategy_mode"]
     inst_mode = prof["jdb_instrument"]
     account = float(prof["account"])
@@ -86,8 +136,12 @@ def sync_armed_setups(
     if "QQQ" not in tickers:
         tickers.append("QQQ")
         cat_map["QQQ"] = "US_Indices"
-    jdb_w, _ = fetch_watchlist_bars(tickers, "W", 15, cache_dir, refresh_cache)
-    jdb_m, _ = fetch_watchlist_bars(tickers, "M", 30, cache_dir, refresh_cache)
+    jdb_w, _ = fetch_watchlist_bars(
+        tickers, "W", 15, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+    )
+    jdb_m, _ = fetch_watchlist_bars(
+        tickers, "M", 30, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+    )
 
     positions = load_positions(positions_path)
     valid_keys: set[str] = set()
@@ -98,7 +152,9 @@ def sync_armed_setups(
         tf_map: dict[str, Any] = {}
         for sym in DEFAULT_CANDIDATES:
             try:
-                tb, tiv, tprof = load_symbol_and_vol_series(sym, 12, cache_dir, refresh_cache)
+                tb, tiv, tprof = load_symbol_and_vol_series(
+                    sym, 12, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours
+                )
                 if len(tb) >= 40:
                     tf_map[sym] = (tb, tiv, tprof)
             except Exception:
@@ -109,6 +165,7 @@ def sync_armed_setups(
             timeflies_target_bp=tf_bp,
             jdb_risk_pct_of_sleeve=jdb_risk,
             jdb_instrument=inst_mode,
+            allow_large_barbell=bool(prof.get("allow_large_barbell", False)),
         )
         rep = run_barbell_advisor(jdb_w, jdb_m, cat_map, tf_map, bcfg, include_backtest=False, positions=positions)
         jdb_section = rep["sleeve2_jdb"]
@@ -116,12 +173,12 @@ def sync_armed_setups(
         cap_summary = rep["capital_allocation"]
         cap_summary["strategy_mode"] = "barbell"
 
-        # Add active TimeFlies candidate to armed_signals
+        # Bug #1 fix: include front_expiry in TimeFlies key so next week's cycle is a fresh key!
         tf_sel = rep["sleeve1_timeflies"].get("selected_candidate")
         if tf_sel:
             t = tf_sel["ticket"]
             vol_sym = SYMBOL_PROFILES.get(tf_sel["symbol"], {}).get("vol_symbol", "^VIX")
-            key = f"{prof_name}:timeflies:{tf_sel['symbol']}:W:TIMEFLIES_5LEG"
+            key = f"{prof_name}:timeflies:{tf_sel['symbol']}:{t['front_expiry']}:TIMEFLIES_5LEG"
             valid_keys.add(key)
             db.upsert_armed_signal(
                 {
@@ -140,7 +197,7 @@ def sync_armed_setups(
                     "target_price": float(t["est_2dte_breakevens"]["upside"]),
                     "k1_price": 0.0,
                     "last_price": float(tf_sel["spot"]),
-                    "distance_pct": 0.0,
+                    "distance_pct": round(float(tf_sel["atm_iv_pct"]) - float(tf_sel["max_iv_cap_pct"]), 2),
                     "state": "ARMED",
                     "execution_summary": (
                         f"{t['recommended_lots']}x {tf_sel['symbol']} (BP ~${t['deployed_buying_power_usd']:,.0f}, "
@@ -148,7 +205,7 @@ def sync_armed_setups(
                         f"Combo A: {t['combo_a_put_diagonal']['legs']} | Combo B: {t['combo_b_call_bwb']['legs']}"
                     ),
                     "wait_note": (
-                        f"Thursday 19:30-22:00 CET window with {vol_sym} <= {tf_sel['max_iv_cap_pct']:.0f}% "
+                        f"Thursday 13:30-16:00 ET (19:30-22:00 CET) with {vol_sym} <= {tf_sel['max_iv_cap_pct']:.0f}% "
                         f"(Front {t['front_expiry']} / Back {t['back_expiry']}, Exit 2 DTE {t['hard_exit_date']})"
                     ),
                     "payload": {
@@ -156,6 +213,10 @@ def sync_armed_setups(
                         "max_iv_cap_pct": tf_sel["max_iv_cap_pct"],
                         "atm_iv_pct": tf_sel["atm_iv_pct"],
                         "vrp_pts": tf_sel["vrp_pts"],
+                        "recommended_instrument": "option_5leg",
+                        "recommended_qty": t["recommended_lots"],
+                        "recommended_bp_usd": t["deployed_buying_power_usd"],
+                        "recommended_risk_usd": abs(t["stop_loss_usd"]),
                         "recommended_lots": t["recommended_lots"],
                         "deployed_bp_usd": t["deployed_buying_power_usd"],
                         "risk_usd": abs(t["stop_loss_usd"]),
@@ -196,16 +257,29 @@ def sync_armed_setups(
             "jdb_max_open_risk_usd": round(account * 0.10, 2),
         }
 
-    # Upsert JDB Tier 1, Tier 2, and top Possible Setups
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
 
-    for p in jdb_section.get("tier1_actionable_picks", []):
-        key = f"{prof_name}:jdb:{p['ticker']}:{p['timeframe']}:T1_{p['component']}"
+    # Bug #5 fix: deduplicate dual-timeframe (M + W) Tier 1 picks by (ticker, direction), keeping highest score
+    t1_deduped: list[dict[str, Any]] = []
+    t1_by_sym_dir: dict[tuple[str, str], dict[str, Any]] = {}
+    for p in sorted(jdb_section.get("tier1_actionable_picks", []), key=lambda x: (-int(x["score"]), x["timeframe"])):
+        sd_key = (p["ticker"].upper(), p["direction"])
+        if sd_key in t1_by_sym_dir:
+            t1_by_sym_dir[sd_key]["_dual_tf_note"] = f" [Dual-TF {t1_by_sym_dir[sd_key]['timeframe']}+{p['timeframe']} confluence — size ONCE]"
+            continue
+        p_copy = dict(p)
+        p_copy["_dual_tf_note"] = ""
+        t1_by_sym_dir[sd_key] = p_copy
+        t1_deduped.append(p_copy)
+
+    for p in t1_deduped:
+        # Bug #1 fix: include signal_date in Tier 1 key so future signals are distinct
+        key = f"{prof_name}:jdb:{p['ticker']}:{p['timeframe']}:{p['signal_date']}:T1_{p['component']}"
         valid_keys.add(key)
         trig = float(p["signal_entry"])
         last_c = float(p["last_close"])
         dist = round(((trig / last_c) - 1.0) * 100.0, 2) if last_c > 0 else 0.0
-        init_state = "ENTRY_SIGNAL" if (abs(float(p["pct_from_entry"])) <= 3.0 and float(p["live_rr_at_close"]) >= 5.0) else "ARMED"
+        fill_def = _extract_fill_defaults(p, inst_mode, jdb_1r_usd)
         db.upsert_armed_signal(
             {
                 "signal_key": key,
@@ -224,24 +298,31 @@ def sync_armed_setups(
                 "k1_price": _k1_level(last_c, float(p["target"])),
                 "last_price": last_c,
                 "distance_pct": dist,
-                "state": init_state,
+                "state": "ARMED",
                 "execution_summary": _format_exec_summary(p, inst_mode),
-                "wait_note": f"Tier 1 triggered {p['signal_date']} (Live R/R {p['live_rr_at_close']}x, drift {p['pct_from_entry']:+.1f}%)",
+                "wait_note": (
+                    f"Tier 1 triggered {p['signal_date']} (Live R/R {p['live_rr_at_close']}x, "
+                    f"drift {p['pct_from_entry']:+.1f}%){p['_dual_tf_note']}"
+                ),
                 "payload": {
                     "live_rr": p["live_rr_at_close"],
+                    "min_rr": 5.0,
                     "default_risk_usd": jdb_1r_usd,
                     "instrument_mode": inst_mode,
                     "requires_candle_close": False,
+                    **fill_def,
                 },
             }
         )
 
     for p in jdb_section.get("tier2_armed_limit_picks", []):
-        key = f"{prof_name}:jdb:{p['ticker']}:W:T2_C2_FIB50_SHORT"
-        valid_keys.add(key)
         trig = float(p["limit_entry_50"])
+        # Bug #1 fix: include rounded trigger_price in Tier 2 key so re-anchored Fib cycles get fresh keys
+        key = f"{prof_name}:jdb:{p['ticker']}:W:{trig:.2f}:T2_C2_FIB50_SHORT"
+        valid_keys.add(key)
         last_c = float(p["last_close"])
         dist = round(((trig / last_c) - 1.0) * 100.0, 2) if last_c > 0 else 0.0
+        fill_def = _extract_fill_defaults(p, inst_mode, jdb_1r_usd)
         db.upsert_armed_signal(
             {
                 "signal_key": key,
@@ -265,19 +346,27 @@ def sync_armed_setups(
                 "wait_note": f"Armed C2 ({p['trigger_reason']}): waiting for bounce to {trig} (+{p['bounce_needed_pct']:.1f}%), Exp R/R {p['expected_rr']}x",
                 "payload": {
                     "expected_rr": p["expected_rr"],
+                    "min_rr": 5.0,
                     "default_risk_usd": jdb_1r_usd,
                     "instrument_mode": inst_mode,
                     "requires_candle_close": False,
+                    **fill_def,
                 },
             }
         )
 
-    for p in jdb_section.get("possible_setups_now", [])[:10]:
-        key = f"{prof_name}:jdb:{p['ticker']}:{p['timeframe']}:POSS_{p['setup_type']}"
-        valid_keys.add(key)
+    seen_poss_sd: set[tuple[str, str]] = set(t1_by_sym_dir.keys())
+    for p in jdb_section.get("possible_setups_now", [])[:12]:
+        sd = (p["ticker"].upper(), p["direction"])
+        if sd in seen_poss_sd:
+            continue
+        seen_poss_sd.add(sd)
         trig = float(p["trigger_level"])
+        key = f"{prof_name}:jdb:{p['ticker']}:{p['timeframe']}:{trig:.2f}:POSS_{p['setup_type']}"
+        valid_keys.add(key)
         last_c = float(p["last_close"])
         dist = round(((trig / last_c) - 1.0) * 100.0, 2) if last_c > 0 else 0.0
+        fill_def = _extract_fill_defaults(p, inst_mode, jdb_1r_usd)
         db.upsert_armed_signal(
             {
                 "signal_key": key,
@@ -302,9 +391,11 @@ def sync_armed_setups(
                 "payload": {
                     "status": p["status"],
                     "est_rr": p["est_rr"],
+                    "min_rr": 3.0,
                     "default_risk_usd": jdb_1r_usd,
                     "instrument_mode": inst_mode,
                     "requires_candle_close": p["status"] in ("APPROACHING_C1_LONG", "NEAR_LOWER_BB_LONG", "NEAR_FLAT_UPPER_BB_SHORT"),
+                    **fill_def,
                 },
             }
         )
@@ -330,7 +421,7 @@ def collect_watch_symbols(db: SignalDB, profile_name: str, positions_path: Path)
     """Collect the compact set of symbols needed for Fast Clock intraday polling."""
     syms: set[str] = {"QQQ", "^VIX"}
     for s in db.list_signals(profile_name):
-        if s["state"] in ("ARMED", "APPROACHING", "ENTRY_SIGNAL"):
+        if s["state"] not in ("FILLED", "DISMISSED", "INVALIDATED"):
             syms.add(s["symbol"])
             vsym = s.get("payload", {}).get("vol_symbol")
             if vsym:
@@ -349,22 +440,44 @@ def evaluate_fast_tick(
     notifier: Optional[AlertNotifier] = None,
     now_utc: Optional[dt.datetime] = None,
     approach_threshold_pct: float = 1.5,
+    market_closed_tag: bool = False,
 ) -> dict[str, Any]:
     """
     Fast Clock: evaluate every active armed setup & open position against live intraday quotes.
-    Emits deduplicated state-transition alerts (never repeats identical state notifications).
+    Enforces:
+      - JDB live >= 5.0x R/R gate on Tier 1 entries (#2)
+      - Open-position, sector-cap, and remaining-risk blocking BEFORE emitting ENTRY_SIGNAL (#6)
+      - Deduplicated state-transition alerts + open-position SL/K1/Target/2-DTE exit monitoring
     """
     now_t = now_utc or dt.datetime.now(dt.timezone.utc)
     alerts_emitted: list[dict[str, Any]] = []
     updated = 0
 
+    # Bug #6 fix: compute current open-position capacity BEFORE evaluating entry signals
+    meta = db.get_all_meta()
+    cap = json.loads(meta.get("capital_summary_json", "{}") or "{}")
+    positions = load_positions(positions_path)
+    pos_summary = summarize_open_positions(
+        positions,
+        tf_sleeve_usd=float(cap.get("timeflies_sleeve_usd", 3_000.0)),
+        tf_target_bp_usd=float(cap.get("timeflies_target_bp_usd", 1_000.0)),
+        jdb_max_open_risk_usd=float(cap.get("jdb_max_open_risk_usd", 1_700.0)),
+        jdb_max_per_category=2,
+    )
+    open_jdb_syms = set(pos_summary["jdb_open_symbols"])
+    sat_cats = set(pos_summary["jdb_saturated_categories"])
+    rem_jdb_risk = float(pos_summary["jdb_remaining_risk_usd"])
+    tf_open_cnt = int(pos_summary["tf_open_count"])
+
+    closed_suffix = " (Market Closed — Last Session)" if market_closed_tag else ""
+
     def _emit(severity: str, sig_key: str, sym: str, ev_type: str, title: str, msg: str) -> None:
-        ev = db.add_alert(severity, sig_key, sym, ev_type, title, msg)
+        ev = db.add_alert(severity, sig_key, sym, ev_type, title + closed_suffix, msg)
         alerts_emitted.append(ev)
-        if notifier is not None:
+        if notifier is not None and not market_closed_tag:
             notifier.send(title, msg, severity=severity)
 
-    # 1. Evaluate Armed / Approaching / Entry signals
+    # 1. Evaluate Armed / Approaching / Entry / Blocked signals
     for s in db.list_signals(profile_name):
         st = s["state"]
         if st in ("FILLED", "DISMISSED", "INVALIDATED"):
@@ -376,6 +489,7 @@ def evaluate_fast_tick(
 
         trig = float(s["trigger_price"])
         stop = float(s["stop_price"])
+        target = float(s["target_price"])
         px = q.price
         hi = q.day_high
         lo = q.day_low
@@ -392,22 +506,22 @@ def evaluate_fast_tick(
             if live_iv > max_iv:
                 new_state = "INVALIDATED"
             elif is_timeflies_entry_window(now_t):
-                new_state = "ENTRY_SIGNAL"
+                new_state = "BLOCKED_OPEN" if tf_open_cnt >= 1 else "ENTRY_SIGNAL"
             else:
                 new_state = "ARMED"
-            dist_pct = round(live_iv - max_iv, 2)  # Negative = safe margin below IV cap
+            dist_pct = round(live_iv - max_iv, 2)
         else:
             direction = s["direction"]
             tier = s["tier"]
             status_tag = str(payload.get("status", ""))
+            min_rr = float(payload.get("min_rr", 5.0))
+            cur_rr = _live_rr(direction, px, stop, target)
 
-            # Invalidation check first
             if direction == "short" and stop > 0 and hi >= stop:
                 new_state = "INVALIDATED"
             elif direction == "long" and stop > 0 and lo <= stop:
                 new_state = "INVALIDATED"
             elif tier == "TIER2" and s["setup_type"] == "C2_FIB50_SHORT":
-                # Waiting for bounce UP to 50% Limit Entry (below 69.44% SL)
                 if hi >= trig and px < stop:
                     new_state = "ENTRY_SIGNAL"
                 elif 0.0 <= dist_pct <= approach_threshold_pct:
@@ -415,26 +529,23 @@ def evaluate_fast_tick(
                 else:
                     new_state = "ARMED"
             elif tier == "TIER1":
-                # Already triggered on Weekly/Monthly close: ENTRY_SIGNAL if still within +/-3% of entry
-                if abs(dist_pct) <= 3.0 and (
-                    (direction == "long" and px > stop) or (direction == "short" and px < stop)
-                ):
+                # Bug #2 fix: enforce JDB's live >= 5.0x R/R gate before promoting Tier 1 to ENTRY_SIGNAL!
+                if abs(dist_pct) <= 3.0 and cur_rr >= min_rr:
                     new_state = "ENTRY_SIGNAL"
-                elif abs(dist_pct) <= 5.0:
+                elif abs(dist_pct) <= 5.0 and cur_rr >= max(3.5, min_rr * 0.75):
                     new_state = "APPROACHING"
                 else:
                     new_state = "ARMED"
             else:
-                # POSSIBLE setups (Lower BB touch, Upper BB rejection, C1 MA breakout)
                 if status_tag == "NEAR_LOWER_BB_LONG":
-                    if lo <= trig <= px:
+                    if lo <= trig <= px and cur_rr >= 3.0:
                         new_state = "ENTRY_SIGNAL"
                     elif abs(dist_pct) <= approach_threshold_pct:
                         new_state = "APPROACHING"
                     else:
                         new_state = "ARMED"
                 elif status_tag == "NEAR_FLAT_UPPER_BB_SHORT":
-                    if hi >= trig > px:
+                    if hi >= trig > px and cur_rr >= 3.0:
                         new_state = "ENTRY_SIGNAL"
                     elif abs(dist_pct) <= approach_threshold_pct:
                         new_state = "APPROACHING"
@@ -452,7 +563,17 @@ def evaluate_fast_tick(
                 elif abs(dist_pct) <= approach_threshold_pct:
                     new_state = "APPROACHING"
 
-        # Deduplicated notifications ONLY on new meaningful state transitions
+            # Bug #6 fix: downgrade JDB ENTRY_SIGNAL if blocked by open positions, sector cap, or risk budget
+            if new_state == "ENTRY_SIGNAL":
+                req_risk = float(payload.get("recommended_risk_usd", payload.get("default_risk_usd", 0.0)))
+                if sym in open_jdb_syms:
+                    new_state = "BLOCKED_HELD"
+                elif s["category"] in sat_cats:
+                    new_state = "BLOCKED_SECTOR"
+                elif req_risk > 0 and rem_jdb_risk < req_risk - 1e-6:
+                    new_state = "BLOCKED_RISK"
+
+        # Deduplicated notifications ONLY on new meaningful state transitions (never alert for BLOCKED_*)
         next_notified = notified
         if new_state == "ENTRY_SIGNAL" and notified != "ENTRY_SIGNAL":
             close_caveat = " [Confirm at W/M candle close]" if payload.get("requires_candle_close") else ""
@@ -462,7 +583,7 @@ def evaluate_fast_tick(
                 sym,
                 "ENTRY_SIGNAL",
                 f"ENTRY SIGNAL: {sym} ({s['setup_type']} {s['direction'].upper()}){close_caveat}",
-                f"Live {px:.2f} (Trigger {trig:.2f}, SL {stop:.2f}, Target {s['target_price']:.2f}) | {s['execution_summary']}",
+                f"Live {px:.2f} (Trigger {trig:.2f}, SL {stop:.2f}, Target {target:.2f}) | {s['execution_summary']}",
             )
             next_notified = "ENTRY_SIGNAL"
         elif new_state == "APPROACHING" and notified not in ("APPROACHING", "ENTRY_SIGNAL"):
@@ -491,7 +612,7 @@ def evaluate_fast_tick(
 
     # 2. Evaluate Open Positions for SL, K1 Hand-Off, Target, and TimeFlies 2-DTE Exits
     today_iso = now_t.date().isoformat()
-    for pos in load_positions(positions_path):
+    for pos in positions:
         if pos.status != "open":
             continue
         q = live_quotes.get(pos.symbol)
@@ -577,11 +698,14 @@ def poll_live_and_evaluate(
     profile_name: str,
     positions_path: Path,
     notifier: Optional[AlertNotifier] = None,
+    market_closed_tag: bool = False,
 ) -> dict[str, Any]:
     """Convenience helper: fetch live intraday quotes for watched symbols and run evaluate_fast_tick."""
     syms = collect_watch_symbols(db, profile_name, positions_path)
     quotes = fetch_live_quotes(syms)
-    return evaluate_fast_tick(db, profile_name, quotes, positions_path, notifier=notifier)
+    return evaluate_fast_tick(
+        db, profile_name, quotes, positions_path, notifier=notifier, market_closed_tag=market_closed_tag
+    )
 
 
 def build_dashboard_snapshot(
@@ -592,19 +716,21 @@ def build_dashboard_snapshot(
     """Build complete JSON state payload consumed by the local Web UI."""
     meta = db.get_all_meta()
     active_profile = meta.get("active_profile") or "small_20k"
-    raw_profiles = json.loads(profiles_path.read_text(encoding="utf-8"))
-    profiles_list = [
-        {
-            "name": k,
-            "strategy_mode": v.get("strategy_mode", "barbell" if float(v["account"]) <= 35000 else "jdb_only"),
-            "account": v["account"],
-            "jdb_instrument": v["jdb_instrument"],
-            "description": v.get("description", ""),
-        }
-        for k, v in raw_profiles.get("profiles", {}).items()
-    ]
-    cap = json.loads(meta.get("capital_summary_json", "{}"))
-    macro = json.loads(meta.get("macro_summary_json", "{}"))
+    profiles_list = list_profiles(profiles_path)
+    cap = json.loads(meta.get("capital_summary_json", "{}") or "{}")
+    if active_profile and not any(p["name"] == active_profile for p in profiles_list):
+        profiles_list.insert(
+            0,
+            {
+                "name": active_profile,
+                "is_default": False,
+                "strategy_mode": cap.get("strategy_mode", "jdb_only"),
+                "account": float(cap.get("total_account_usd", 0.0)),
+                "jdb_instrument": str(cap.get("jdb_instrument_mode", "both")),
+                "description": "Custom ad-hoc CLI setup",
+            },
+        )
+    macro = json.loads(meta.get("macro_summary_json", "{}") or "{}")
     signals = db.list_signals(active_profile)
     positions = load_positions(positions_path)
     pos_summary = summarize_open_positions(

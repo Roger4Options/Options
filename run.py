@@ -42,6 +42,11 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from options_lab.app.web import run_headless_watcher, run_web_app  # noqa: E402
+from options_lab.core.profiles import (  # noqa: E402
+    DEFAULT_BARBELL_MAX_ACCOUNT_USD,
+    list_profiles as _list_profiles_core,
+    load_profile as _load_profile_core,
+)
 from options_lab.portfolio import barbell as barbell_mod  # noqa: E402
 from options_lab.portfolio.positions import (  # noqa: E402
     add_position,
@@ -54,31 +59,22 @@ from options_lab.strategies.timeflies import advisor as tf_advisor_mod  # noqa: 
 
 PROFILES_PATH = ROOT / "config" / "profiles.json"
 DEFAULT_POSITIONS_PATH = ROOT / "data" / "positions.json"
-DEFAULT_BARBELL_MAX_ACCOUNT_USD = 35_000.0
 
 
 def load_profile(name: Optional[str], profiles_path: Path = PROFILES_PATH) -> tuple[str, dict[str, Any]]:
-    data = json.loads(profiles_path.read_text(encoding="utf-8"))
-    prof_name = name or data.get("default_profile", "small_20k")
-    profiles = data.get("profiles", {})
-    if prof_name not in profiles:
-        avail = ", ".join(sorted(profiles.keys()))
-        raise SystemExit(f"Unknown profile '{prof_name}'. Available profiles: {avail}")
-    prof = dict(profiles[prof_name])
-    prof.setdefault("barbell_max_account_usd", float(data.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD)))
-    if "strategy_mode" not in prof:
-        prof["strategy_mode"] = "barbell" if float(prof["account"]) <= prof["barbell_max_account_usd"] else "jdb_only"
-    return prof_name, prof
+    try:
+        return _load_profile_core(name, profiles_path)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def _cmd_profiles() -> int:
-    data = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
-    default_name = data.get("default_profile", "")
-    max_barbell = float(data.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD))
+    profs = _list_profiles_core(PROFILES_PATH)
+    max_barbell = profs[0]["barbell_max_account_usd"] if profs else DEFAULT_BARBELL_MAX_ACCOUNT_USD
     print(f"\nConfigured Account Profiles (config/profiles.json | Barbell limited to accounts <= ${max_barbell:,.0f}):")
-    for k, p in data.get("profiles", {}).items():
-        tag = " [DEFAULT]" if k == default_name else ""
-        mode = p.get("strategy_mode", "barbell" if float(p["account"]) <= max_barbell else "jdb_only")
+    for p in profs:
+        tag = " [DEFAULT]" if p["is_default"] else ""
+        mode = p["strategy_mode"]
         mode_lbl = "BARBELL (Small Acct)" if mode == "barbell" else "JDB ONLY (No Barbell)"
         tf_part = (
             f"TF=${p['timeflies_capital']:,.0f} (BP<=${p['timeflies_bp']:,.0f}) | "
@@ -86,10 +82,10 @@ def _cmd_profiles() -> int:
             else "No TimeFlies | "
         )
         print(
-            f"  - {k:<19}{tag} [{mode_lbl}]: Account=${p['account']:,.0f} | {tf_part}"
+            f"  - {p['name']:<19}{tag} [{mode_lbl}]: Account=${p['account']:,.0f} | {tf_part}"
             f"JDB Risk={p['jdb_risk']*100:.1f}% | Inst={p['jdb_instrument'].upper()}"
         )
-        print(f"    {p.get('description', '')}")
+        print(f"    {p['description']}")
     return 0
 
 
@@ -256,9 +252,54 @@ def _cmd_positions(argv: list[str]) -> int:
     return 1
 
 
+def _add_custom_setup_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--account", type=float, default=None, help="Custom account equity in USD (overrides profile)")
+    p.add_argument("--jdb-risk", type=float, default=None, help="Custom JDB risk fraction per trade (e.g. 0.02)")
+    p.add_argument("--jdb-instrument", choices=["options", "mes", "both", "jdb_original"], default=None, help="Custom JDB instrument mode")
+    p.add_argument("--timeflies-capital", type=float, default=None, help="Custom TimeFlies cash sleeve in USD")
+    p.add_argument("--timeflies-bp", type=float, default=None, help="Custom TimeFlies target Buying Power in USD")
+    p.add_argument("--watchlist", type=Path, default=None, help="Custom JDB watchlist JSON/TXT path")
+    p.add_argument("--jdb-only", action="store_true", help="Force pure JDB mode (no TimeFlies barbell)")
+    p.add_argument("--force-barbell", action="store_true", help="Force Barbell mode even above $35k")
+
+
+def _build_profile_override(args: argparse.Namespace) -> Optional[dict[str, Any]]:
+    has_custom = any(
+        x is not None
+        for x in (args.account, args.jdb_risk, args.jdb_instrument, args.timeflies_capital, args.timeflies_bp, args.watchlist)
+    ) or args.jdb_only or args.force_barbell
+    if not has_custom:
+        return None
+    base_name, base = load_profile(args.profile)
+    acct = float(args.account if args.account is not None else base["account"])
+    max_b = float(base.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD))
+    if args.jdb_only:
+        mode = "jdb_only"
+    elif args.force_barbell:
+        mode = "barbell"
+    else:
+        mode = "barbell" if acct <= max_b else "jdb_only"
+    tf_cap = 0.0 if mode == "jdb_only" else float(args.timeflies_capital if args.timeflies_capital is not None else (base.get("timeflies_capital") or 3000.0))
+    tf_bp = 0.0 if mode == "jdb_only" else float(args.timeflies_bp if args.timeflies_bp is not None else (base.get("timeflies_bp") or 1000.0))
+    inst = str(args.jdb_instrument or base["jdb_instrument"])
+    return {
+        "name": f"custom_{int(acct // 1000)}k_{inst}",
+        "strategy_mode": mode,
+        "account": acct,
+        "timeflies_capital": tf_cap,
+        "timeflies_bp": tf_bp,
+        "jdb_risk": float(args.jdb_risk if args.jdb_risk is not None else base["jdb_risk"]),
+        "jdb_instrument": inst,
+        "jdb_watchlist": str(args.watchlist or base.get("jdb_watchlist", "config/watchlists/jdb_50.json")),
+        "allow_large_barbell": bool(args.force_barbell),
+        "description": f"Custom setup (base={base_name}): ${acct:,.0f}, {mode}, {inst.upper()}",
+    }
+
+
 def _cmd_app(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="run.py app", description="Launch Level 1 Signal-to-Entry Web App & Live Watcher")
     p.add_argument("--profile", type=str, default=None, help="Profile from config/profiles.json (default: small_20k)")
+    _add_custom_setup_args(p)
     p.add_argument("--host", type=str, default="127.0.0.1")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--interval", type=int, default=300, help="Fast Clock poll interval in seconds (default: 300)")
@@ -266,6 +307,7 @@ def _cmd_app(argv: list[str]) -> int:
     p.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
     p.add_argument("--no-initial-sync", action="store_true", help="Reuse existing SQLite armed setups without re-syncing on startup")
     args = p.parse_args(argv)
+    override = _build_profile_override(args)
     return run_web_app(
         root_dir=ROOT,
         profile_name=args.profile,
@@ -275,17 +317,20 @@ def _cmd_app(argv: list[str]) -> int:
         market_hours_only=not args.all_hours,
         open_browser=not args.no_browser,
         initial_sync=not args.no_initial_sync,
+        profile_override=override,
     )
 
 
 def _cmd_watch(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="run.py watch", description="Headless CLI live signal watcher")
     p.add_argument("--profile", type=str, default=None, help="Profile from config/profiles.json")
+    _add_custom_setup_args(p)
     p.add_argument("--interval", type=int, default=300, help="Poll interval in seconds (default: 300)")
     p.add_argument("--once", action="store_true", help="Run a single live check and exit")
     p.add_argument("--market-hours-only", action="store_true", help="Skip polling outside U.S. regular session")
     p.add_argument("--refresh-cache", action="store_true", help="Refresh Yahoo Finance history before syncing armed setups")
     args = p.parse_args(argv)
+    override = _build_profile_override(args)
     return run_headless_watcher(
         root_dir=ROOT,
         profile_name=args.profile,
@@ -293,6 +338,7 @@ def _cmd_watch(argv: list[str]) -> int:
         market_hours_only=args.market_hours_only,
         once=args.once,
         refresh_cache=args.refresh_cache,
+        profile_override=override,
     )
 
 

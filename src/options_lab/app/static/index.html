@@ -133,6 +133,9 @@
     <div class="controls">
       <select id="profileSelect" title="Account Profile"></select>
       <button id="btnPoll" class="primary">Poll Live Prices</button>
+      <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);cursor:pointer;">
+        <input type="checkbox" id="chkRefresh" style="padding:0;width:auto;" /> Refresh Yahoo
+      </label>
       <button id="btnSync">Sync Weekly Setups</button>
       <button id="btnNotif">Enable Browser Alerts</button>
     </div>
@@ -217,11 +220,12 @@
   const fmtUsd = (n) => "$" + Number(n || 0).toLocaleString(undefined, {maximumFractionDigits: 0});
   const badgeClass = (st) => ({
     ENTRY_SIGNAL: "b-entry", APPROACHING: "b-approach", ARMED: "b-armed",
-    INVALIDATED: "b-invalid", FILLED: "b-filled", DISMISSED: "b-invalid"
+    INVALIDATED: "b-invalid", FILLED: "b-filled", DISMISSED: "b-invalid",
+    BLOCKED_HELD: "b-approach", BLOCKED_SECTOR: "b-approach", BLOCKED_RISK: "b-invalid", BLOCKED_OPEN: "b-approach"
   }[st] || "b-armed");
 
   async function api(url, method = "GET", body = null) {
-    const opts = { method, headers: { "Content-Type": "application/json" } };
+    const opts = { method, headers: { "Content-Type": "application/json", "X-OptionsLab-Client": "1" } };
     if (body) opts.body = JSON.stringify(body);
     const res = await fetch(url, opts);
     const data = await res.json();
@@ -324,20 +328,30 @@
       if (activeFilter === "ALL") return true;
       return s.tier === activeFilter;
     });
-    document.getElementById("radarBody").innerHTML = filtered.map(s => `
+    document.getElementById("radarBody").innerHTML = filtered.map(s => {
+      const isTf = s.sleeve === "timeflies";
+      const pl = s.payload || {};
+      const trigCell = isTf
+        ? `<b>IV ${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b><div class="muted">Margin: ${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}% (${pl.vol_symbol || '^VIX'})</div>`
+        : `<b>${s.trigger_price}</b><div class="muted">${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%</div>`;
+      const levelsCell = isTf
+        ? `2-DTE BE: ${s.stop_price} – ${s.target_price}<div class="muted">Exit: ${pl.hard_exit_date || '2 DTE'}</div>`
+        : `${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}`;
+      return `
       <tr>
         <td><span class="badge ${badgeClass(s.state)}">${s.state}</span></td>
         <td><b>${s.symbol}</b><div class="muted">${s.category}</div></td>
         <td>${s.tier} (${s.timeframe})<div class="muted">${s.setup_type} · ${s.direction.toUpperCase()}</div></td>
         <td class="mono">${s.last_price}</td>
-        <td class="mono"><b>${s.trigger_price}</b><div class="muted">${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%</div></td>
-        <td class="mono">${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}</td>
+        <td class="mono">${trigCell}</td>
+        <td class="mono">${levelsCell}</td>
         <td class="mono" style="max-width:340px;">${s.execution_summary}<div class="muted">${s.wait_note}</div></td>
         <td>
           ${s.state !== 'FILLED' ? `<button class="success" style="padding:4px 8px;font-size:11px;" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>` : ''}
         </td>
       </tr>
-    `).join("") || `<tr><td colspan="8" class="muted">No signals in this filter.</td></tr>`;
+    `;
+    }).join("") || `<tr><td colspan="8" class="muted">No signals in this filter.</td></tr>`;
 
     // Open Positions
     const openPos = pos.open_positions || [];
@@ -370,10 +384,10 @@
     const pl = sig.payload || {};
     document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${sig.setup_type})`;
     document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
-    document.getElementById("fInstrument").value = sig.sleeve === "timeflies" ? "option_5leg" : (pl.instrument_mode || "option_spread");
-    document.getElementById("fQty").value = pl.recommended_lots || 1;
-    document.getElementById("fBp").value = Math.round(pl.deployed_bp_usd || pl.default_risk_usd || 500);
-    document.getElementById("fRisk").value = Math.round(pl.risk_usd || pl.default_risk_usd || 500);
+    document.getElementById("fInstrument").value = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
+    document.getElementById("fQty").value = pl.recommended_qty || pl.recommended_lots || 1;
+    document.getElementById("fBp").value = Math.round(pl.recommended_bp_usd || pl.deployed_bp_usd || pl.default_risk_usd || 500);
+    document.getElementById("fRisk").value = Math.round(pl.recommended_risk_usd || pl.risk_usd || pl.default_risk_usd || 500);
     document.getElementById("fEntry").value = sig.last_price || sig.trigger_price || 0;
     document.getElementById("fStop").value = sig.stop_price || 0;
     document.getElementById("fNotes").value = sig.execution_summary.slice(0, 180);
@@ -423,7 +437,8 @@
     e.target.disabled = true; e.target.textContent = "Syncing...";
     try {
       const profile = document.getElementById("profileSelect").value;
-      renderAll((await api("/api/sync", "POST", { profile, refresh_cache: false })).state);
+      const refresh_cache = document.getElementById("chkRefresh").checked;
+      renderAll((await api("/api/sync", "POST", { profile, refresh_cache })).state);
     } catch (err) { alert(err.message); }
     finally { e.target.disabled = false; e.target.textContent = "Sync Weekly Setups"; }
   };

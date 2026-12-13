@@ -132,10 +132,18 @@ class TestJDBAdvisor(unittest.TestCase):
         self.assertLess(orig_l["strikes"]["K2"], orig_l["strikes"]["K3"])
 
         inst_o, sz_o = format_execution_cell({"jdb_original_proposal": orig_s}, "jdb_original")
-        self.assertIn("SHORT 66 sh", inst_o)
-        self.assertIn("P/", inst_o)
-        self.assertIn("Staged", sz_o)
-        self.assertIn("Cherry:", sz_o)
+        # Short IWM-like put ladder has linear R/R 6.0x >= 5x but overpriced 12M put ladder < 5x -> flags linear_only!
+        self.assertFalse(orig_s["passes_5x_staged"])
+        self.assertEqual(orig_s["recommended_vehicle"], "linear_only")
+        self.assertIn("100% Linear", inst_o)
+        self.assertIn("FAILS 5x", sz_o)
+
+        # High-convexity long (FXI-like) passes >= 5x staged Cake+Cherry cleanly
+        self.assertTrue(orig_l["passes_5x_staged"])
+        self.assertEqual(orig_l["recommended_vehicle"], "cake_cherry")
+        inst_ol, sz_ol = format_execution_cell({"jdb_original_proposal": orig_l}, "jdb_original")
+        self.assertIn("BUY", inst_ol)
+        self.assertIn("PASS", sz_ol)
 
 
 if __name__ == "__main__":
