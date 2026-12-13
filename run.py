@@ -253,37 +253,47 @@ def _cmd_positions(argv: list[str]) -> int:
 
 
 def _add_custom_setup_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--strategy", choices=["jdb", "timeflies", "both"], default=None, help="Strategy to run: jdb, timeflies, or both (barbell)")
     p.add_argument("--account", type=float, default=None, help="Custom account equity in USD (overrides profile)")
     p.add_argument("--jdb-risk", type=float, default=None, help="Custom JDB risk fraction per trade (e.g. 0.02)")
     p.add_argument("--jdb-instrument", choices=["options", "mes", "both", "jdb_original"], default=None, help="Custom JDB instrument mode")
     p.add_argument("--timeflies-capital", type=float, default=None, help="Custom TimeFlies cash sleeve in USD")
     p.add_argument("--timeflies-bp", type=float, default=None, help="Custom TimeFlies target Buying Power in USD")
     p.add_argument("--watchlist", type=Path, default=None, help="Custom JDB watchlist JSON/TXT path")
-    p.add_argument("--jdb-only", action="store_true", help="Force pure JDB mode (no TimeFlies barbell)")
+    p.add_argument("--jdb-only", action="store_true", help="Alias for --strategy jdb (pure JDB, no TimeFlies)")
     p.add_argument("--force-barbell", action="store_true", help="Force Barbell mode even above $35k")
 
 
 def _build_profile_override(args: argparse.Namespace) -> Optional[dict[str, Any]]:
     has_custom = any(
         x is not None
-        for x in (args.account, args.jdb_risk, args.jdb_instrument, args.timeflies_capital, args.timeflies_bp, args.watchlist)
+        for x in (args.strategy, args.account, args.jdb_risk, args.jdb_instrument, args.timeflies_capital, args.timeflies_bp, args.watchlist)
     ) or args.jdb_only or args.force_barbell
     if not has_custom:
         return None
     base_name, base = load_profile(args.profile)
     acct = float(args.account if args.account is not None else base["account"])
     max_b = float(base.get("barbell_max_account_usd", DEFAULT_BARBELL_MAX_ACCOUNT_USD))
-    if args.jdb_only:
+    if args.strategy == "timeflies":
+        mode = "timeflies_only"
+    elif args.strategy == "jdb" or args.jdb_only:
         mode = "jdb_only"
-    elif args.force_barbell:
+    elif args.strategy == "both" or args.force_barbell:
         mode = "barbell"
     else:
         mode = "barbell" if acct <= max_b else "jdb_only"
-    tf_cap = 0.0 if mode == "jdb_only" else float(args.timeflies_capital if args.timeflies_capital is not None else (base.get("timeflies_capital") or 3000.0))
-    tf_bp = 0.0 if mode == "jdb_only" else float(args.timeflies_bp if args.timeflies_bp is not None else (base.get("timeflies_bp") or 1000.0))
+    if mode == "timeflies_only":
+        tf_cap = float(args.timeflies_capital if args.timeflies_capital is not None else acct)
+        tf_bp = float(args.timeflies_bp if args.timeflies_bp is not None else min(1000.0, tf_cap))
+    elif mode == "jdb_only":
+        tf_cap, tf_bp = 0.0, 0.0
+    else:
+        tf_cap = float(args.timeflies_capital if args.timeflies_capital is not None else (base.get("timeflies_capital") or 3000.0))
+        tf_bp = float(args.timeflies_bp if args.timeflies_bp is not None else (base.get("timeflies_bp") or 1000.0))
     inst = str(args.jdb_instrument or base["jdb_instrument"])
+    tag_inst = "tf" if mode == "timeflies_only" else inst
     return {
-        "name": f"custom_{int(acct // 1000)}k_{inst}",
+        "name": f"custom_{mode}_{int(acct // 1000)}k_{tag_inst}",
         "strategy_mode": mode,
         "account": acct,
         "timeflies_capital": tf_cap,
@@ -291,8 +301,8 @@ def _build_profile_override(args: argparse.Namespace) -> Optional[dict[str, Any]
         "jdb_risk": float(args.jdb_risk if args.jdb_risk is not None else base["jdb_risk"]),
         "jdb_instrument": inst,
         "jdb_watchlist": str(args.watchlist or base.get("jdb_watchlist", "config/watchlists/jdb_50.json")),
-        "allow_large_barbell": bool(args.force_barbell),
-        "description": f"Custom setup (base={base_name}): ${acct:,.0f}, {mode}, {inst.upper()}",
+        "allow_large_barbell": bool(args.force_barbell or args.strategy == "both"),
+        "description": f"Custom setup (base={base_name}): ${acct:,.0f}, {mode}, {tag_inst.upper()}",
     }
 
 

@@ -119,34 +119,135 @@ def sync_armed_setups(
     profile_override: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Slow Clock: run Weekly/Monthly + TimeFlies scan and populate armed_signals."""
-    if profile_override is not None:
-        prof_name = str(profile_override.get("name") or profile_name or "custom")
-        prof = dict(profile_override)
-    else:
-        prof_name, prof = load_profile(profile_name, profiles_path)
-    strategy_mode = prof["strategy_mode"]
-    inst_mode = prof["jdb_instrument"]
+    prof_name = str(profile_override.get("name") or profile_name or "custom") if profile_override is not None else load_profile(profile_name, profiles_path)[0]
+    prof = dict(profile_override) if profile_override is not None else load_profile(profile_name, profiles_path)[1]
+    raw_mode = str(prof.get("strategy_mode", "barbell")).lower()
+    strategy_mode = {"both": "barbell", "barbell": "barbell", "jdb": "jdb_only", "jdb_only": "jdb_only", "timeflies": "timeflies_only", "timeflies_only": "timeflies_only"}.get(raw_mode, "barbell")
+    inst_mode = prof.get("jdb_instrument", "both")
     account = float(prof["account"])
-    tf_cap = float(prof.get("timeflies_capital", 0.0))
-    tf_bp = float(prof.get("timeflies_bp", 0.0))
-    jdb_risk = float(prof["jdb_risk"])
+    tf_cap = float(prof.get("timeflies_capital", account if strategy_mode == "timeflies_only" else 0.0))
+    tf_bp = float(prof.get("timeflies_bp", min(1000.0, tf_cap) if strategy_mode == "timeflies_only" else 0.0))
+    jdb_risk = float(prof.get("jdb_risk", 0.02))
     wl_path = Path(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json"))
-
-    tickers, cat_map = load_watchlist_metadata(wl_path)
-    if "QQQ" not in tickers:
-        tickers.append("QQQ")
-        cat_map["QQQ"] = "US_Indices"
-    jdb_w, _ = fetch_watchlist_bars(
-        tickers, "W", 15, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
-    )
-    jdb_m, _ = fetch_watchlist_bars(
-        tickers, "M", 30, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
-    )
 
     positions = load_positions(positions_path)
     valid_keys: set[str] = set()
     macro_summary: dict[str, Any] = {}
     cap_summary: dict[str, Any] = {}
+    jdb_section: dict[str, Any] = {}
+
+    if strategy_mode == "timeflies_only":
+        from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, run_timeflies_advisor
+
+        tf_map: dict[str, Any] = {}
+        for sym in DEFAULT_CANDIDATES:
+            try:
+                tb, tiv, tprof = load_symbol_and_vol_series(
+                    sym, 12, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours
+                )
+                if len(tb) >= 40:
+                    tf_map[sym] = (tb, tiv, tprof)
+            except Exception:
+                continue
+        tf_acfg = TimeFliesAdvisorConfig(
+            account_size=tf_cap,
+            max_utilization_pct=1.0,
+            target_buying_power_usd=tf_bp,
+        )
+        tf_rep = run_timeflies_advisor(tf_map, tf_acfg, include_backtest=False)
+        tf_fitting = [c for c in tf_rep["candidates"] if c["ticket"]["fits_30pct_guardrail"]]
+        tf_sel = next(
+            (c for c in tf_fitting if c["verdict"] in ("ENTER_PRIMARY", "ENTER_ALTERNATIVE")),
+            tf_fitting[0] if tf_fitting else (tf_rep["candidates"][0] if tf_rep["candidates"] else None),
+        )
+        tf_deployed = tf_sel["ticket"]["deployed_buying_power_usd"] if tf_sel else 0.0
+        macro_summary = {
+            "jdb_macro_verdict": "DISABLED (TimeFlies-Only Mode)",
+            "timeflies_vol_verdict": (
+                f"ACTIVE on `{tf_sel['symbol']}` ({tf_sel['verdict']}, IV `{tf_sel['atm_iv_pct']:.1f}%`, VRP `{tf_sel['vrp_pts']:+.1f}`, BP `~${tf_deployed:,.0f}` inside `${tf_cap:,.0f}` cash)"
+                if tf_sel
+                else "No TimeFlies candidates available"
+            ),
+            "breadth_above_ema20_pct": "—",
+            "breadth_above_ma200_pct": "—",
+            "semis_below_ema20": "—",
+        }
+        cap_summary = {
+            "strategy_mode": "timeflies_only",
+            "total_account_usd": tf_cap,
+            "account_tier": "TIMEFLIES ONLY (Weekly Theta Income)",
+            "jdb_instrument_mode": "none",
+            "timeflies_sleeve_usd": tf_cap,
+            "timeflies_target_bp_usd": tf_bp,
+            "tf_deployed_bp_usd": tf_deployed,
+            "jdb_sleeve_usd": 0.0,
+            "jdb_1r_usd": 0.0,
+            "jdb_max_open_risk_usd": 0.0,
+        }
+        for cand in tf_rep["candidates"]:
+            t = cand["ticket"]
+            if not t["fits_30pct_guardrail"] and cand is not tf_sel:
+                continue
+            vol_sym = SYMBOL_PROFILES.get(cand["symbol"], {}).get("vol_symbol", "^VIX")
+            key = f"{prof_name}:timeflies:{cand['symbol']}:{t['front_expiry']}:TIMEFLIES_5LEG"
+            valid_keys.add(key)
+            db.upsert_armed_signal(
+                {
+                    "signal_key": key,
+                    "profile": prof_name,
+                    "sleeve": "timeflies",
+                    "symbol": cand["symbol"],
+                    "category": "TimeFlies_Income",
+                    "timeframe": "W",
+                    "setup_type": "TIMEFLIES_5LEG",
+                    "direction": "neutral",
+                    "tier": "TIMEFLIES",
+                    "score": cand["score"],
+                    "trigger_price": float(cand["spot"]),
+                    "stop_price": float(t["est_2dte_breakevens"]["downside"]),
+                    "target_price": float(t["est_2dte_breakevens"]["upside"]),
+                    "k1_price": 0.0,
+                    "last_price": float(cand["spot"]),
+                    "distance_pct": round(float(cand["atm_iv_pct"]) - float(cand["max_iv_cap_pct"]), 2),
+                    "state": "ARMED",
+                    "execution_summary": (
+                        f"{t['recommended_lots']}x {cand['symbol']} [{cand['verdict']}] (BP ~${t['deployed_buying_power_usd']:,.0f}, "
+                        f"TP +${t['profit_target_usd']:,.0f}, SL -${abs(t['stop_loss_usd']):,.0f}) | "
+                        f"Combo A: {t['combo_a_put_diagonal']['legs']} | Combo B: {t['combo_b_call_bwb']['legs']}"
+                    ),
+                    "wait_note": (
+                        f"Thursday 13:30-16:00 ET with {vol_sym} <= {cand['max_iv_cap_pct']:.0f}% "
+                        f"(Front {t['front_expiry']} / Back {t['back_expiry']}, Exit 2 DTE {t['hard_exit_date']})"
+                    ),
+                    "payload": {
+                        "vol_symbol": vol_sym,
+                        "max_iv_cap_pct": cand["max_iv_cap_pct"],
+                        "atm_iv_pct": cand["atm_iv_pct"],
+                        "vrp_pts": cand["vrp_pts"],
+                        "recommended_instrument": "option_5leg",
+                        "recommended_qty": t["recommended_lots"],
+                        "recommended_bp_usd": t["deployed_buying_power_usd"],
+                        "recommended_risk_usd": abs(t["stop_loss_usd"]),
+                        "recommended_lots": t["recommended_lots"],
+                        "deployed_bp_usd": t["deployed_buying_power_usd"],
+                        "risk_usd": abs(t["stop_loss_usd"]),
+                        "hard_exit_date": t["hard_exit_date"],
+                        "front_expiry": t["front_expiry"],
+                        "back_expiry": t["back_expiry"],
+                    },
+                }
+            )
+    else:
+        tickers, cat_map = load_watchlist_metadata(wl_path)
+        if "QQQ" not in tickers:
+            tickers.append("QQQ")
+            cat_map["QQQ"] = "US_Indices"
+        jdb_w, _ = fetch_watchlist_bars(
+            tickers, "W", 15, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+        )
+        jdb_m, _ = fetch_watchlist_bars(
+            tickers, "M", 30, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+        )
 
     if strategy_mode == "barbell":
         tf_map: dict[str, Any] = {}
@@ -226,7 +327,7 @@ def sync_armed_setups(
                     },
                 }
             )
-    else:
+    elif strategy_mode == "jdb_only":
         acfg = AdvisorConfig(
             account_size=account,
             risk_per_trade=jdb_risk,

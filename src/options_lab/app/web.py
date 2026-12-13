@@ -73,6 +73,33 @@ class SignalAppController:
             self.active_profile = res["profile"]
             return res
 
+    def sync_custom(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Apply an ad-hoc custom strategy setup (jdb, timeflies, or both) directly from the Web UI."""
+        strat = str(body.get("strategy", "both")).lower()
+        mode_map = {"both": "barbell", "barbell": "barbell", "jdb": "jdb_only", "jdb_only": "jdb_only", "timeflies": "timeflies_only", "timeflies_only": "timeflies_only"}
+        strategy_mode = mode_map.get(strat, "barbell")
+        account = max(500.0, float(body.get("account", 20000.0)))
+        tf_cap = account if strategy_mode == "timeflies_only" else (0.0 if strategy_mode == "jdb_only" else float(body.get("timeflies_capital", 3000.0)))
+        tf_bp = 0.0 if strategy_mode == "jdb_only" else float(body.get("timeflies_bp", min(1000.0, tf_cap)))
+        jdb_risk = float(body.get("jdb_risk", 0.02))
+        jdb_inst = str(body.get("jdb_instrument", "both"))
+        refresh = bool(body.get("refresh_cache", False))
+        tag_inst = "tf" if strategy_mode == "timeflies_only" else jdb_inst
+        override = {
+            "name": f"custom_{strategy_mode}_{int(account // 1000)}k_{tag_inst}",
+            "strategy_mode": strategy_mode,
+            "account": account,
+            "timeflies_capital": tf_cap,
+            "timeflies_bp": tf_bp,
+            "jdb_risk": jdb_risk,
+            "jdb_instrument": jdb_inst,
+            "jdb_watchlist": str(body.get("watchlist", "config/watchlists/jdb_50.json")),
+            "allow_large_barbell": True,  # User explicitly chose Both in Custom Setup UI
+            "description": f"Custom UI ({strategy_mode}): ${account:,.0f}",
+        }
+        self.profile_override = override
+        return self.sync_now(profile_name=override["name"], refresh_cache=refresh)
+
     def poll_now(self, market_closed_tag: Optional[bool] = None) -> dict[str, Any]:
         with self._op_lock:
             closed = (not is_us_market_hours()) if market_closed_tag is None else market_closed_tag
@@ -239,6 +266,11 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                         profile_name=body.get("profile"),
                         refresh_cache=bool(body.get("refresh_cache", False)),
                     )
+                    self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
+                    return
+                if path == "/api/custom-sync":
+                    res = ctrl.sync_custom(body)
+                    ctrl.poll_now()
                     self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
                     return
                 if path == "/api/poll":

@@ -132,6 +132,7 @@
     </div>
     <div class="controls">
       <select id="profileSelect" title="Account Profile"></select>
+      <button id="btnCustom">Custom Strategy</button>
       <button id="btnPoll" class="primary">Poll Live Prices</button>
       <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);cursor:pointer;">
         <input type="checkbox" id="chkRefresh" style="padding:0;width:auto;" /> Refresh Yahoo
@@ -190,6 +191,40 @@
       </div>
     </div>
   </main>
+
+  <div class="modal-backdrop" id="customModal">
+    <div class="modal">
+      <h3 style="margin:0;">Custom Strategy Setup</h3>
+      <div class="muted">Run JDB only, TimeFlies only, or Both (Barbell) with your own capital &amp; instrument settings.</div>
+      <div class="form-row">
+        <label>Strategy to Run</label>
+        <select id="cStrategy">
+          <option value="both">Both (Barbell: TimeFlies + JDB)</option>
+          <option value="jdb">JDB Only (@JDB_trading)</option>
+          <option value="timeflies">TimeFlies Only (Simon Black)</option>
+        </select>
+      </div>
+      <div class="form-grid">
+        <div class="form-row"><label>Total Account ($)</label><input id="cAccount" type="number" step="1000" value="20000" /></div>
+        <div class="form-row" id="rowTfCap"><label>TimeFlies Cash Sleeve ($)</label><input id="cTfCap" type="number" step="500" value="3000" /></div>
+        <div class="form-row" id="rowTfBp"><label>TimeFlies Target BP ($)</label><input id="cTfBp" type="number" step="100" value="1000" /></div>
+        <div class="form-row" id="rowJdbRisk"><label>JDB Risk per Trade (%)</label><input id="cJdbRisk" type="number" step="0.5" value="2.0" /></div>
+        <div class="form-row" id="rowJdbInst">
+          <label>JDB Instrument</label>
+          <select id="cJdbInst">
+            <option value="both">Both (EU Spreads + CME Micros)</option>
+            <option value="options">EU Vertical Option Spreads</option>
+            <option value="mes">CME Micro/E-Mini Futures (MES/MNQ/M2K)</option>
+            <option value="jdb_original">Original JDB (2/3 Cake + 1/3 K1/K2/K3)</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+        <button id="btnCancelCustom">Cancel</button>
+        <button id="btnApplyCustom" class="primary">Apply &amp; Sync</button>
+      </div>
+    </div>
+  </div>
 
   <div class="modal-backdrop" id="fillModal">
     <div class="modal">
@@ -262,7 +297,9 @@
     // KPIs
     const entries = sigs.filter(s => s.state === "ENTRY_SIGNAL");
     const approaching = sigs.filter(s => s.state === "APPROACHING");
-    const modeLabel = cap.strategy_mode === "barbell" ? "SMALL BARBELL (TF + JDB)" : "PURE JDB (NO BARBELL)";
+    const modeLabel = cap.strategy_mode === "barbell"
+      ? "BOTH (BARBELL: TF + JDB)"
+      : (cap.strategy_mode === "timeflies_only" ? "TIMEFLIES ONLY" : "JDB ONLY (NO BARBELL)");
     document.getElementById("kpiGrid").innerHTML = `
       <div class="kpi">
         <div class="label">Active Profile &amp; Mode</div>
@@ -408,6 +445,37 @@
     const res = await api("/api/positions/close", "POST", { id, pnl });
     renderAll(res.state);
   }
+
+  function updateCustomVisibility() {
+    const st = document.getElementById("cStrategy").value;
+    document.getElementById("rowTfCap").style.display = st === "both" ? "block" : "none";
+    document.getElementById("rowTfBp").style.display = (st === "both" || st === "timeflies") ? "block" : "none";
+    document.getElementById("rowJdbRisk").style.display = (st === "both" || st === "jdb") ? "block" : "none";
+    document.getElementById("rowJdbInst").style.display = (st === "both" || st === "jdb") ? "block" : "none";
+  }
+  document.getElementById("cStrategy").onchange = updateCustomVisibility;
+  document.getElementById("btnCustom").onclick = () => {
+    updateCustomVisibility();
+    document.getElementById("customModal").classList.add("open");
+  };
+  document.getElementById("btnCancelCustom").onclick = () => document.getElementById("customModal").classList.remove("open");
+  document.getElementById("btnApplyCustom").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Syncing...";
+    try {
+      const res = await api("/api/custom-sync", "POST", {
+        strategy: document.getElementById("cStrategy").value,
+        account: parseFloat(document.getElementById("cAccount").value) || 20000,
+        timeflies_capital: parseFloat(document.getElementById("cTfCap").value) || 3000,
+        timeflies_bp: parseFloat(document.getElementById("cTfBp").value) || 1000,
+        jdb_risk: (parseFloat(document.getElementById("cJdbRisk").value) || 2.0) / 100.0,
+        jdb_instrument: document.getElementById("cJdbInst").value,
+        refresh_cache: document.getElementById("chkRefresh").checked,
+      });
+      document.getElementById("customModal").classList.remove("open");
+      renderAll(res.state);
+    } catch (err) { alert(err.message); }
+    finally { e.target.disabled = false; e.target.textContent = "Apply & Sync"; }
+  };
 
   document.getElementById("btnCancelFill").onclick = () => document.getElementById("fillModal").classList.remove("open");
   document.getElementById("btnConfirmFill").onclick = async () => {
