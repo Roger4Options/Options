@@ -84,7 +84,9 @@ Every trade logged in `data/positions.json` is automatically watched on every Fa
 
 ### Local Web Desk (`http://127.0.0.1:8080`)
 * **Custom Strategy Modal:** Switch live between **`Both (Barbell)`**, **`JDB Only`**, or **`TimeFlies Only`** with custom capital, BP, risk `%`, and instrument — zero restart or JSON edits needed.
-* **Action Queue Cards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, and **1-Click "Mark Filled"** (pre-populated with exact trade qty, BP, risk, and exit levels) + **1-Click "Close"** with realized PnL.
+* **Action Queue Cards & Hard Guards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, **Hard `VRP < 0` TimeFlies Guard** (`BLOCKED_NEG_VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **1-Click "Mark Filled"** + **1-Click "Close"**.
+* **Interactive Entry Visualizer & Broker Quote Auditor:** Click **Visualize** on any JDB setup for a pure-SVG candlestick chart (`EMA20`, `SMA50/200`, `BB20`, Risk/Reward zones) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click **Visualize** on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
+* **Performance Journal & EU Tax CSV Export:** Live mark-to-market **Unrealized PnL (`$` & `R`)** on open positions, closed-trade KPI strip (Win Rate, Realized PnL, Profit Factor, Avg R, Max DD, Sleeve Breakdown), inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
 * **Security:** Bound strictly to `127.0.0.1` with JSON-only + `X-OptionsLab-Client` + localhost `Origin` CSRF protection on all `POST /api/*` routes.
 
 ### Push Notifications (Optional)
@@ -160,7 +162,7 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit, integration & E2E test suite (39 tests)
+# Run full unit, integration & E2E test suite (41 tests)
 python run.py test
 ```
 
@@ -181,6 +183,7 @@ Options/
 ├── run.py                                  # Single CLI entry point (app, watch, plan, barbell, jdb, timeflies, positions, options-check, profiles, test)
 ├── config/
 │   ├── profiles.json                       # Named presets: Barbell (<= $35k) vs. Pure JDB (> $35k)
+│   ├── macro_events.json                   # 2026-2027 FOMC / CPI / NFP blackout calendar for TimeFlies & Macro ETFs
 │   ├── alerts.example.json                 # Template for Telegram / Discord / Windows Balloon alerts (copy -> config/alerts.json, gitignored)
 │   ├── positions.example.json              # Template for live open-position tracking (copy -> data/positions.json, gitignored)
 │   └── watchlists/
@@ -198,13 +201,13 @@ Options/
 ├── out/                                    # Generated machine-readable JSON outputs (gitignored)
 ├── src/
 │   └── options_lab/
-│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, notifier.py, web.py, static/index.html
+│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, events.py, visualizer.py, journal.py, notifier.py, web.py, static/index.html
 │       ├── core/                           # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original), profiles.py
 │       ├── strategies/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/                  # backtest.py, advisor.py
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 39 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
+└── tests/                                  # 41 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
 ```
 
 ---
@@ -229,7 +232,7 @@ Options/
 ## 10. Requirements, Testing & Caveats
 
 * **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **39** unit, integration, and CLI E2E tests execute offline).
+* **Testing:** Run `python run.py test` (all **41** unit, integration, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from options_lab.core.data import load_or_fetch_yahoo_bars, resample_bars
+from options_lab.core.pricing import black_scholes_price, round_exchange_strike
 from options_lab.strategies.jdb.backtest import compute_bollinger, compute_ema, compute_sma
 from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, build_live_friday_ticket
 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES
@@ -100,7 +101,152 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
             "distance_pct": float(sig.get("distance_pct", 0.0)),
             "stop_dist_pct": round(abs(live_px - stop) / live_px * 100.0, 2) if live_px > 0 and stop > 0 else 0.0,
         },
+        "spread_suggestions": suggest_narrowed_spreads(
+            direction=direction,
+            ref_price=trig if (sig.get("tier") == "TIER2" and trig > 0) else live_px,
+            target_price=target,
+            rvol=0.28,
+            risk_usd=float(sig.get("payload", {}).get("default_risk_usd", 500.0)),
+        ),
         "bars": series,
+    }
+
+
+def suggest_narrowed_spreads(
+    direction: str,
+    ref_price: float,
+    target_price: float,
+    rvol: float,
+    risk_usd: float,
+    dte: int = 180,
+) -> list[dict[str, Any]]:
+    """
+    Generate 3 vertical spread width tiers (Full JDB, Medium, Tight 1R-Fit) so traders on
+    high-priced tickers (SPY/QQQ/AMD/TSM) immediately see a narrowed spread that fits <= 1R.
+    """
+    if ref_price <= 0 or target_price <= 0 or risk_usd <= 0:
+        return []
+    t_years = max(30, dte) / 365.0
+    iv_base = max(0.15, min(1.0, rvol))
+    opt_type = "put" if direction == "short" else "call"
+    leg_tag = "P" if direction == "short" else "C"
+    k_long = round_exchange_strike(ref_price * (0.97 if direction == "short" else 1.03))
+    full_move = abs(target_price - ref_price)
+
+    tiers = [
+        ("Full JDB (~75% target)", 0.75),
+        ("Medium (~40% target)", 0.40),
+        ("Tight 1R-Fit (~20% target)", 0.20),
+    ]
+    out: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[float, float]] = set()
+    for label, frac in tiers:
+        if direction == "short":
+            k_short = round_exchange_strike(max(target_price, ref_price - frac * full_move))
+            if k_short >= k_long:
+                k_short = round_exchange_strike(k_long * (1.0 - max(0.03, frac * 0.15)))
+            width = round(k_long - k_short, 2)
+            iv_l, iv_s = iv_base * 1.05, iv_base * 1.18
+        else:
+            k_short = round_exchange_strike(min(target_price, ref_price + frac * full_move))
+            if k_short <= k_long:
+                k_short = round_exchange_strike(k_long * (1.0 + max(0.03, frac * 0.15)))
+            width = round(k_short - k_long, 2)
+            iv_l, iv_s = iv_base, iv_base * 0.95
+        if width <= 0 or (k_long, k_short) in seen_pairs:
+            continue
+        seen_pairs.add((k_long, k_short))
+        p_l = black_scholes_price(ref_price, k_long, t_years, 0.04, iv_l, opt_type)
+        p_s = black_scholes_price(ref_price, k_short, t_years, 0.04, iv_s, opt_type)
+        debit = min(width * 0.90, max(0.05, p_l * 1.05 - p_s * 0.95))
+        cost_1 = debit * 100.0
+        cts = int(risk_usd // cost_1)
+        rr = (width - debit) / debit if debit > 0 else 0.0
+        out.append(
+            {
+                "tier_label": label,
+                "legs": f"Buy {k_long:g}{leg_tag} / Sell {k_short:g}{leg_tag}",
+                "long_strike": k_long,
+                "short_strike": k_short,
+                "width": width,
+                "est_debit": round(debit, 2),
+                "cost_1x_usd": round(cost_1, 0),
+                "est_rr": round(rr, 2),
+                "contracts_1r": cts,
+                "fits_1r": cts >= 1,
+            }
+        )
+    return out
+
+
+def evaluate_custom_broker_spread(
+    direction: str,
+    long_strike: float,
+    short_strike: float,
+    long_bid: float,
+    long_ask: float,
+    short_bid: float,
+    short_ask: float,
+    risk_usd: float,
+) -> dict[str, Any]:
+    """Audit live broker Bid/Ask quotes for a custom vertical debit spread against <5% half-spread & R/R."""
+    width = (long_strike - short_strike) if direction == "short" else (short_strike - long_strike)
+    if width <= 0:
+        raise ValueError("Invalid strike order for direction (for short: long_strike > short_strike; for long: short_strike > long_strike).")
+    if long_ask <= 0 or short_bid < 0 or long_bid < 0 or short_ask < 0:
+        raise ValueError("Option quotes must be non-negative and long_ask > 0.")
+
+    long_mid = 0.5 * (long_bid + long_ask)
+    short_mid = 0.5 * (short_bid + short_ask)
+    long_hs_pct = ((long_ask - long_bid) / (2.0 * long_mid) * 100.0) if long_mid > 0 else 0.0
+    short_hs_pct = ((short_ask - short_bid) / (2.0 * short_mid) * 100.0) if short_mid > 0 else 0.0
+    max_hs_pct = max(long_hs_pct, short_hs_pct)
+
+    mid_debit = max(0.01, long_mid - short_mid)
+    worst_debit = max(0.01, long_ask - short_bid)
+    if mid_debit >= width:
+        raise ValueError(f"Mid debit (${mid_debit:.2f}) >= spread width (${width:.2f}); no positive payoff.")
+
+    max_profit_mid = max(0.0, width - mid_debit)
+    max_profit_worst = max(0.0, width - worst_debit)
+    rr_mid = max_profit_mid / mid_debit
+    rr_worst = max_profit_worst / worst_debit if worst_debit < width else 0.0
+    breakeven_mid = (long_strike - mid_debit) if direction == "short" else (long_strike + mid_debit)
+
+    cost_1x_mid = mid_debit * 100.0
+    contracts_1r = int(risk_usd // cost_1x_mid) if risk_usd > 0 else 0
+    liquidity_ok = max_hs_pct <= 5.0
+    fits_1r = contracts_1r >= 1
+
+    if liquidity_ok and rr_mid >= 5.0 and fits_1r:
+        verdict = "PASS_5X"
+    elif liquidity_ok and rr_mid >= 3.0 and fits_1r:
+        verdict = "PASS_SPREAD_3X"
+    elif not liquidity_ok:
+        verdict = "FAIL_WIDE_SPREAD"
+    elif not fits_1r:
+        verdict = "FAIL_EXCEEDS_1R"
+    else:
+        verdict = "FAIL_LOW_RR"
+
+    return {
+        "direction": direction,
+        "width": round(width, 2),
+        "long_half_spread_pct": round(long_hs_pct, 2),
+        "short_half_spread_pct": round(short_hs_pct, 2),
+        "max_half_spread_pct": round(max_hs_pct, 2),
+        "liquidity_ok": liquidity_ok,
+        "mid_debit": round(mid_debit, 2),
+        "worst_debit": round(worst_debit, 2),
+        "cost_1x_mid_usd": round(cost_1x_mid, 0),
+        "max_profit_1x_mid_usd": round(max_profit_mid * 100.0, 0),
+        "rr_mid": round(rr_mid, 2),
+        "rr_worst": round(rr_worst, 2),
+        "breakeven_mid": round(breakeven_mid, 2),
+        "contracts_1r": contracts_1r,
+        "total_risk_usd": round(contracts_1r * cost_1x_mid, 0) if fits_1r else round(cost_1x_mid, 0),
+        "fits_1r": fits_1r,
+        "verdict": verdict,
     }
 
 

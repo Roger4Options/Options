@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from options_lab.app.db import SignalDB
+from options_lab.app.journal import export_positions_csv
 from options_lab.app.market_feed import is_us_market_hours
 from options_lab.app.notifier import AlertNotifier, load_alert_config
 from options_lab.app.signal_engine import (
@@ -20,8 +21,8 @@ from options_lab.app.signal_engine import (
     poll_live_and_evaluate,
     sync_armed_setups,
 )
-from options_lab.app.visualizer import build_signal_chart_payload
-from options_lab.portfolio.positions import add_position, close_position
+from options_lab.app.visualizer import build_signal_chart_payload, evaluate_custom_broker_spread
+from options_lab.portfolio.positions import add_position, close_position, load_positions
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -247,6 +248,15 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             if path == "/api/state":
                 self._send_json(ctrl.get_state())
                 return
+            if path == "/api/journal/export.csv":
+                csv_bytes = export_positions_csv(load_positions(ctrl.positions_path)).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="options_lab_journal.csv"')
+                self.send_header("Content-Length", str(len(csv_bytes)))
+                self.end_headers()
+                self.wfile.write(csv_bytes)
+                return
             if path == "/api/signals/chart":
                 qs = urllib.parse.parse_qs(parsed.query)
                 key = (qs.get("key") or [""])[0]
@@ -300,6 +310,19 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/poll":
                     res = ctrl.poll_now()
                     self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
+                    return
+                if path == "/api/tools/spread-check":
+                    res = evaluate_custom_broker_spread(
+                        direction=str(body.get("direction", "short")),
+                        long_strike=float(body["long_strike"]),
+                        short_strike=float(body["short_strike"]),
+                        long_bid=float(body["long_bid"]),
+                        long_ask=float(body["long_ask"]),
+                        short_bid=float(body["short_bid"]),
+                        short_ask=float(body["short_ask"]),
+                        risk_usd=float(body.get("risk_usd", 500.0)),
+                    )
+                    self._send_json({"ok": True, "audit": res})
                     return
                 if path == "/api/signals/fill":
                     res = ctrl.mark_filled(str(body["signal_key"]), body)

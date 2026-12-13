@@ -16,6 +16,12 @@ from pathlib import Path
 from typing import Any, Optional
 
 from options_lab.app.db import SignalDB
+from options_lab.app.events import (
+    evaluate_signal_event_risk,
+    get_cached_earnings_date,
+    get_upcoming_macro_events,
+)
+from options_lab.app.journal import compute_portfolio_analytics
 from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
 from options_lab.core.profiles import list_profiles, load_profile
@@ -506,6 +512,11 @@ def sync_armed_setups(
         )
 
     pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
+    # Best-effort cache refresh of upcoming single-stock earnings dates for armed JDB stocks (24h TTL)
+    if strategy_mode != "timeflies_only":
+        for sig in db.list_signals(prof_name):
+            if sig["sleeve"] == "jdb":
+                get_cached_earnings_date(db, sig["symbol"], allow_network=True)
     now_iso = dt.datetime.now().isoformat(timespec="seconds")
     db.set_meta("active_profile", prof_name)
     db.set_meta("last_slow_sync_at", now_iso)
@@ -795,6 +806,20 @@ def evaluate_fast_tick(
     poll_iso = dt.datetime.now().isoformat(timespec="seconds")
     db.set_meta("last_fast_poll_at", poll_iso)
     db.set_meta("last_quotes_count", str(len(live_quotes)))
+    if live_quotes:
+        db.set_meta(
+            "last_live_quotes_json",
+            json.dumps(
+                {
+                    k: {
+                        "symbol": v.symbol, "price": v.price, "day_high": v.day_high,
+                        "day_low": v.day_low, "prev_close": v.prev_close,
+                        "change_pct": v.change_pct, "market_state": v.market_state, "as_of": v.as_of,
+                    }
+                    for k, v in live_quotes.items()
+                }
+            ),
+        )
     return {
         "polled_at": poll_iso,
         "quotes_fetched": len(live_quotes),
@@ -822,6 +847,7 @@ def build_dashboard_snapshot(
     db: SignalDB,
     profiles_path: Path,
     positions_path: Path,
+    macro_events_path: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Build complete JSON state payload consumed by the local Web UI."""
     meta = db.get_all_meta()
@@ -842,6 +868,16 @@ def build_dashboard_snapshot(
         )
     macro = json.loads(meta.get("macro_summary_json", "{}") or "{}")
     signals = db.list_signals(active_profile)
+
+    # #1: Attach Earnings & Macro Event Blackout warnings to every signal (reads cached earnings, zero network block)
+    macro_path = macro_events_path or (profiles_path.parent / "macro_events.json")
+    upcoming_macro = get_upcoming_macro_events(window_days=8, macro_path=macro_path)
+    for s in signals:
+        edate = get_cached_earnings_date(db, s["symbol"], allow_network=False) if s["sleeve"] == "jdb" else None
+        s["event_risk"] = evaluate_signal_event_risk(
+            s["symbol"], s["sleeve"], earnings_date=edate, upcoming_macro=upcoming_macro
+        )
+
     positions = load_positions(positions_path)
     pos_summary = summarize_open_positions(
         positions,
@@ -850,6 +886,14 @@ def build_dashboard_snapshot(
         jdb_max_open_risk_usd=float(cap.get("jdb_max_open_risk_usd", 1700.0)),
         jdb_max_per_category=2,
     )
+
+    # #3: Live unrealized PnL & Performance Journal analytics
+    raw_q = json.loads(meta.get("last_live_quotes_json", "{}") or "{}")
+    live_quotes = {k: LiveQuote(**v) for k, v in raw_q.items() if isinstance(v, dict) and "price" in v}
+    journal = compute_portfolio_analytics(
+        positions, live_quotes, initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
+    )
+
     alerts = db.list_alerts(limit=40)
     return {
         "active_profile": active_profile,
@@ -864,7 +908,9 @@ def build_dashboard_snapshot(
         },
         "capital": cap,
         "macro": macro,
+        "upcoming_macro_events": upcoming_macro,
         "positions_summary": pos_summary,
+        "journal": journal,
         "signals": signals,
         "alerts": alerts,
     }

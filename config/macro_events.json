@@ -1,0 +1,22 @@
+{
+  "notes": "Key U.S. macro volatility events (FOMC decisions, CPI releases, NFP payrolls) for TimeFlies & JDB blackout warnings.",
+  "events": [
+    {"date": "2026-12-16", "type": "FOMC", "label": "FOMC Rate Decision & SEP"},
+    {"date": "2027-01-08", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-01-13", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-01-27", "type": "FOMC", "label": "FOMC Rate Decision"},
+    {"date": "2027-02-05", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-02-10", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-03-05", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-03-10", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-03-17", "type": "FOMC", "label": "FOMC Rate Decision & SEP"},
+    {"date": "2027-04-02", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-04-13", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-04-28", "type": "FOMC", "label": "FOMC Rate Decision"},
+    {"date": "2027-05-07", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-05-12", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-06-04", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-06-09", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-06-16", "type": "FOMC", "label": "FOMC Rate Decision & SEP"}
+  ]
+}

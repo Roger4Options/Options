@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from options_lab.app.db import SignalDB  # noqa: E402
+from options_lab.app.events import evaluate_signal_event_risk, get_upcoming_macro_events  # noqa: E402
+from options_lab.app.journal import compute_portfolio_analytics, export_positions_csv  # noqa: E402
 from options_lab.app.market_feed import (  # noqa: E402
     LiveQuote,
     is_timeflies_entry_window,
@@ -20,6 +22,7 @@ from options_lab.app.market_feed import (  # noqa: E402
     is_us_market_hours,
 )
 from options_lab.app.signal_engine import evaluate_fast_tick  # noqa: E402
+from options_lab.app.visualizer import evaluate_custom_broker_spread, suggest_narrowed_spreads  # noqa: E402
 from options_lab.app.web import SignalAppController, _make_handler  # noqa: E402
 from options_lab.core.data import Bar, resample_bars  # noqa: E402
 from options_lab.portfolio.positions import add_position, load_positions  # noqa: E402
@@ -364,9 +367,72 @@ class TestSignalApp(unittest.TestCase):
                     self.assertGreaterEqual(len(jdb_viz["chart"]["bars"]), 20)
                     self.assertIn("ema20", jdb_viz["chart"]["bars"][-1])
                     self.assertEqual(jdb_viz["chart"]["levels"]["stop"], 30.30)
+                    self.assertGreaterEqual(len(jdb_viz["chart"]["spread_suggestions"]), 1)
+
+                # #2: HTTP POST /api/tools/spread-check
+                sa_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/tools/spread-check",
+                    data=json.dumps({
+                        "direction": "short", "long_strike": 650, "short_strike": 570,
+                        "long_bid": 26.0, "long_ask": 26.6, "short_bid": 13.4, "short_ask": 13.8, "risk_usd": 1500,
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-OptionsLab-Client": "1"},
+                    method="POST",
+                )
+                sa_res = json.loads(urllib.request.urlopen(sa_req, timeout=5).read().decode("utf-8"))
+                self.assertTrue(sa_res["ok"])
+                self.assertEqual(sa_res["audit"]["verdict"], "PASS_5X")
+                self.assertTrue(sa_res["audit"]["liquidity_ok"])
+
+                # #3: HTTP GET /api/journal/export.csv
+                csv_text = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/journal/export.csv", timeout=5).read().decode("utf-8")
+                self.assertIn("ID,Sleeve,Status,Symbol", csv_text)
+                self.assertIn("FXI", csv_text)
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_events_blackout_spread_narrower_and_journal_analytics(self) -> None:
+        # #1: Macro events & single-stock earnings blackout
+        mac = get_upcoming_macro_events(as_of=dt.date(2026, 12, 13), window_days=8, macro_path=ROOT / "config" / "macro_events.json")
+        self.assertTrue(any(e["type"] == "FOMC" and e["date"] == "2026-12-16" for e in mac))
+        tf_risk = evaluate_signal_event_risk("XSP", "timeflies", as_of=dt.date(2026, 12, 13), upcoming_macro=mac)
+        self.assertTrue(tf_risk["has_warning"])
+        self.assertIn("FOMC", tf_risk["badge"])
+
+        nvda_risk = evaluate_signal_event_risk("NVDA", "jdb", as_of=dt.date(2026, 12, 13), earnings_date="2026-12-18")
+        self.assertTrue(nvda_risk["has_warning"])
+        self.assertIn("EARNINGS IN 5D", nvda_risk["badge"])
+
+        # #2: Spread narrower & wide-spread rejection
+        suggs = suggest_narrowed_spreads("short", 684.54, 508.62, 0.28, 510.0)
+        self.assertEqual(len(suggs), 3)
+        wide_fail = evaluate_custom_broker_spread("short", 650, 570, 20.0, 26.0, 10.0, 14.0, 1500.0)
+        self.assertEqual(wide_fail["verdict"], "FAIL_WIDE_SPREAD")
+
+        # #3: Live unrealized PnL on CME M2K short + closed-trade journal metrics & CSV
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "p.json"
+            p_open = add_position(
+                pfile, sleeve="jdb", symbol="IWM", category="US_Indices", instrument="cme_micro_future",
+                direction="short", qty=1, buying_power_usd=900.0, risk_usd=467.0, entry_price=280.0,
+            )
+            p_win = add_position(
+                pfile, sleeve="timeflies", symbol="XSP", category="TimeFlies_Income", instrument="option_5leg",
+                direction="neutral", qty=1, buying_power_usd=623.0, risk_usd=112.0,
+            )
+            from options_lab.portfolio.positions import close_position
+            close_position(pfile, p_win.id, realized_pnl_usd=62.0, exit_date="2026-12-16")
+
+            quotes = {"IWM": LiveQuote("IWM", 270.0, 272.0, 269.0, 275.0, -1.8, "REGULAR", "2026-12-17T16:00:00+00:00")}
+            jrn = compute_portfolio_analytics(load_positions(pfile), quotes, initial_capital=20_000.0)
+            # Short 1x M2K from 280 -> 270 = +100 index pts * $5 = +$500 unrealized!
+            self.assertEqual(jrn["open_marks"][p_open.id]["unrealized_pnl_usd"], 500.0)
+            self.assertEqual(jrn["total_realized_pnl_usd"], 62.0)
+            self.assertEqual(jrn["win_rate_pct"], 100.0)
+            self.assertEqual(len(jrn["equity_curve"]), 2)
+            csv_out = export_positions_csv(load_positions(pfile))
+            self.assertIn("62.0", csv_out)
 
 
 if __name__ == "__main__":

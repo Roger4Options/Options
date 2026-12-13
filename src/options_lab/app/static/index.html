@@ -184,7 +184,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>ID / Sleeve</th><th>Symbol</th><th>Instrument</th><th>BP / Risk</th><th>SL / K1 / Target</th><th>Action</th></tr>
+              <tr><th>ID / Sleeve</th><th>Symbol</th><th>Instrument</th><th>BP / Risk</th><th>Live Mark / Unrl PnL</th><th>SL / K1 / Target</th><th>Action</th></tr>
             </thead>
             <tbody id="posBody"></tbody>
           </table>
@@ -196,6 +196,25 @@
           <button id="btnAckAll" style="margin-left:auto; padding:4px 9px; font-size:11px;">Acknowledge All</button>
         </h2>
         <div class="alert-list" id="alertList"></div>
+      </div>
+    </div>
+
+    <h2>
+      Performance Journal &amp; Realized Equity Curve
+      <a href="/api/journal/export.csv" download="options_lab_journal.csv" style="margin-left:auto;text-decoration:none;">
+        <button style="padding:5px 11px;font-size:12px;">Export Tax CSV</button>
+      </a>
+    </h2>
+    <div class="kpi-grid" id="journalKpis"></div>
+    <div class="split-2" style="margin-top:10px;">
+      <div class="chart-box" id="journalCurveHost"></div>
+      <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+        <table>
+          <thead>
+            <tr><th>Exit Date</th><th>Symbol (Sleeve)</th><th>Instrument</th><th>Risk</th><th>Net PnL (R)</th></tr>
+          </thead>
+          <tbody id="closedBody"></tbody>
+        </table>
       </div>
     </div>
   </main>
@@ -250,6 +269,25 @@
       <div class="legend-bar" id="vizLegend"></div>
       <div class="chart-box" id="vizSvgHost"></div>
       <div class="ticket" id="vizTicket"></div>
+      <div id="spreadAuditPanel" style="display:none;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <b style="font-size:13px;">Broker Quote Auditor &amp; Spread Narrower (1R Fit)</b>
+          <span class="muted">Click a width preset below or enter live broker Bid/Ask</span>
+        </div>
+        <div id="spreadPresets" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
+        <div class="form-grid" style="grid-template-columns:repeat(6,1fr);gap:8px;">
+          <div class="form-row"><label>Long Strike</label><input id="saKLong" type="number" step="0.5" /></div>
+          <div class="form-row"><label>Long Bid</label><input id="saLBid" type="number" step="0.05" /></div>
+          <div class="form-row"><label>Long Ask</label><input id="saLAsk" type="number" step="0.05" /></div>
+          <div class="form-row"><label>Short Strike</label><input id="saKShort" type="number" step="0.5" /></div>
+          <div class="form-row"><label>Short Bid</label><input id="saSBid" type="number" step="0.05" /></div>
+          <div class="form-row"><label>Short Ask</label><input id="saSAsk" type="number" step="0.05" /></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px;">
+          <button id="btnRunSpreadAudit" class="primary" style="padding:6px 12px;font-size:12px;">Audit Broker Quotes</button>
+          <div id="spreadAuditResult" class="mono" style="font-size:12px;"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -352,10 +390,15 @@
       </div>
     `;
 
-    // Macro banner
+    // Macro banner (+ #1 upcoming FOMC / CPI / NFP blackout warning)
+    const upMac = state.upcoming_macro_events || [];
+    const macWarn = upMac.length
+      ? `<div style="width:100%;color:var(--amber);font-weight:600;">&#9888; Upcoming Macro Events (8d): ${upMac.map(e => `${e.type} ${e.date} (${e.days_away === 0 ? 'TODAY' : 'in ' + e.days_away + 'd'})`).join(' · ')}</div>`
+      : "";
     document.getElementById("macroBanner").innerHTML = `
       <div><b>JDB Macro:</b> ${macro.jdb_macro_verdict || "—"} &nbsp;|&nbsp; <b>Breadth:</b> ${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20 · Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</div>
       <div><b>TimeFlies:</b> ${macro.timeflies_vol_verdict || "—"}</div>
+      ${macWarn}
     `;
 
     // Action Queue Cards (ENTRY_SIGNAL & APPROACHING)
@@ -368,7 +411,10 @@
       cardsEl.innerHTML = queue.map(s => `
         <div class="card ${s.state === 'ENTRY_SIGNAL' ? 'entry' : 'approaching'}">
           <div class="card-head">
-            <div><span class="sym">${s.symbol}</span> <span class="muted">${s.tier} · ${s.setup_type} (${s.direction.toUpperCase()})</span></div>
+            <div>
+              <span class="sym">${s.symbol}</span> <span class="muted">${s.tier} · ${s.setup_type} (${s.direction.toUpperCase()})</span>
+              ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" style="margin-left:6px;">&#9888; ${s.event_risk.badge}</span>` : ''}
+            </div>
             <span class="badge ${badgeClass(s.state)}">${s.state}</span>
           </div>
           <div class="levels mono">
@@ -407,7 +453,7 @@
       return `
       <tr>
         <td><span class="badge ${badgeClass(s.state)}">${s.state}</span></td>
-        <td><b>${s.symbol}</b><div class="muted">${s.category}</div></td>
+        <td><b>${s.symbol}</b>${(s.event_risk && s.event_risk.has_warning) ? ` <span class="badge b-approach" title="${s.event_risk.note}">&#9888; ${s.event_risk.badge}</span>` : ''}<div class="muted">${s.category}</div></td>
         <td>${s.tier} (${s.timeframe})<div class="muted">${s.setup_type} · ${s.direction.toUpperCase()}</div></td>
         <td class="mono">${s.last_price}</td>
         <td class="mono">${trigCell}</td>
@@ -421,19 +467,47 @@
     `;
     }).join("") || `<tr><td colspan="8" class="muted">No signals in this filter.</td></tr>`;
 
-    // Open Positions
+    // Open Positions (+ #3 Live Mark / Unrealized PnL)
+    const jrn = state.journal || {};
+    const marks = jrn.open_marks || {};
     const openPos = pos.open_positions || [];
     document.getElementById("posCount").textContent = openPos.length;
-    document.getElementById("posBody").innerHTML = openPos.map(p => `
+    document.getElementById("posBody").innerHTML = openPos.map(p => {
+      const mk = marks[p.id] || {};
+      let markHtml = `<span class="muted">${mk.mark_note || '—'}</span>`;
+      if (mk.unrealized_pnl_usd != null) {
+        const col = mk.unrealized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
+        markHtml = `<b style="color:${col}">${mk.unrealized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(mk.unrealized_pnl_usd)}</b>${mk.unrealized_r != null ? ` (${mk.unrealized_r >= 0 ? '+' : ''}${mk.unrealized_r}R)` : ''}<div class="muted">Live ${mk.live_price}</div>`;
+      } else if (mk.live_price != null) {
+        markHtml = `<b>${mk.live_price}</b><div class="muted">${mk.mark_note}</div>`;
+      }
+      return `
       <tr>
         <td class="mono"><b>${p.id}</b><div class="muted">${p.sleeve.toUpperCase()} · ${p.entry_date}</div></td>
         <td><b>${p.symbol}</b><div class="muted">${p.category}</div></td>
         <td>${p.instrument} (${p.direction.toUpperCase()} x${p.qty})</td>
         <td class="mono">${fmtUsd(p.buying_power_usd)} / ${fmtUsd(p.risk_usd)}</td>
+        <td class="mono">${markHtml}</td>
         <td class="mono">${p.stop_price ?? '—'} / ${p.k1_price ?? '—'} / ${p.target_price ?? (p.exit_by_date || '—')}</td>
         <td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="closePos('${p.id}')">Close</button></td>
-      </tr>
-    `).join("") || `<tr><td colspan="6" class="muted">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
+      </tr>`;
+    }).join("") || `<tr><td colspan="7" class="muted">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
+
+    // #3 Performance Journal KPIs, Realized Equity Curve & Closed Trades
+    const tfStat = (jrn.by_sleeve || {}).timeflies || {trades: 0, pnl: 0};
+    const jdbStat = (jrn.by_sleeve || {}).jdb || {trades: 0, pnl: 0};
+    const rCol = (jrn.total_realized_pnl_usd || 0) >= 0 ? "var(--green)" : "var(--red)";
+    document.getElementById("journalKpis").innerHTML = `
+      <div class="kpi"><div class="label">Total Realized PnL</div><div class="value" style="color:${rCol}">${(jrn.total_realized_pnl_usd || 0) >= 0 ? '+' : ''}${fmtUsd(jrn.total_realized_pnl_usd)}</div><div class="sub">${jrn.closed_count || 0} closed (${jrn.wins || 0}W / ${jrn.losses || 0}L)</div></div>
+      <div class="kpi"><div class="label">Win Rate / Profit Factor</div><div class="value">${jrn.win_rate_pct || 0}% · PF ${jrn.profit_factor || 0}</div><div class="sub">Avg R: ${(jrn.avg_r || 0) >= 0 ? '+' : ''}${jrn.avg_r || 0}R · Max DD: ${fmtUsd(jrn.max_drawdown_usd)}</div></div>
+      <div class="kpi"><div class="label">Sleeve Attribution</div><div class="value" style="font-size:15px;">TF: ${tfStat.pnl >= 0 ? '+' : ''}${fmtUsd(tfStat.pnl)} | JDB: ${jdbStat.pnl >= 0 ? '+' : ''}${fmtUsd(jdbStat.pnl)}</div><div class="sub">TimeFlies (${tfStat.trades}) · JDB (${jdbStat.trades})</div></div>
+      <div class="kpi"><div class="label">Live Unrealized (Linear/Fut)</div><div class="value">${jrn.total_unrealized_pnl_usd != null ? ((jrn.total_unrealized_pnl_usd >= 0 ? '+' : '') + fmtUsd(jrn.total_unrealized_pnl_usd)) : '—'}</div><div class="sub">Options marked in broker</div></div>
+    `;
+    renderJournalCurve(jrn.equity_curve || []);
+    document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {
+      const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
+      return `<tr><td class="mono">${tr.exit_date}</td><td><b>${tr.symbol}</b> <span class="muted">(${tr.sleeve.toUpperCase()})</span></td><td>${tr.instrument} x${tr.qty}</td><td class="mono">${fmtUsd(tr.risk_usd)}</td><td class="mono" style="color:${col}"><b>${tr.realized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(tr.realized_pnl_usd)}</b> (${tr.r_multiple >= 0 ? '+' : ''}${tr.r_multiple}R)</td></tr>`;
+    }).join("") || `<tr><td colspan="5" class="muted">No closed trades yet. Close an open position to build your live equity curve.</td></tr>`;
 
     // Alerts Feed
     document.getElementById("alertList").innerHTML = alerts.map(a => `
@@ -445,10 +519,41 @@
   }
 
   let vizSignalKey = null;
+  let vizChartContext = null;
+
+  function renderJournalCurve(curve) {
+    const host = document.getElementById("journalCurveHost");
+    if (!curve || curve.length < 2) {
+      host.innerHTML = `<div class="muted" style="padding:40px;text-align:center;">Close at least 1 live trade to plot your realized portfolio equity curve.</div>`;
+      return;
+    }
+    const W = 560, H = 220, padL = 64, padR = 18, padT = 16, padB = 26;
+    const eqs = curve.map(p => p.equity);
+    const yMin = Math.min(...eqs) * 0.995, yMax = Math.max(...eqs) * 1.005;
+    const xOf = (i) => padL + (i / Math.max(1, curve.length - 1)) * (W - padL - padR);
+    const yOf = (v) => padT + ((yMax - v) / Math.max(1, yMax - yMin)) * (H - padT - padB);
+    const pts = curve.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.equity).toFixed(1)}`).join(" ");
+    const col = eqs[eqs.length - 1] >= eqs[0] ? "#22c55e" : "#ef4444";
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    for (let k = 0; k <= 4; k++) {
+      const v = yMin + (yMax - yMin) * (k / 4), y = yOf(v);
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1c2740" stroke-width="1"/>`;
+      svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#7c90b2" font-size="10" font-family="monospace">$${Math.round(v).toLocaleString()}</text>`;
+    }
+    svg += `<polyline fill="none" stroke="${col}" stroke-width="2.4" points="${pts}"/>`;
+    curve.forEach((p, i) => {
+      svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}"><title>${p.date} ${p.symbol}: ${p.pnl >= 0 ? '+' : ''}$${p.pnl} -> $${p.equity}</title></circle>`;
+    });
+    svg += `</svg>`;
+    host.innerHTML = svg;
+  }
 
   async function openVizModal(encKey) {
     const key = decodeURIComponent(encKey);
     vizSignalKey = key;
+    vizChartContext = null;
+    document.getElementById("spreadAuditPanel").style.display = "none";
+    document.getElementById("spreadAuditResult").textContent = "";
     document.getElementById("vizTitle").textContent = "Loading Entry Visualization...";
     document.getElementById("vizSubtitle").textContent = "";
     document.getElementById("vizMetrics").innerHTML = "";
@@ -467,7 +572,18 @@
   }
 
   function renderJdbChart(c) {
+    vizChartContext = c;
     const lv = c.levels, mt = c.metrics, bars = c.bars || [];
+    // Populate #2 Broker Quote Auditor & Spread Narrower presets
+    const panel = document.getElementById("spreadAuditPanel");
+    const suggs = c.spread_suggestions || [];
+    panel.style.display = "block";
+    document.getElementById("spreadPresets").innerHTML = suggs.map((s, idx) => `
+      <button style="padding:4px 9px;font-size:11.5px;border-color:${s.fits_1r ? 'rgba(34,197,94,0.5)' : 'var(--border)'}" onclick="applySpreadPreset(${idx})">
+        ${s.tier_label}: <b>${s.legs}</b> (Est $${s.est_debit}, ${s.est_rr}x, ${s.fits_1r ? s.contracts_1r + 'x fits 1R' : '>1R'})
+      </button>
+    `).join("");
+    if (suggs.length) applySpreadPreset(suggs.findIndex(x => x.fits_1r) >= 0 ? suggs.findIndex(x => x.fits_1r) : 0);
     document.getElementById("vizTitle").textContent = `${c.symbol} (${c.timeframe}) — ${c.setup_type} (${c.direction.toUpperCase()}) [${c.state}]`;
     document.getElementById("vizSubtitle").textContent = c.wait_note || "";
     document.getElementById("vizTicket").textContent = c.execution_summary || "";
@@ -650,6 +766,44 @@
       });
     });
   }
+
+  function applySpreadPreset(idx) {
+    if (!vizChartContext || !vizChartContext.spread_suggestions || !vizChartContext.spread_suggestions[idx]) return;
+    const s = vizChartContext.spread_suggestions[idx];
+    document.getElementById("saKLong").value = s.long_strike;
+    document.getElementById("saKShort").value = s.short_strike;
+    // Seed realistic bid/ask placeholders around est_debit so user can immediately edit with live broker quotes
+    const estL = Math.max(0.20, +(s.est_debit * 1.45).toFixed(2));
+    const estS = Math.max(0.05, +(estL - s.est_debit).toFixed(2));
+    document.getElementById("saLBid").value = +(estL * 0.97).toFixed(2);
+    document.getElementById("saLAsk").value = +(estL * 1.03).toFixed(2);
+    document.getElementById("saSBid").value = +(estS * 0.96).toFixed(2);
+    document.getElementById("saSAsk").value = +(estS * 1.04).toFixed(2);
+    document.getElementById("spreadAuditResult").textContent = "Preset loaded — replace Bid/Ask with live broker quotes and click Audit.";
+  }
+
+  document.getElementById("btnRunSpreadAudit").onclick = async () => {
+    if (!vizChartContext) return;
+    const risk1r = (appState && appState.capital && appState.capital.jdb_1r_usd) ? appState.capital.jdb_1r_usd : 500;
+    try {
+      const res = await api("/api/tools/spread-check", "POST", {
+        direction: vizChartContext.direction,
+        long_strike: parseFloat(document.getElementById("saKLong").value),
+        short_strike: parseFloat(document.getElementById("saKShort").value),
+        long_bid: parseFloat(document.getElementById("saLBid").value),
+        long_ask: parseFloat(document.getElementById("saLAsk").value),
+        short_bid: parseFloat(document.getElementById("saSBid").value),
+        short_ask: parseFloat(document.getElementById("saSAsk").value),
+        risk_usd: risk1r,
+      });
+      const a = res.audit;
+      const col = a.verdict.startsWith("PASS") ? "var(--green)" : "var(--red)";
+      document.getElementById("spreadAuditResult").innerHTML =
+        `<b style="color:${col}">[${a.verdict}]</b> Mid Debit $${a.mid_debit} (Worst $${a.worst_debit}) · R/R <b>${a.rr_mid}x</b> (Worst ${a.rr_worst}x) · Half-Spread ${a.max_half_spread_pct}% · BE ${a.breakeven_mid} · <b>${a.contracts_1r}x</b> for 1R ($${a.total_risk_usd})`;
+    } catch (err) {
+      document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">${err.message}</span>`;
+    }
+  };
 
   document.getElementById("btnCloseViz").onclick = () => document.getElementById("vizModal").classList.remove("open");
   document.getElementById("btnVizFill").onclick = () => {
