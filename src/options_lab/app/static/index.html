@@ -118,6 +118,14 @@
       background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
       padding: 18px 20px; width: min(480px, 94vw); display: flex; flex-direction: column; gap: 10px;
     }
+    .modal.wide { width: min(980px, 96vw); max-height: 92vh; overflow-y: auto; }
+    .chart-box { background: #0a101d; border: 1px solid var(--border); border-radius: 9px; padding: 10px; }
+    .chart-box svg { width: 100%; height: auto; display: block; }
+    .legend-bar { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--muted); align-items: center; }
+    .swatch { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+    .viz-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+    .viz-stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; font-size: 12px; }
+    .viz-stat span { display: block; font-size: 10px; text-transform: uppercase; color: var(--muted); }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .form-row label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
     .form-row input, .form-row select { width: 100%; }
@@ -223,6 +231,25 @@
         <button id="btnCancelCustom">Cancel</button>
         <button id="btnApplyCustom" class="primary">Apply &amp; Sync</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="vizModal">
+    <div class="modal wide">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <h3 style="margin:0;" id="vizTitle">Entry Visualizer</h3>
+          <div class="muted" id="vizSubtitle">Loading chart...</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button id="btnVizFill" class="success">Mark Filled &rarr; Log Trade</button>
+          <button id="btnCloseViz">Close</button>
+        </div>
+      </div>
+      <div class="viz-metrics" id="vizMetrics"></div>
+      <div class="legend-bar" id="vizLegend"></div>
+      <div class="chart-box" id="vizSvgHost"></div>
+      <div class="ticket" id="vizTicket"></div>
     </div>
   </div>
 
@@ -353,6 +380,7 @@
           <div class="ticket">${s.execution_summary}</div>
           <div class="muted">${s.wait_note}</div>
           <div class="card-actions">
+            <button class="primary" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Visualize</button>
             <button class="success" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Mark Filled &rarr; Log Trade</button>
             <button class="danger" onclick="dismissSig('${encodeURIComponent(s.signal_key)}')">Dismiss</button>
           </div>
@@ -385,7 +413,8 @@
         <td class="mono">${trigCell}</td>
         <td class="mono">${levelsCell}</td>
         <td class="mono" style="max-width:340px;">${s.execution_summary}<div class="muted">${s.wait_note}</div></td>
-        <td>
+        <td style="white-space:nowrap;">
+          <button class="primary" style="padding:4px 8px;font-size:11px;margin-right:4px;" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Chart</button>
           ${s.state !== 'FILLED' ? `<button class="success" style="padding:4px 8px;font-size:11px;" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>` : ''}
         </td>
       </tr>
@@ -414,6 +443,219 @@
       </div>
     `).join("") || `<div class="muted" style="padding:10px;">No signal events logged yet.</div>`;
   }
+
+  let vizSignalKey = null;
+
+  async function openVizModal(encKey) {
+    const key = decodeURIComponent(encKey);
+    vizSignalKey = key;
+    document.getElementById("vizTitle").textContent = "Loading Entry Visualization...";
+    document.getElementById("vizSubtitle").textContent = "";
+    document.getElementById("vizMetrics").innerHTML = "";
+    document.getElementById("vizLegend").innerHTML = "";
+    document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:32px;text-align:center;">Fetching OHLC / payoff data...</div>`;
+    document.getElementById("vizTicket").textContent = "";
+    document.getElementById("vizModal").classList.add("open");
+    try {
+      const res = await api(`/api/signals/chart?key=${encodeURIComponent(key)}`);
+      const c = res.chart;
+      if (c.chart_type === "timeflies_payoff") renderTimefliesChart(c);
+      else renderJdbChart(c);
+    } catch (err) {
+      document.getElementById("vizSvgHost").innerHTML = `<div style="color:var(--red);padding:20px;">Error: ${err.message}</div>`;
+    }
+  }
+
+  function renderJdbChart(c) {
+    const lv = c.levels, mt = c.metrics, bars = c.bars || [];
+    document.getElementById("vizTitle").textContent = `${c.symbol} (${c.timeframe}) — ${c.setup_type} (${c.direction.toUpperCase()}) [${c.state}]`;
+    document.getElementById("vizSubtitle").textContent = c.wait_note || "";
+    document.getElementById("vizTicket").textContent = c.execution_summary || "";
+    document.getElementById("vizMetrics").innerHTML = `
+      <div class="viz-stat"><span>Live Price</span><b class="mono">${lv.live}</b></div>
+      <div class="viz-stat"><span>Entry Trigger</span><b class="mono" style="color:var(--amber)">${lv.trigger} (${mt.distance_pct >= 0 ? '+' : ''}${mt.distance_pct}%)</b></div>
+      <div class="viz-stat"><span>Hard Stop (SL)</span><b class="mono" style="color:var(--red)">${lv.stop} (${mt.stop_dist_pct}%)</b></div>
+      <div class="viz-stat"><span>K1 Cake Handoff</span><b class="mono" style="color:#38bdf8">${lv.k1 || '—'}</b></div>
+      <div class="viz-stat"><span>Primary Target</span><b class="mono" style="color:var(--green)">${lv.target}</b></div>
+      <div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${mt.live_rr}x / ${mt.trigger_rr}x</b></div>
+    `;
+    document.getElementById("vizLegend").innerHTML = `
+      <span><i class="swatch" style="background:#f59e0b"></i>EMA20</span>
+      <span><i class="swatch" style="background:#38bdf8"></i>EMA50</span>
+      <span><i class="swatch" style="background:#3b82f6"></i>SMA200</span>
+      <span><i class="swatch" style="background:#a855f7"></i>BB(20,2)</span>
+      <span id="vizHoverInfo" class="mono" style="margin-left:auto;color:#e6edf7;">Hover candles to inspect OHLC</span>
+    `;
+    if (!bars.length) {
+      document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:20px;">No historical bars available.</div>`;
+      return;
+    }
+
+    const W = 880, H = 370, padL = 16, padR = 86, padT = 16, padB = 28;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const vals = [];
+    bars.forEach(b => {
+      vals.push(b.h, b.l);
+      if (b.sma200) vals.push(b.sma200);
+      if (b.bbu) vals.push(b.bbu);
+      if (b.bbl) vals.push(b.bbl);
+    });
+    [lv.live, lv.trigger, lv.stop, lv.k1, lv.target].forEach(v => { if (v > 0) vals.push(v); });
+    const rawMin = Math.min(...vals), rawMax = Math.max(...vals);
+    const pad = Math.max(0.5, (rawMax - rawMin) * 0.06);
+    const yMin = rawMin - pad, yMax = rawMax + pad;
+    const yOf = (v) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
+    const stepX = plotW / Math.max(1, bars.length);
+    const xOf = (i) => padL + (i + 0.5) * stepX;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    // Gridlines & right price ticks
+    for (let g = 0; g <= 5; g++) {
+      const val = yMin + (yMax - yMin) * (g / 5);
+      const y = yOf(val);
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1c2740" stroke-width="1"/>`;
+      svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#7c90b2" font-size="10.5" font-family="monospace">${val.toFixed(2)}</text>`;
+    }
+
+    // Risk (red) & Reward (green) shaded zones anchored at Entry Trigger
+    const refEntry = lv.trigger > 0 ? lv.trigger : lv.live;
+    if (refEntry > 0 && lv.stop > 0) {
+      const y1 = Math.min(yOf(refEntry), yOf(lv.stop)), y2 = Math.max(yOf(refEntry), yOf(lv.stop));
+      svg += `<rect x="${padL}" y="${y1}" width="${plotW}" height="${Math.max(1, y2 - y1)}" fill="rgba(239,68,68,0.11)"/>`;
+    }
+    if (refEntry > 0 && lv.target > 0) {
+      const y1 = Math.min(yOf(refEntry), yOf(lv.target)), y2 = Math.max(yOf(refEntry), yOf(lv.target));
+      svg += `<rect x="${padL}" y="${y1}" width="${plotW}" height="${Math.max(1, y2 - y1)}" fill="rgba(34,197,94,0.09)"/>`;
+    }
+
+    // Indicator polylines
+    const poly = (key, color, width, dash = "") => {
+      const pts = bars.map((b, i) => b[key] != null ? `${xOf(i).toFixed(1)},${yOf(b[key]).toFixed(1)}` : null).filter(Boolean);
+      if (pts.length < 2) return "";
+      return `<polyline fill="none" stroke="${color}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ""} points="${pts.join(" ")}"/>`;
+    };
+    svg += poly("bbu", "rgba(168,85,247,0.45)", 1.1, "3,3");
+    svg += poly("bbl", "rgba(168,85,247,0.45)", 1.1, "3,3");
+    svg += poly("ema20", "#f59e0b", 1.3);
+    svg += poly("ema50", "#38bdf8", 1.3);
+    svg += poly("sma200", "#3b82f6", 1.9);
+
+    // Candlesticks
+    const cw = Math.max(2, Math.min(9, stepX * 0.68));
+    bars.forEach((b, i) => {
+      const x = xOf(i), up = b.c >= b.o, col = up ? "#22c55e" : "#ef4444";
+      const yTop = yOf(Math.max(b.o, b.c)), yBot = yOf(Math.min(b.o, b.c));
+      svg += `<line x1="${x}" y1="${yOf(b.h)}" x2="${x}" y2="${yOf(b.l)}" stroke="${col}" stroke-width="1.1"/>`;
+      svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(1.5, yBot - yTop).toFixed(1)}" fill="${col}" data-idx="${i}" class="candle-hit"/>`;
+    });
+
+    // Horizontal Entry / Stop / K1 / Target / Live Lines + Right-Axis Pill Tags
+    const drawLevel = (val, label, color, dash = "5,4") => {
+      if (!val || val <= 0) return;
+      const y = yOf(val);
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${color}" stroke-width="1.4" stroke-dasharray="${dash}"/>`;
+      svg += `<rect x="${W - padR + 2}" y="${y - 8}" width="82" height="16" rx="3" fill="${color}"/>`;
+      svg += `<text x="${W - padR + 6}" y="${y + 3.5}" fill="#08101c" font-size="9.5" font-weight="700" font-family="monospace">${label} ${val}</text>`;
+    };
+    drawLevel(lv.target, "TGT", "#22c55e");
+    drawLevel(lv.k1, "K1", "#38bdf8", "2,3");
+    drawLevel(lv.stop, "SL", "#ef4444");
+    drawLevel(lv.trigger, "ENT", "#f59e0b");
+    drawLevel(lv.live, "NOW", "#e2e8f0", "1,0");
+
+    // Date ticks on bottom axis
+    const tickCount = 6;
+    for (let t = 0; t < tickCount; t++) {
+      const idx = Math.min(bars.length - 1, Math.round((t / (tickCount - 1)) * (bars.length - 1)));
+      svg += `<text x="${xOf(idx)}" y="${H - 8}" text-anchor="middle" fill="#7c90b2" font-size="10" font-family="monospace">${bars[idx].d}</text>`;
+    }
+    svg += `</svg>`;
+    const host = document.getElementById("vizSvgHost");
+    host.innerHTML = svg;
+    host.querySelectorAll(".candle-hit").forEach(el => {
+      el.addEventListener("mouseenter", () => {
+        const b = bars[Number(el.dataset.idx)];
+        document.getElementById("vizHoverInfo").textContent =
+          `${b.d} | O:${b.o} H:${b.h} L:${b.l} C:${b.c} | EMA20:${b.ema20 ?? '—'} SMA200:${b.sma200 ?? '—'}`;
+      });
+    });
+  }
+
+  function renderTimefliesChart(c) {
+    const vm = c.vol_metrics, pts = c.points || [], be = c.breakevens || {};
+    const vrpColor = vm.vrp_pass ? "var(--green)" : "var(--red)";
+    document.getElementById("vizTitle").textContent = `${c.symbol} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) [${c.state}]`;
+    document.getElementById("vizSubtitle").textContent = `Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}`;
+    document.getElementById("vizTicket").textContent = `Combo A: ${c.combo_a}   ||   Combo B: ${c.combo_b}`;
+    document.getElementById("vizMetrics").innerHTML = `
+      <div class="viz-stat"><span>Current Spot</span><b class="mono">${c.spot}</b></div>
+      <div class="viz-stat"><span>Deployed BP</span><b class="mono">${fmtUsd(c.deployed_bp_usd)}</b></div>
+      <div class="viz-stat"><span>TP / SL (+10% / -18%)</span><b class="mono"><span style="color:var(--green)">+${fmtUsd(c.tp_usd)}</span> / <span style="color:var(--red)">${fmtUsd(c.sl_usd)}</span></b></div>
+      <div class="viz-stat"><span>2-DTE Breakevens</span><b class="mono">${be.downside ?? '—'} (${be.downside_pct ?? '—'}%) to ${be.upside ?? '—'} (+${be.upside_pct ?? '—'}%)</b></div>
+      <div class="viz-stat"><span>IV vs Cap (${vm.vol_symbol})</span><b class="mono">${vm.atm_iv_pct}% / &le;${vm.max_iv_cap_pct}%</b></div>
+      <div class="viz-stat" style="border-color:${vrpColor}"><span>VRP Hard Guard (IV - RV)</span><b class="mono" style="color:${vrpColor}">${vm.vrp_pts >= 0 ? '+' : ''}${vm.vrp_pts} pts (${vm.vrp_pass ? 'PASS' : 'NO ENTRY'})</b></div>
+    `;
+    const g = c.greeks || {};
+    document.getElementById("vizLegend").innerHTML = `
+      <span>Delta: <b>${g.delta}</b></span>
+      <span>Theta: <b style="color:var(--green)">+$${g.theta_per_day_usd}/day</b></span>
+      <span>Vega: <b>+$${g.vega_per_1pct_iv_usd}/1%IV</b></span>
+      <span id="vizHoverInfo" class="mono" style="margin-left:auto;color:#e6edf7;">Hover curve points for 2-DTE PnL</span>
+    `;
+
+    const W = 880, H = 330, padL = 62, padR = 24, padT = 20, padB = 34;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const pnls = pts.map(p => p.pnl).concat([0, c.tp_usd, c.sl_usd]);
+    const yMin = Math.min(...pnls) * 1.12, yMax = Math.max(...pnls) * 1.15;
+    const xMin = pts[0].move_pct, xMax = pts[pts.length - 1].move_pct;
+    const xOf = (mv) => padL + ((mv - xMin) / Math.max(0.01, xMax - xMin)) * plotW;
+    const yOf = (v) => padT + ((yMax - v) / Math.max(1, yMax - yMin)) * plotH;
+    const y0 = yOf(0);
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+    for (let k = 0; k <= 5; k++) {
+      const v = yMin + (yMax - yMin) * (k / 5), y = yOf(v);
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1c2740" stroke-width="1"/>`;
+      svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#7c90b2" font-size="10.5" font-family="monospace">$${Math.round(v)}</text>`;
+    }
+
+    // Zero line + TP + SL + Spot vertical line
+    svg += `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#64748b" stroke-width="1.3"/>`;
+    svg += `<line x1="${padL}" y1="${yOf(c.tp_usd)}" x2="${W - padR}" y2="${yOf(c.tp_usd)}" stroke="#22c55e" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+    svg += `<text x="${W - padR - 4}" y="${yOf(c.tp_usd) - 4}" text-anchor="end" fill="#22c55e" font-size="10" font-family="monospace">TP +$${Math.round(c.tp_usd)} (+10% BP)</text>`;
+    svg += `<line x1="${padL}" y1="${yOf(c.sl_usd)}" x2="${W - padR}" y2="${yOf(c.sl_usd)}" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+    svg += `<text x="${W - padR - 4}" y="${yOf(c.sl_usd) + 12}" text-anchor="end" fill="#ef4444" font-size="10" font-family="monospace">SL -$${Math.abs(Math.round(c.sl_usd))} (-18% BP)</text>`;
+    svg += `<line x1="${xOf(0)}" y1="${padT}" x2="${xOf(0)}" y2="${H - padB}" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${xOf(0) + 4}" y="${padT + 12}" fill="#93c5fd" font-size="10" font-family="monospace">SPOT ${c.spot}</text>`;
+
+    // Payoff curve + shaded profit/loss area
+    const polyPts = pts.map(p => `${xOf(p.move_pct).toFixed(1)},${yOf(p.pnl).toFixed(1)}`);
+    const areaPts = [`${xOf(pts[0].move_pct).toFixed(1)},${y0.toFixed(1)}`, ...polyPts, `${xOf(pts[pts.length - 1].move_pct).toFixed(1)},${y0.toFixed(1)}`];
+    svg += `<polygon points="${areaPts.join(" ")}" fill="rgba(59,130,246,0.14)"/>`;
+    svg += `<polyline fill="none" stroke="#60a5fa" stroke-width="2.4" points="${polyPts.join(" ")}"/>`;
+
+    pts.forEach((p, i) => {
+      const cx = xOf(p.move_pct), cy = yOf(p.pnl), col = p.pnl >= 0 ? "#22c55e" : "#ef4444";
+      svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${col}" stroke="#0a101d" stroke-width="1.5" data-idx="${i}" class="tf-dot" style="cursor:pointer;"/>`;
+      svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#7c90b2" font-size="10" font-family="monospace">${p.move_pct > 0 ? '+' : ''}${p.move_pct}%</text>`;
+    });
+    svg += `</svg>`;
+    const host = document.getElementById("vizSvgHost");
+    host.innerHTML = svg;
+    host.querySelectorAll(".tf-dot").forEach(el => {
+      el.addEventListener("mouseenter", () => {
+        const p = pts[Number(el.dataset.idx)];
+        document.getElementById("vizHoverInfo").textContent =
+          `Move ${p.move_pct > 0 ? '+' : ''}${p.move_pct}% (Spot ${p.spot}) | Assumed IV ${p.iv}% | Est PnL ${p.pnl >= 0 ? '+' : ''}$${p.pnl} (${p.roc >= 0 ? '+' : ''}${p.roc}% ROC)`;
+      });
+    });
+  }
+
+  document.getElementById("btnCloseViz").onclick = () => document.getElementById("vizModal").classList.remove("open");
+  document.getElementById("btnVizFill").onclick = () => {
+    document.getElementById("vizModal").classList.remove("open");
+    if (vizSignalKey) openFillModal(encodeURIComponent(vizSignalKey));
+  };
 
   function openFillModal(encKey) {
     const key = decodeURIComponent(encKey);

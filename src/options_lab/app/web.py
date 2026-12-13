@@ -20,6 +20,7 @@ from options_lab.app.signal_engine import (
     poll_live_and_evaluate,
     sync_armed_setups,
 )
+from options_lab.app.visualizer import build_signal_chart_payload
 from options_lab.portfolio.positions import add_position, close_position
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -110,6 +111,12 @@ class SignalAppController:
                 notifier=self.notifier,
                 market_closed_tag=closed,
             )
+
+    def get_signal_chart(self, signal_key: str) -> dict[str, Any]:
+        sig = self.db.get_signal(signal_key)
+        if sig is None:
+            raise KeyError(f"Signal not found: {signal_key}")
+        return build_signal_chart_payload(sig, self.cache_dir)
 
     def get_state(self) -> dict[str, Any]:
         return build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
@@ -239,6 +246,19 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/api/state":
                 self._send_json(ctrl.get_state())
+                return
+            if path == "/api/signals/chart":
+                qs = urllib.parse.parse_qs(parsed.query)
+                key = (qs.get("key") or [""])[0]
+                if not key:
+                    self._send_json({"ok": False, "error": "Missing 'key' query parameter"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    self._send_json({"ok": True, "chart": ctrl.get_signal_chart(key)})
+                except KeyError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 

@@ -343,6 +343,27 @@ class TestSignalApp(unittest.TestCase):
                 self.assertEqual(saved[0].instrument, "option_spread")
                 self.assertEqual(saved[0].qty, 2)
                 self.assertEqual(saved[0].risk_usd, 356.0)
+
+                # Entry Visualizer API: test TimeFlies payoff chart + JDB candlestick chart via HTTP GET
+                ctrl.db.upsert_armed_signal(dict(
+                    signal_key="k_tf_viz", profile="small_20k", sleeve="timeflies", symbol="XSP",
+                    category="TimeFlies_Income", timeframe="W", setup_type="TIMEFLIES_5LEG", direction="neutral",
+                    tier="TIMEFLIES", trigger_price=706.6, stop_price=671.3, target_price=717.2, last_price=706.6,
+                    payload={"vol_symbol": "^VIX", "atm_iv_pct": 23.2, "max_iv_cap_pct": 25.0, "rvol_20d_pct": 27.8, "deployed_bp_usd": 623.0},
+                ))
+                tf_viz = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/signals/chart?key=k_tf_viz", timeout=5).read().decode("utf-8"))
+                self.assertTrue(tf_viz["ok"])
+                self.assertEqual(tf_viz["chart"]["chart_type"], "timeflies_payoff")
+                self.assertEqual(len(tf_viz["chart"]["points"]), 9)
+                self.assertFalse(tf_viz["chart"]["vol_metrics"]["vrp_pass"])  # 23.2 - 27.8 < 0
+
+                if (ROOT / "data" / "cache" / "FXI_30y_1d.csv").exists():
+                    jdb_viz = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/signals/chart?key=k_fill", timeout=5).read().decode("utf-8"))
+                    self.assertTrue(jdb_viz["ok"])
+                    self.assertEqual(jdb_viz["chart"]["chart_type"], "jdb_candles")
+                    self.assertGreaterEqual(len(jdb_viz["chart"]["bars"]), 20)
+                    self.assertIn("ema20", jdb_viz["chart"]["bars"][-1])
+                    self.assertEqual(jdb_viz["chart"]["levels"]["stop"], 30.30)
             finally:
                 srv.shutdown()
                 srv.server_close()
