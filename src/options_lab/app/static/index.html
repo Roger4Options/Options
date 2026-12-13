@@ -289,8 +289,9 @@
     const sel = document.getElementById("profileSelect");
     if (!sel.options.length || sel.value !== state.active_profile) {
       sel.innerHTML = (state.profiles || []).map(p => {
-        const tag = p.strategy_mode === "barbell" ? "BARBELL" : "JDB ONLY";
-        return `<option value="${p.name}" ${p.name === state.active_profile ? "selected" : ""}>${p.name} [${tag} · ${fmtUsd(p.account)} · ${p.jdb_instrument.toUpperCase()}]</option>`;
+        const tag = p.strategy_mode === "barbell" ? "BARBELL" : (p.strategy_mode === "timeflies_only" ? "TIMEFLIES ONLY" : "JDB ONLY");
+        const instPart = p.strategy_mode === "timeflies_only" ? "" : ` · ${p.jdb_instrument.toUpperCase()}`;
+        return `<option value="${p.name}" ${p.name === state.active_profile ? "selected" : ""}>${p.name} [${tag} · ${fmtUsd(p.account)}${instPart}]</option>`;
       }).join("");
     }
 

@@ -160,7 +160,7 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit test suite (37 tests)
+# Run full unit, integration & E2E test suite (39 tests)
 python run.py test
 ```
 
@@ -204,7 +204,7 @@ Options/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/                  # backtest.py, advisor.py
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 37 unit tests covering core, strategies, barbell guardrail, positions, CLI & Level 1 app
+└── tests/                                  # 39 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
 ```
 
 ---
@@ -229,7 +229,7 @@ Options/
 ## 10. Requirements, Testing & Caveats
 
 * **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **37** unit tests execute in `~4.5s` offline).
+* **Testing:** Run `python run.py test` (all **39** unit, integration, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).

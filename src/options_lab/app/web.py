@@ -233,6 +233,10 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 self.end_headers()
                 self.wfile.write(html)
                 return
+            if path == "/favicon.ico":
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+                return
             if path == "/api/state":
                 self._send_json(ctrl.get_state())
                 return
