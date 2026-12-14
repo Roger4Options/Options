@@ -172,7 +172,7 @@
         <thead>
           <tr>
             <th>State</th><th>Symbol</th><th>Tier / Setup</th><th>Live Price</th>
-            <th>Trigger (Dist)</th><th>Stop / K1 / Target</th><th>Execution Ticket</th><th>Actions</th>
+            <th>Trigger (Dist)</th><th>Stop / K1 / Target</th><th>Max Possible Return</th><th>Execution Ticket</th><th>Actions</th>
           </tr>
         </thead>
         <tbody id="radarBody"></tbody>
@@ -181,7 +181,7 @@
 
     <div class="split-2">
       <div>
-        <h2>Open Live Positions (<span id="posCount">0</span>)</h2>
+        <h2>Open Live Positions (<span id="posCount">0</span>) <span id="posUnrlHeader" style="font-size:13px;font-weight:700;margin-left:8px;"></span></h2>
         <div class="banner" id="betaExposureBox" style="margin-bottom:10px;padding:9px 12px;font-size:12px;"></div>
         <div class="table-wrap">
           <table>
@@ -366,6 +366,12 @@
     // KPIs
     const entries = sigs.filter(s => s.state === "ENTRY_SIGNAL");
     const approaching = sigs.filter(s => s.state === "APPROACHING");
+    const jrn = state.journal || {};
+    const totUnrl = jrn.total_unrealized_pnl_usd;
+    const unrlCol = totUnrl == null ? "var(--text)" : (totUnrl >= 0 ? "var(--green)" : "var(--red)");
+    const unrlValStr = totUnrl != null
+      ? `${totUnrl >= 0 ? '+' : ''}${fmtUsd(totUnrl)}${jrn.total_unrealized_r != null ? ` (${jrn.total_unrealized_r >= 0 ? '+' : ''}${jrn.total_unrealized_r}R)` : ''}`
+      : "—";
     const modeLabel = cap.strategy_mode === "barbell"
       ? "BOTH (BARBELL: TF + JDB)"
       : (cap.strategy_mode === "timeflies_only" ? "TIMEFLIES ONLY" : "JDB ONLY (NO BARBELL)");
@@ -379,6 +385,11 @@
         <div class="label">Actionable Entry Signals</div>
         <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${entries.length}</div>
         <div class="sub">${approaching.length} approaching (&le; 1.5% from trigger)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Current Unrealized PnL</div>
+        <div class="value" style="color:${unrlCol};font-size:19px;">${unrlValStr}</div>
+        <div class="sub">${(pos.open_positions || []).length} open · ${jrn.has_estimated_marks ? 'Includes BS/tent est.' : 'Live mark-to-market'}</div>
       </div>
       <div class="kpi">
         <div class="label">Remaining JDB Risk Budget</div>
@@ -426,6 +437,11 @@
             <div><span>Stop</span>${s.stop_price || '—'}</div>
             <div><span>K1 / Target</span>${s.k1_price || '—'} / ${s.target_price || '—'}</div>
           </div>
+          ${(s.max_return && s.max_return.max_return_usd > 0) ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.32);border-radius:6px;padding:6px 10px;font-size:12px;">
+            <div><span class="muted">Max Possible Return:</span> <b style="color:var(--green);">${s.max_return.label}</b></div>
+            <div class="muted">Risk ${fmtUsd(s.max_return.risk_usd)} · ${s.max_return.basis}</div>
+          </div>` : ''}
           <div class="ticket">${s.execution_summary}</div>
           <div class="muted">${s.wait_note}</div>
           <div class="card-actions">
@@ -453,6 +469,10 @@
       const levelsCell = isTf
         ? `2-DTE BE: ${s.stop_price} – ${s.target_price}<div class="muted">Exit: ${pl.hard_exit_date || '2 DTE'}</div>`
         : `${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}`;
+      const mr = s.max_return || {};
+      const mrCell = (mr.max_return_usd > 0)
+        ? `<b style="color:var(--green);">+${fmtUsd(mr.max_return_usd)}</b><div class="muted">+${mr.max_r}R · +${mr.return_on_bp_pct}% BP</div>`
+        : `<span class="muted">—</span>`;
       return `
       <tr>
         <td><span class="badge ${badgeClass(s.state)}">${s.state}</span></td>
@@ -461,14 +481,15 @@
         <td class="mono">${s.last_price}</td>
         <td class="mono">${trigCell}</td>
         <td class="mono">${levelsCell}</td>
-        <td class="mono" style="max-width:340px;">${s.execution_summary}<div class="muted">${s.wait_note}</div></td>
+        <td class="mono">${mrCell}</td>
+        <td class="mono" style="max-width:320px;">${s.execution_summary}<div class="muted">${s.wait_note}</div></td>
         <td style="white-space:nowrap;">
           <button class="primary" style="padding:4px 8px;font-size:11px;margin-right:4px;" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Chart</button>
           ${s.state !== 'FILLED' ? `<button class="success" style="padding:4px 8px;font-size:11px;" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>` : ''}
         </td>
       </tr>
     `;
-    }).join("") || `<tr><td colspan="8" class="muted">No signals in this filter.</td></tr>`;
+    }).join("") || `<tr><td colspan="9" class="muted">No signals in this filter.</td></tr>`;
 
     // #4 Portfolio Net Beta & Cross-Sector Correlation Check
     const exp = state.directional_exposure || {};
@@ -489,17 +510,23 @@
       `;
     }
 
-    // Open Positions (+ #3 Live Mark / Unrealized PnL)
-    const jrn = state.journal || {};
+    // Open Positions (+ Live Mark / Current Unrealized PnL for all instruments)
     const marks = jrn.open_marks || {};
     const openPos = pos.open_positions || [];
     document.getElementById("posCount").textContent = openPos.length;
+    const hdrEl = document.getElementById("posUnrlHeader");
+    if (hdrEl) {
+      hdrEl.style.color = unrlCol;
+      hdrEl.textContent = totUnrl != null ? `· Current Unrl: ${unrlValStr}` : "";
+    }
     document.getElementById("posBody").innerHTML = openPos.map(p => {
       const mk = marks[p.id] || {};
       let markHtml = `<span class="muted">${mk.mark_note || '—'}</span>`;
       if (mk.unrealized_pnl_usd != null) {
         const col = mk.unrealized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
-        markHtml = `<b style="color:${col}">${mk.unrealized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(mk.unrealized_pnl_usd)}</b>${mk.unrealized_r != null ? ` (${mk.unrealized_r >= 0 ? '+' : ''}${mk.unrealized_r}R)` : ''}<div class="muted">Live ${mk.live_price}</div>`;
+        const estTag = mk.is_estimate ? ` <span class="muted" title="${mk.mark_note}">(Est.)</span>` : "";
+        const bpStr = mk.unrealized_bp_pct != null ? ` · ${mk.unrealized_bp_pct >= 0 ? '+' : ''}${mk.unrealized_bp_pct}% BP` : "";
+        markHtml = `<b style="color:${col}">${mk.unrealized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(mk.unrealized_pnl_usd)}</b>${mk.unrealized_r != null ? ` (${mk.unrealized_r >= 0 ? '+' : ''}${mk.unrealized_r}R${bpStr})` : ''}${estTag}<div class="muted">${p.entry_price ? p.entry_price + ' &rarr; ' : 'Live '}${mk.live_price ?? '—'} · ${mk.mark_note}</div>`;
       } else if (mk.live_price != null) {
         markHtml = `<b>${mk.live_price}</b><div class="muted">${mk.mark_note}</div>`;
       }
@@ -523,7 +550,7 @@
       <div class="kpi"><div class="label">Total Realized PnL</div><div class="value" style="color:${rCol}">${(jrn.total_realized_pnl_usd || 0) >= 0 ? '+' : ''}${fmtUsd(jrn.total_realized_pnl_usd)}</div><div class="sub">${jrn.closed_count || 0} closed (${jrn.wins || 0}W / ${jrn.losses || 0}L)</div></div>
       <div class="kpi"><div class="label">Win Rate / Profit Factor</div><div class="value">${jrn.win_rate_pct || 0}% · PF ${jrn.profit_factor || 0}</div><div class="sub">Avg R: ${(jrn.avg_r || 0) >= 0 ? '+' : ''}${jrn.avg_r || 0}R · Max DD: ${fmtUsd(jrn.max_drawdown_usd)}</div></div>
       <div class="kpi"><div class="label">Sleeve Attribution</div><div class="value" style="font-size:15px;">TF: ${tfStat.pnl >= 0 ? '+' : ''}${fmtUsd(tfStat.pnl)} | JDB: ${jdbStat.pnl >= 0 ? '+' : ''}${fmtUsd(jdbStat.pnl)}</div><div class="sub">TimeFlies (${tfStat.trades}) · JDB (${jdbStat.trades})</div></div>
-      <div class="kpi"><div class="label">Live Unrealized (Linear/Fut)</div><div class="value">${jrn.total_unrealized_pnl_usd != null ? ((jrn.total_unrealized_pnl_usd >= 0 ? '+' : '') + fmtUsd(jrn.total_unrealized_pnl_usd)) : '—'}</div><div class="sub">Options marked in broker</div></div>
+      <div class="kpi"><div class="label">Current Unrealized (All Open)</div><div class="value" style="color:${unrlCol}">${unrlValStr}</div><div class="sub">${jrn.has_estimated_marks ? 'Linear/Fut exact · Options BS/tent est.' : 'Live mark-to-market'}</div></div>
     `;
     renderJournalCurve(jrn.equity_curve || []);
     document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {

@@ -25,6 +25,7 @@ from options_lab.app.journal import (
     check_candidate_correlation_cap,
     compute_directional_exposure,
     compute_portfolio_analytics,
+    compute_signal_max_return,
 )
 from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
@@ -65,35 +66,49 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
 
     if inst_mode == "jdb_original" and orig:
         if orig.get("passes_5x_staged"):
+            tot_risk = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
+            staged_rr = float(orig.get("staged_rr", 0.0) or 0.0)
             return {
                 "recommended_instrument": "jdb_original",
                 "recommended_qty": max(1, int(orig.get("cake_shares", 1))),
                 "recommended_bp_usd": round(float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2),
-                "recommended_risk_usd": round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2),
+                "recommended_risk_usd": tot_risk,
+                "staged_rr": staged_rr,
+                "recommended_max_profit_usd": round(tot_risk * staged_rr, 2) if staged_rr > 0 else 0.0,
             }
+        lin_risk = round(float(orig.get("full_linear_risk_usd", default_1r_usd)), 2)
+        lin_rr = float(orig.get("linear_rr", 0.0) or 0.0)
         return {
             "recommended_instrument": "linear_shares",
             "recommended_qty": max(1, int(orig.get("full_linear_shares", 1))),
             "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", default_1r_usd)), 2),
-            "recommended_risk_usd": round(float(orig.get("full_linear_risk_usd", default_1r_usd)), 2),
+            "recommended_risk_usd": lin_risk,
+            "recommended_max_profit_usd": round(lin_risk * lin_rr, 2) if lin_rr > 0 else 0.0,
         }
 
     if inst_mode in ("mes", "both") and fp.get("supported") and fp.get("fits_1r"):
+        fut_risk = round(float(fp.get("actual_risk_usd", default_1r_usd)), 2)
+        fut_rr = float(fp.get("rr", 0.0) or 0.0)
         return {
             "recommended_instrument": "cme_micro_future",
             "recommended_qty": max(1, int(fp.get("micro_contracts", 1))),
             "recommended_bp_usd": round(float(fp.get("actual_margin_usd", 1000.0)), 2),
-            "recommended_risk_usd": round(float(fp.get("actual_risk_usd", default_1r_usd)), 2),
+            "recommended_risk_usd": fut_risk,
+            "recommended_max_profit_usd": round(fut_risk * fut_rr, 2) if fut_rr > 0 else 0.0,
         }
 
     if sp:
         qty = max(1, int(sp.get("contracts_for_1R", 0) or 1))
         total_debit = float(sp.get("total_max_risk_usd", default_1r_usd))
+        sp_rr = float(sp.get("est_spread_rr", 0.0) or 0.0)
+        max_prof = float(sp.get("total_max_profit_usd") or (total_debit * sp_rr if sp_rr > 0 else 0.0))
         return {
             "recommended_instrument": "option_spread",
             "recommended_qty": qty,
             "recommended_bp_usd": round(total_debit, 2),
             "recommended_risk_usd": round(total_debit, 2),
+            "est_spread_rr": sp_rr,
+            "recommended_max_profit_usd": round(max_prof, 2),
         }
 
     return {
@@ -240,6 +255,7 @@ def sync_armed_setups(
                         "recommended_qty": t["recommended_lots"],
                         "recommended_bp_usd": t["deployed_buying_power_usd"],
                         "recommended_risk_usd": abs(t["stop_loss_usd"]),
+                        "profit_target_usd": t["profit_target_usd"],
                         "recommended_lots": t["recommended_lots"],
                         "deployed_bp_usd": t["deployed_buying_power_usd"],
                         "risk_usd": abs(t["stop_loss_usd"]),
@@ -332,6 +348,7 @@ def sync_armed_setups(
                         "recommended_qty": t["recommended_lots"],
                         "recommended_bp_usd": t["deployed_buying_power_usd"],
                         "recommended_risk_usd": abs(t["stop_loss_usd"]),
+                        "profit_target_usd": t["profit_target_usd"],
                         "recommended_lots": t["recommended_lots"],
                         "deployed_bp_usd": t["deployed_buying_power_usd"],
                         "risk_usd": abs(t["stop_loss_usd"]),
@@ -903,6 +920,7 @@ def build_dashboard_snapshot(
     directional_exposure = compute_directional_exposure(positions, jdb_capital=jdb_cap_usd)
     jdb_1r = float(cap.get("jdb_1r_usd", 0.0) or 0.0)
     for s in signals:
+        s["max_return"] = compute_signal_max_return(s, default_jdb_1r_usd=jdb_1r)
         if s["sleeve"] == "jdb":
             s["correlation_risk"] = check_candidate_correlation_cap(
                 directional_exposure, s["category"], s["direction"], candidate_risk_usd=jdb_1r

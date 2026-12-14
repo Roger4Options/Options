@@ -9,48 +9,235 @@ cumulative realized equity curve, and clean CSV export for tax reporting.
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import io
 from typing import Any
 
 from options_lab.app.market_feed import LiveQuote
 from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.portfolio.positions import Position
 
 
-def _estimate_open_unrealized(pos: Position, quote: LiveQuote | None) -> dict[str, Any]:
-    """Compute live unrealized PnL ($) and R-multiple for linear/futures, or underlying move % for options."""
-    if quote is None or pos.entry_price is None or pos.entry_price <= 0:
-        return {"live_price": quote.price if quote else None, "unrealized_pnl_usd": None, "unrealized_r": None, "underlying_move_pct": None, "mark_note": "No live mark"}
+def compute_signal_max_return(sig: dict[str, Any], default_jdb_1r_usd: float = 0.0) -> dict[str, Any]:
+    """
+    Compute possible maximum return ($ / R-multiple / % ROI on Buying Power) for an entry signal
+    based on its recommended position size, instrument, and structural target.
+    """
+    sleeve = str(sig.get("sleeve", "jdb")).lower()
+    pl = sig.get("payload") or {}
+    inst = str(pl.get("recommended_instrument") or ("option_5leg" if sleeve == "timeflies" else "option_spread")).lower()
+    qty = max(1, int(pl.get("recommended_qty") or pl.get("recommended_lots") or 1))
+    bp = float(pl.get("recommended_bp_usd") or pl.get("deployed_bp_usd") or default_jdb_1r_usd or 0.0)
+    risk = float(pl.get("recommended_risk_usd") or pl.get("risk_usd") or pl.get("default_risk_usd") or default_jdb_1r_usd or 0.0)
 
-    px = quote.price
-    ep = pos.entry_price
+    # 1. TimeFlies 5-leg weekly income: +10% BP profit target (hard exit at TP or 2 DTE)
+    if sleeve == "timeflies":
+        tp_usd = float(pl.get("profit_target_usd") or round(bp * 0.10, 2))
+        max_r = round(tp_usd / risk, 2) if risk > 0 else 0.0
+        roi_bp = round((tp_usd / bp) * 100.0, 1) if bp > 0 else 0.0
+        return {
+            "max_return_usd": round(tp_usd, 2),
+            "max_r": max_r,
+            "return_on_bp_pct": roi_bp,
+            "risk_usd": round(risk, 2),
+            "bp_usd": round(bp, 2),
+            "instrument": inst,
+            "basis": "+10% BP target (2-DTE exit)",
+            "label": f"+${tp_usd:,.0f} (+{roi_bp:.1f}% BP / +{max_r:.2f}R)",
+        }
+
+    # 2. JDB Directional (Tier 1 / Tier 2 / Possible)
+    direction = str(sig.get("direction", "short")).lower()
+    entry_px = float(sig.get("trigger_price") or sig.get("last_price") or 0.0)
+    stop_px = float(sig.get("stop_price") or 0.0)
+    target_px = float(sig.get("target_price") or 0.0)
+    symbol = str(sig.get("symbol", "")).upper()
+
+    # Exact linear R/R from entry -> target vs entry -> stop
+    struct_rr = 0.0
+    if entry_px > 0 and stop_px > 0 and target_px > 0:
+        if direction == "long" and entry_px > stop_px and target_px > entry_px:
+            struct_rr = (target_px - entry_px) / (entry_px - stop_px)
+        elif direction == "short" and stop_px > entry_px and entry_px > target_px:
+            struct_rr = (entry_px - target_px) / (stop_px - entry_px)
+
+    stored_max_profit = pl.get("recommended_max_profit_usd")
+    max_profit: float = 0.0
+    basis = "Target payoff"
+
+    if stored_max_profit is not None and float(stored_max_profit) > 0:
+        max_profit = float(stored_max_profit)
+        basis = "Exact instrument target payoff"
+    elif inst == "cme_micro_future" and symbol in CME_FUTURES_SPECS and entry_px > 0 and target_px > 0:
+        spec = CME_FUTURES_SPECS[symbol]
+        pts = abs(target_px - entry_px) * float(spec["price_mult"])
+        max_profit = pts * float(spec["micro_pt_val"]) * qty
+        basis = f"{qty}x {spec['micro']} to target"
+    elif inst in ("linear_shares", "shares") and entry_px > 0 and target_px > 0:
+        max_profit = abs(target_px - entry_px) * qty
+        basis = f"{qty} sh to target"
+    else:
+        rr_est = float(pl.get("est_spread_rr") or pl.get("staged_rr") or pl.get("live_rr") or pl.get("expected_rr") or struct_rr or 0.0)
+        if rr_est > 0 and risk > 0:
+            max_profit = risk * rr_est
+            basis = f"Est. {rr_est:.1f}x R/R on ${risk:,.0f} risk"
+
+    max_profit = round(max(0.0, max_profit), 2)
+    max_r = round(max_profit / risk, 1) if risk > 0 else round(struct_rr, 1)
+    roi_bp = round((max_profit / bp) * 100.0, 1) if bp > 0 else 0.0
+    label = f"+${max_profit:,.0f} (+{max_r:.1f}R · +{roi_bp:.0f}% BP)" if max_profit > 0 else "—"
+
+    return {
+        "max_return_usd": max_profit,
+        "max_r": max_r,
+        "return_on_bp_pct": roi_bp,
+        "risk_usd": round(risk, 2),
+        "bp_usd": round(bp, 2),
+        "instrument": inst,
+        "basis": basis,
+        "label": label,
+    }
+
+
+def _days_since(date_str: str | None, today: dt.date) -> int:
+    if not date_str:
+        return 0
+    try:
+        return max(0, (today - dt.date.fromisoformat(date_str[:10])).days)
+    except ValueError:
+        return 0
+
+
+def _estimate_open_unrealized(
+    pos: Position,
+    quote: LiveQuote | None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """
+    Compute live unrealized PnL ($ and R-multiple) for any open position:
+      - Exact live mark for `linear_shares` and `cme_micro_future`.
+      - Conservative Black-Scholes / TimeFlies tent estimate (clearly tagged `is_estimate=True`)
+        for `option_spread`, `jdb_original`, and `option_5leg`.
+    """
+    if quote is None or pos.entry_price is None or pos.entry_price <= 0:
+        return {
+            "live_price": quote.price if quote else None,
+            "unrealized_pnl_usd": None,
+            "unrealized_r": None,
+            "unrealized_bp_pct": None,
+            "underlying_move_pct": None,
+            "is_estimate": False,
+            "mark_note": "No live mark",
+        }
+
+    ref_day = today or dt.date.today()
+    px = float(quote.price)
+    ep = float(pos.entry_price)
     move_pct = round(((px / ep) - 1.0) * 100.0, 2)
     sign = 1.0 if pos.direction == "long" else (-1.0 if pos.direction == "short" else 0.0)
-
+    bp = float(pos.buying_power_usd or 0.0)
+    risk = float(pos.risk_usd or 0.0)
     inst = pos.instrument.lower()
+
     if inst in ("linear_shares", "shares", "stock"):
         upnl = round(sign * (px - ep) * pos.qty, 2)
-        ur = round(upnl / pos.risk_usd, 2) if pos.risk_usd > 0 else None
-        return {"live_price": px, "unrealized_pnl_usd": upnl, "unrealized_r": ur, "underlying_move_pct": move_pct, "mark_note": "Exact linear mark"}
+        ur = round(upnl / risk, 2) if risk > 0 else None
+        ubp = round((upnl / bp) * 100.0, 1) if bp > 0 else None
+        return {
+            "live_price": px, "unrealized_pnl_usd": upnl, "unrealized_r": ur,
+            "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct,
+            "is_estimate": False, "mark_note": "Exact linear mark",
+        }
 
     if inst == "cme_micro_future":
         spec = CME_FUTURES_SPECS.get(pos.symbol.upper())
         if spec:
-            # Handle whether entry_price was logged in ETF price (~280) or futures index points (~2800)
             is_etf_scale = ep < (px * 2.5) and px < (ep * 2.5)
             mult = spec["price_mult"] if is_etf_scale else 1.0
             pts_diff = sign * (px - ep) * mult
             upnl = round(pts_diff * spec["micro_pt_val"] * pos.qty, 2)
-            ur = round(upnl / pos.risk_usd, 2) if pos.risk_usd > 0 else None
-            return {"live_price": px, "unrealized_pnl_usd": upnl, "unrealized_r": ur, "underlying_move_pct": move_pct, "mark_note": f"CME {spec['micro']} mark"}
+            ur = round(upnl / risk, 2) if risk > 0 else None
+            ubp = round((upnl / bp) * 100.0, 1) if bp > 0 else None
+            return {
+                "live_price": px, "unrealized_pnl_usd": upnl, "unrealized_r": ur,
+                "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct,
+                "is_estimate": False, "mark_note": f"CME {spec['micro']} mark",
+            }
 
-    # Options (vertical spreads / 5-leg TimeFlies): Level 1 has underlying spot, not live option chains
+    # TimeFlies 5-leg weekly tent estimate (based on elapsed theta days & spot vs 2-DTE breakevens)
+    if inst == "option_5leg" or pos.sleeve == "timeflies":
+        days_held = _days_since(pos.entry_date, ref_day)
+        theta_frac = min(1.0, max(0.05, days_held / 6.0))
+        tp_target = bp * 0.10 if bp > 0 else risk * 0.55
+        sl_limit = risk if risk > 0 else bp * 0.18
+        lo_be = float(pos.stop_price or (ep * 0.965))
+        hi_be = float(pos.target_price or (ep * 1.035))
+        mid_be = 0.5 * (lo_be + hi_be)
+        half_w = max(0.005 * ep, 0.5 * (hi_be - lo_be))
+        dist_ratio = abs(px - mid_be) / half_w
+        if dist_ratio <= 1.0:
+            # Inside the 2-DTE tent: theta accrual decays smoothly toward +10% TP, tapered near edges
+            edge_damp = max(0.0, 1.0 - (dist_ratio ** 2) * 0.85)
+            est_pnl = tp_target * theta_frac * edge_damp
+        else:
+            # Outside 2-DTE breakevens: directional loss capped at SL/BP
+            est_pnl = -min(sl_limit, (dist_ratio - 1.0) * sl_limit * 1.25)
+        est_pnl = round(max(-bp if bp > 0 else -sl_limit, min(tp_target, est_pnl)), 2)
+        ur = round(est_pnl / risk, 2) if risk > 0 else None
+        ubp = round((est_pnl / bp) * 100.0, 1) if bp > 0 else None
+        return {
+            "live_price": px, "unrealized_pnl_usd": est_pnl, "unrealized_r": ur,
+            "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct,
+            "is_estimate": True, "mark_note": f"Est. tent mark (spot {move_pct:+.2f}%)",
+        }
+
+    # JDB Vertical Debit Spread / Original Cake+Cherry Black-Scholes mark-to-market estimate
+    if inst in ("option_spread", "jdb_original") and sign != 0.0 and risk > 0:
+        days_held = _days_since(pos.entry_date, ref_day)
+        t_entry = 180.0 / 365.0
+        t_now = max(7.0 / 365.0, (180.0 - days_held) / 365.0)
+        sigma = 0.30
+        r_rate = 0.045
+        opt_type = "call" if sign > 0 else "put"
+        k_long = ep
+        k_short = float(pos.target_price) if (pos.target_price and pos.target_price > 0) else (ep * (1.20 if sign > 0 else 0.80))
+        if (sign > 0 and k_short <= k_long) or (sign < 0 and k_short >= k_long):
+            k_short = ep * (1.20 if sign > 0 else 0.80)
+
+        v_entry = max(0.01, bs_price(ep, k_long, t_entry, r_rate, sigma, opt_type) - bs_price(ep, k_short, t_entry, r_rate, sigma, opt_type))
+        v_now = max(0.0, bs_price(px, k_long, t_now, r_rate, sigma, opt_type) - bs_price(px, k_short, t_now, r_rate, sigma, opt_type))
+        rel_chg = (v_now - v_entry) / v_entry
+
+        if inst == "jdb_original":
+            # 2/3 linear cake shares + 1/3 cherry option convexity
+            cake_pnl = sign * (px - ep) * pos.qty
+            cherry_cost = risk * (1.0 / 3.0)
+            cherry_pnl = max(-cherry_cost, cherry_cost * rel_chg)
+            est_pnl = round(cake_pnl + cherry_pnl, 2)
+            note = f"Est. Cake+Cherry (spot {move_pct:+.2f}%)"
+        else:
+            # Spread debit paid ~= risk_usd; scale BS relative change to logged debit
+            max_width_rr = max(1.0, (abs(k_short - k_long) / v_entry) - 1.0)
+            est_pnl = round(max(-risk, min(risk * max_width_rr, risk * rel_chg)), 2)
+            note = f"Est. BS spread (spot {move_pct:+.2f}%)"
+
+        ur = round(est_pnl / risk, 2) if risk > 0 else None
+        ubp = round((est_pnl / bp) * 100.0, 1) if bp > 0 else None
+        return {
+            "live_price": px, "unrealized_pnl_usd": est_pnl, "unrealized_r": ur,
+            "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct,
+            "is_estimate": True, "mark_note": note,
+        }
+
     return {
         "live_price": px,
         "unrealized_pnl_usd": None,
         "unrealized_r": None,
+        "unrealized_bp_pct": None,
         "underlying_move_pct": move_pct,
-        "mark_note": f"Spot {move_pct:+.2f}% (option mark in broker)",
+        "is_estimate": False,
+        "mark_note": f"Spot {move_pct:+.2f}% (mark in broker)",
     }
 
 
@@ -68,13 +255,18 @@ def compute_portfolio_analytics(
 
     open_marks: dict[str, dict[str, Any]] = {}
     total_unrealized = 0.0
+    total_open_risk = 0.0
     has_any_unrealized = False
+    has_estimated_marks = False
     for p in open_pos:
         mk = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
         open_marks[p.id] = mk
+        total_open_risk += float(p.risk_usd or 0.0)
         if mk["unrealized_pnl_usd"] is not None:
             total_unrealized += mk["unrealized_pnl_usd"]
             has_any_unrealized = True
+            if mk.get("is_estimate"):
+                has_estimated_marks = True
 
     # Closed-trade statistics & equity curve
     wins: list[float] = []
@@ -142,9 +334,13 @@ def compute_portfolio_analytics(
     avg_r = round(sum(r_vals) / len(r_vals), 2) if r_vals else 0.0
     total_realized = round(sum(wins) + sum(losses), 2)
 
+    total_unrl_r = round(total_unrealized / total_open_risk, 2) if (has_any_unrealized and total_open_risk > 0) else None
+
     return {
         "open_marks": open_marks,
         "total_unrealized_pnl_usd": round(total_unrealized, 2) if has_any_unrealized else None,
+        "total_unrealized_r": total_unrl_r,
+        "has_estimated_marks": has_estimated_marks,
         "closed_count": len(closed_pos),
         "wins": len(wins),
         "losses": len(losses),

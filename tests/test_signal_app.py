@@ -18,6 +18,7 @@ from options_lab.app.journal import (
     check_candidate_correlation_cap,
     compute_directional_exposure,
     compute_portfolio_analytics,
+    compute_signal_max_return,
     export_positions_csv,
 )
 from options_lab.app.scheduler import (
@@ -524,6 +525,94 @@ class TestSignalApp(unittest.TestCase):
             self.assertIn("OptionsLab_FriJDBSyncDigest", ps1_install)
             ps1_remove = render_windows_tasks_ps1(spec, uninstall=True)
             self.assertIn("schtasks /Delete", ps1_remove)
+
+    def test_signal_max_return_and_all_instrument_unrealized_pnl(self) -> None:
+        # 1. Signal max return: TimeFlies (+10% BP), JDB CME Micro Future, and JDB Option Spread
+        tf_mr = compute_signal_max_return(
+            {
+                "sleeve": "timeflies",
+                "symbol": "XSP",
+                "payload": {
+                    "recommended_instrument": "option_5leg",
+                    "recommended_bp_usd": 620.0,
+                    "recommended_risk_usd": 111.6,
+                    "profit_target_usd": 62.0,
+                },
+            }
+        )
+        self.assertEqual(tf_mr["max_return_usd"], 62.0)
+        self.assertEqual(tf_mr["return_on_bp_pct"], 10.0)
+        self.assertAlmostEqual(tf_mr["max_r"], 0.56, places=2)
+
+        fut_mr = compute_signal_max_return(
+            {
+                "sleeve": "jdb",
+                "symbol": "IWM",
+                "direction": "short",
+                "trigger_price": 280.0,
+                "stop_price": 289.3,
+                "target_price": 220.0,
+                "payload": {
+                    "recommended_instrument": "cme_micro_future",
+                    "recommended_qty": 1,
+                    "recommended_bp_usd": 900.0,
+                    "recommended_risk_usd": 465.0,
+                },
+            }
+        )
+        # 1x M2K short 280 -> 220 = 600 index pts * $5 = $3,000 max return
+        self.assertEqual(fut_mr["max_return_usd"], 3000.0)
+        self.assertGreater(fut_mr["max_r"], 6.0)
+        self.assertGreater(fut_mr["return_on_bp_pct"], 300.0)
+
+        sp_mr = compute_signal_max_return(
+            {
+                "sleeve": "jdb",
+                "symbol": "NVDA",
+                "direction": "short",
+                "trigger_price": 150.0,
+                "stop_price": 160.0,
+                "target_price": 100.0,
+                "payload": {
+                    "recommended_instrument": "option_spread",
+                    "recommended_qty": 1,
+                    "recommended_bp_usd": 500.0,
+                    "recommended_risk_usd": 500.0,
+                    "recommended_max_profit_usd": 2500.0,
+                },
+            }
+        )
+        self.assertEqual(sp_mr["max_return_usd"], 2500.0)
+        self.assertEqual(sp_mr["max_r"], 5.0)
+        self.assertEqual(sp_mr["return_on_bp_pct"], 500.0)
+
+        # 2. Live unrealized PnL across option_spread (BS est), option_5leg (tent est), and cme_micro_future (exact)
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "p.json"
+            p_sp = add_position(
+                pfile, sleeve="jdb", symbol="NVDA", category="Semiconductors_AI", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=500.0, risk_usd=500.0,
+                entry_price=150.0, stop_price=160.0, target_price=100.0,
+            )
+            p_tf = add_position(
+                pfile, sleeve="timeflies", symbol="XSP", category="TimeFlies_Income", instrument="option_5leg",
+                direction="neutral", qty=1, buying_power_usd=620.0, risk_usd=112.0,
+                entry_price=600.0, stop_price=580.0, target_price=620.0,
+            )
+            quotes = {
+                "NVDA": LiveQuote("NVDA", 135.0, 138.0, 134.0, 140.0, -3.5, "REGULAR", "2026-12-14T16:00:00+00:00"),
+                "XSP": LiveQuote("XSP", 601.0, 603.0, 599.0, 600.0, 0.17, "REGULAR", "2026-12-14T16:00:00+00:00"),
+            }
+            jrn = compute_portfolio_analytics(load_positions(pfile), quotes, initial_capital=20_000.0)
+            # NVDA dropped from 150 -> 135 on a short spread: must show positive estimated unrealized PnL
+            self.assertGreater(jrn["open_marks"][p_sp.id]["unrealized_pnl_usd"], 0.0)
+            self.assertTrue(jrn["open_marks"][p_sp.id]["is_estimate"])
+            # XSP sits right in the middle of the TimeFlies tent: positive estimated theta accrual
+            self.assertGreater(jrn["open_marks"][p_tf.id]["unrealized_pnl_usd"], 0.0)
+            self.assertTrue(jrn["open_marks"][p_tf.id]["is_estimate"])
+            self.assertIsNotNone(jrn["total_unrealized_pnl_usd"])
+            self.assertIsNotNone(jrn["total_unrealized_r"])
+            self.assertTrue(jrn["has_estimated_marks"])
 
 
 if __name__ == "__main__":
