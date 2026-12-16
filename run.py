@@ -264,7 +264,7 @@ def _add_custom_setup_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--strategy", choices=["jdb", "timeflies", "both"], default=None, help="Strategy to run: jdb, timeflies, or both (barbell)")
     p.add_argument("--account", type=float, default=None, help="Custom account equity in USD (overrides profile)")
     p.add_argument("--jdb-risk", type=float, default=None, help="Custom JDB risk fraction per trade (e.g. 0.02)")
-    p.add_argument("--jdb-instrument", choices=["options", "mes", "both", "jdb_original"], default=None, help="Custom JDB instrument mode")
+    p.add_argument("--jdb-instrument", choices=["auto", "options", "mes", "emini", "both", "jdb_original"], default=None, help="Custom JDB instrument mode (use 'auto' to auto-suggest most efficient)")
     p.add_argument("--timeflies-capital", type=float, default=None, help="Custom TimeFlies cash sleeve in USD")
     p.add_argument("--timeflies-bp", type=float, default=None, help="Custom TimeFlies target Buying Power in USD")
     p.add_argument("--watchlist", type=Path, default=None, help="Custom JDB watchlist JSON/TXT path")

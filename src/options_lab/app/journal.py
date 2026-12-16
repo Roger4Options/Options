@@ -19,7 +19,11 @@ from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.portfolio.positions import Position
 
 
-def compute_signal_max_return(sig: dict[str, Any], default_jdb_1r_usd: float = 0.0) -> dict[str, Any]:
+def compute_signal_max_return(
+    sig: dict[str, Any],
+    default_jdb_1r_usd: float = 0.0,
+    account_usd: float = 0.0,
+) -> dict[str, Any]:
     """
     Compute possible maximum return ($ / R-multiple / % ROI on Buying Power) for an entry signal
     based on its recommended position size, instrument, and structural target.
@@ -36,15 +40,19 @@ def compute_signal_max_return(sig: dict[str, Any], default_jdb_1r_usd: float = 0
         tp_usd = float(pl.get("profit_target_usd") or round(bp * 0.10, 2))
         max_r = round(tp_usd / risk, 2) if risk > 0 else 0.0
         roi_bp = round((tp_usd / bp) * 100.0, 1) if bp > 0 else 0.0
+        roi_acct = round((tp_usd / account_usd) * 100.0, 2) if account_usd > 0 else None
+        acct_part = f" / +{roi_acct:.2f}% Acct" if roi_acct is not None else ""
         return {
             "max_return_usd": round(tp_usd, 2),
             "max_r": max_r,
             "return_on_bp_pct": roi_bp,
+            "return_on_risk_pct": round((tp_usd / risk) * 100.0, 1) if risk > 0 else 0.0,
+            "return_on_acct_pct": roi_acct,
             "risk_usd": round(risk, 2),
             "bp_usd": round(bp, 2),
             "instrument": inst,
             "basis": "+10% BP target (2-DTE exit)",
-            "label": f"+${tp_usd:,.0f} (+{roi_bp:.1f}% BP / +{max_r:.2f}R)",
+            "label": f"+{roi_bp:.1f}% on BP (+${tp_usd:,.0f} · +{max_r:.2f}R{acct_part})",
         }
 
     # 2. JDB Directional (Tier 1 / Tier 2 / Possible)
@@ -69,6 +77,11 @@ def compute_signal_max_return(sig: dict[str, Any], default_jdb_1r_usd: float = 0
     if stored_max_profit is not None and float(stored_max_profit) > 0:
         max_profit = float(stored_max_profit)
         basis = "Exact instrument target payoff"
+    elif inst == "cme_emini_future" and symbol in CME_FUTURES_SPECS and entry_px > 0 and target_px > 0:
+        spec = CME_FUTURES_SPECS[symbol]
+        pts = abs(target_px - entry_px) * float(spec["price_mult"])
+        max_profit = pts * float(spec["micro_pt_val"]) * float(spec["ratio"]) * qty
+        basis = f"{qty}x {spec['full']} (E-Mini) to target"
     elif inst == "cme_micro_future" and symbol in CME_FUTURES_SPECS and entry_px > 0 and target_px > 0:
         spec = CME_FUTURES_SPECS[symbol]
         pts = abs(target_px - entry_px) * float(spec["price_mult"])
@@ -86,17 +99,148 @@ def compute_signal_max_return(sig: dict[str, Any], default_jdb_1r_usd: float = 0
     max_profit = round(max(0.0, max_profit), 2)
     max_r = round(max_profit / risk, 1) if risk > 0 else round(struct_rr, 1)
     roi_bp = round((max_profit / bp) * 100.0, 1) if bp > 0 else 0.0
-    label = f"+${max_profit:,.0f} (+{max_r:.1f}R · +{roi_bp:.0f}% BP)" if max_profit > 0 else "—"
+    roi_risk = round((max_profit / risk) * 100.0, 1) if risk > 0 else 0.0
+    roi_acct = round((max_profit / account_usd) * 100.0, 1) if account_usd > 0 else None
+    acct_part = f" / +{roi_acct:.1f}% Acct" if roi_acct is not None else ""
+    label = f"+{roi_bp:.1f}% on BP (+${max_profit:,.0f} · +{max_r:.1f}R{acct_part})" if max_profit > 0 else "—"
 
     return {
         "max_return_usd": max_profit,
         "max_r": max_r,
         "return_on_bp_pct": roi_bp,
+        "return_on_risk_pct": roi_risk,
+        "return_on_acct_pct": roi_acct,
         "risk_usd": round(risk, 2),
         "bp_usd": round(bp, 2),
         "instrument": inst,
         "basis": basis,
         "label": label,
+    }
+
+
+def compute_signal_simulated_pnl(
+    sig: dict[str, Any],
+    default_jdb_1r_usd: float = 0.0,
+    max_return: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Simulate what the position's PnL (%, $, R) would be right now at `last_price`
+    if the trader had entered exactly at the strategy's `trigger_price` using the
+    recommended 1R instrument & size, plus normalized visual coordinates for the
+    inline mini-chart on Entry Signal cards.
+    """
+    sleeve = str(sig.get("sleeve", "jdb")).lower()
+    pl = sig.get("payload") or {}
+    mr = max_return or compute_signal_max_return(sig, default_jdb_1r_usd=default_jdb_1r_usd)
+
+    entry_px = float(sig.get("trigger_price") or 0.0)
+    live_px = float(sig.get("last_price") or 0.0)
+    stop_px = float(sig.get("stop_price") or 0.0)
+    k1_px = float(sig.get("k1_price") or 0.0)
+    target_px = float(sig.get("target_price") or 0.0)
+    direction = str(sig.get("direction", "short")).lower()
+    inst = str(mr.get("instrument") or ("option_5leg" if sleeve == "timeflies" else "option_spread"))
+    qty = max(1, int(pl.get("recommended_qty") or pl.get("recommended_lots") or 1))
+    bp = float(mr.get("bp_usd") or 0.0)
+    risk = float(mr.get("risk_usd") or 0.0)
+
+    if entry_px <= 0 or live_px <= 0:
+        return {
+            "available": False,
+            "sim_pnl_usd": None,
+            "sim_return_pct": None,
+            "sim_r": None,
+            "label": "—",
+            "note": "Waiting for live price",
+        }
+
+    syn_pos = Position(
+        id="SIM",
+        sleeve=sleeve,
+        symbol=str(sig.get("symbol", "")),
+        category=str(sig.get("category", "")),
+        instrument=inst,
+        direction=direction,
+        qty=qty,
+        buying_power_usd=bp,
+        risk_usd=risk,
+        entry_date=dt.date.today().isoformat(),
+        status="open",
+        entry_price=entry_px,
+        stop_price=stop_px if stop_px > 0 else None,
+        k1_price=k1_px if k1_px > 0 else None,
+        target_price=target_px if target_px > 0 else None,
+    )
+    syn_quote = LiveQuote(
+        symbol=syn_pos.symbol,
+        price=live_px,
+        day_high=live_px,
+        day_low=live_px,
+        prev_close=entry_px,
+        change_pct=round(((live_px / entry_px) - 1.0) * 100.0, 2),
+        market_state="REGULAR",
+        as_of=dt.datetime.now().isoformat(timespec="seconds"),
+    )
+    mk = _estimate_open_unrealized(syn_pos, syn_quote)
+    sim_pnl = mk.get("unrealized_pnl_usd")
+    sim_pct = mk.get("unrealized_bp_pct")
+    sim_r = mk.get("unrealized_r")
+
+    # Normalized 0..100 visual coordinates for the inline card mini-chart
+    if sleeve == "timeflies":
+        lo_be = stop_px if stop_px > 0 else entry_px * 0.965
+        hi_be = target_px if target_px > 0 else entry_px * 1.035
+        span = max(1e-6, hi_be - lo_be)
+        pad = span * 0.25
+        vmin = lo_be - pad
+        vmax = hi_be + pad
+        spot_pos = max(0.0, min(100.0, ((live_px - vmin) / (vmax - vmin)) * 100.0))
+        lo_pos = ((lo_be - vmin) / (vmax - vmin)) * 100.0
+        hi_pos = ((hi_be - vmin) / (vmax - vmin)) * 100.0
+        viz = {
+            "kind": "timeflies_tent",
+            "spot_pos_pct": round(spot_pos, 1),
+            "lo_be_pos_pct": round(lo_pos, 1),
+            "hi_be_pos_pct": round(hi_pos, 1),
+            "inside_tent": lo_be <= live_px <= hi_be,
+        }
+    else:
+        # Map Stop -> 0%, Entry -> entry_pos, K1 -> k1_pos, Target -> 100% along trade direction
+        sign = 1.0 if direction == "long" else -1.0
+        # Directed distance from stop to target
+        tot_span = sign * (target_px - stop_px) if (stop_px > 0 and target_px > 0) else 0.0
+        if tot_span > 1e-6:
+            entry_pos = max(5.0, min(50.0, (sign * (entry_px - stop_px) / tot_span) * 100.0))
+            live_pos = max(0.0, min(100.0, (sign * (live_px - stop_px) / tot_span) * 100.0))
+            k1_pos = max(entry_pos, min(95.0, (sign * (k1_px - stop_px) / tot_span) * 100.0)) if k1_px > 0 else None
+        else:
+            entry_pos, live_pos, k1_pos = 20.0, 20.0, None
+        viz = {
+            "kind": "jdb_payoff_track",
+            "stop_pos_pct": 0.0,
+            "entry_pos_pct": round(entry_pos, 1),
+            "live_pos_pct": round(live_pos, 1),
+            "k1_pos_pct": round(k1_pos, 1) if k1_pos is not None else None,
+            "target_pos_pct": 100.0,
+            "in_profit": (sim_pnl or 0.0) >= 0.0,
+        }
+
+    if sim_pnl is not None:
+        pct_s = f"{sim_pct:+.1f}% on BP" if sim_pct is not None else ""
+        r_s = f" · {sim_r:+.2f}R" if sim_r is not None else ""
+        lbl = f"{pct_s} (${sim_pnl:+,.0f}{r_s})".strip()
+    else:
+        lbl = "—"
+
+    return {
+        "available": sim_pnl is not None,
+        "sim_pnl_usd": sim_pnl,
+        "sim_return_pct": sim_pct,
+        "sim_r": sim_r,
+        "is_estimate": bool(mk.get("is_estimate", False)),
+        "label": lbl,
+        "note": mk.get("mark_note", ""),
+        "viz": viz,
     }
 
 
@@ -150,19 +294,21 @@ def _estimate_open_unrealized(
             "is_estimate": False, "mark_note": "Exact linear mark",
         }
 
-    if inst == "cme_micro_future":
+    if inst in ("cme_micro_future", "cme_emini_future"):
         spec = CME_FUTURES_SPECS.get(pos.symbol.upper())
         if spec:
             is_etf_scale = ep < (px * 2.5) and px < (ep * 2.5)
             mult = spec["price_mult"] if is_etf_scale else 1.0
             pts_diff = sign * (px - ep) * mult
-            upnl = round(pts_diff * spec["micro_pt_val"] * pos.qty, 2)
+            pt_val = spec["micro_pt_val"] * (spec["ratio"] if inst == "cme_emini_future" else 1.0)
+            sym_lbl = spec["full"] if inst == "cme_emini_future" else spec["micro"]
+            upnl = round(pts_diff * pt_val * pos.qty, 2)
             ur = round(upnl / risk, 2) if risk > 0 else None
             ubp = round((upnl / bp) * 100.0, 1) if bp > 0 else None
             return {
                 "live_price": px, "unrealized_pnl_usd": upnl, "unrealized_r": ur,
                 "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct,
-                "is_estimate": False, "mark_note": f"CME {spec['micro']} mark",
+                "is_estimate": False, "mark_note": f"CME {sym_lbl} mark",
             }
 
     # TimeFlies 5-leg weekly tent estimate (based on elapsed theta days & spot vs 2-DTE breakevens)
@@ -256,14 +402,30 @@ def compute_portfolio_analytics(
     open_marks: dict[str, dict[str, Any]] = {}
     total_unrealized = 0.0
     total_open_risk = 0.0
+    total_open_bp = 0.0
     has_any_unrealized = False
     has_estimated_marks = False
+    by_sleeve: dict[str, dict[str, Any]] = {
+        "timeflies": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
+        "jdb": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
+    }
     for p in open_pos:
         mk = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
         open_marks[p.id] = mk
-        total_open_risk += float(p.risk_usd or 0.0)
+        r_u = float(p.risk_usd or 0.0)
+        bp_u = float(p.buying_power_usd or p.risk_usd or 0.0)
+        total_open_risk += r_u
+        total_open_bp += bp_u
+        slv_o = by_sleeve.setdefault(
+            p.sleeve,
+            {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
+        )
+        slv_o["open_count"] += 1
+        slv_o["open_risk_usd"] = round(slv_o["open_risk_usd"] + r_u, 2)
+        slv_o["open_bp_usd"] = round(slv_o["open_bp_usd"] + bp_u, 2)
         if mk["unrealized_pnl_usd"] is not None:
             total_unrealized += mk["unrealized_pnl_usd"]
+            slv_o["unrealized_pnl_usd"] = round(slv_o["unrealized_pnl_usd"] + mk["unrealized_pnl_usd"], 2)
             has_any_unrealized = True
             if mk.get("is_estimate"):
                 has_estimated_marks = True
@@ -272,10 +434,6 @@ def compute_portfolio_analytics(
     wins: list[float] = []
     losses: list[float] = []
     r_vals: list[float] = []
-    by_sleeve: dict[str, dict[str, Any]] = {
-        "timeflies": {"trades": 0, "wins": 0, "pnl": 0.0},
-        "jdb": {"trades": 0, "wins": 0, "pnl": 0.0},
-    }
     equity = initial_capital
     peak = equity
     max_dd_usd = 0.0
@@ -291,7 +449,10 @@ def compute_portfolio_analytics(
         else:
             losses.append(pnl)
 
-        slv = by_sleeve.setdefault(p.sleeve, {"trades": 0, "wins": 0, "pnl": 0.0})
+        slv = by_sleeve.setdefault(
+            p.sleeve,
+            {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
+        )
         slv["trades"] += 1
         if pnl > 0:
             slv["wins"] += 1
@@ -321,7 +482,11 @@ def compute_portfolio_analytics(
                 "entry_date": p.entry_date,
                 "exit_date": p.exit_date or "",
                 "risk_usd": p.risk_usd,
+                "buying_power_usd": p.buying_power_usd,
                 "realized_pnl_usd": round(pnl, 2),
+                "return_pct": round((pnl / (p.buying_power_usd if p.buying_power_usd > 0 else p.risk_usd)) * 100.0, 1)
+                if (p.buying_power_usd > 0 or p.risk_usd > 0)
+                else 0.0,
                 "r_multiple": r_mult,
                 "notes": p.notes,
             }
@@ -335,10 +500,13 @@ def compute_portfolio_analytics(
     total_realized = round(sum(wins) + sum(losses), 2)
 
     total_unrl_r = round(total_unrealized / total_open_risk, 2) if (has_any_unrealized and total_open_risk > 0) else None
+    total_unrl_pct = round((total_unrealized / total_open_bp) * 100.0, 2) if (has_any_unrealized and total_open_bp > 0) else None
+    total_realized_pct = round((total_realized / initial_capital) * 100.0, 2) if initial_capital > 0 else 0.0
 
     return {
         "open_marks": open_marks,
         "total_unrealized_pnl_usd": round(total_unrealized, 2) if has_any_unrealized else None,
+        "total_unrealized_pct": total_unrl_pct,
         "total_unrealized_r": total_unrl_r,
         "has_estimated_marks": has_estimated_marks,
         "closed_count": len(closed_pos),
@@ -346,6 +514,7 @@ def compute_portfolio_analytics(
         "losses": len(losses),
         "win_rate_pct": win_rate,
         "total_realized_pnl_usd": total_realized,
+        "total_realized_return_pct": total_realized_pct,
         "profit_factor": pf,
         "avg_r": avg_r,
         "max_drawdown_usd": round(max_dd_usd, 2),

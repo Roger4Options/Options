@@ -26,9 +26,11 @@ from options_lab.app.journal import (
     compute_directional_exposure,
     compute_portfolio_analytics,
     compute_signal_max_return,
+    compute_signal_simulated_pnl,
 )
 from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
+from options_lab.core.instruments import select_most_efficient_instrument
 from options_lab.core.profiles import list_profiles, load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
 from options_lab.portfolio.positions import load_positions, summarize_open_positions
@@ -38,7 +40,10 @@ from options_lab.strategies.timeflies.advisor import DEFAULT_CANDIDATES
 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, load_symbol_and_vol_series
 
 
-def _format_exec_summary(item: dict[str, Any], inst_mode: str) -> str:
+def _format_exec_summary(item: dict[str, Any], inst_mode: str, default_1r_usd: float = 500.0) -> str:
+    if inst_mode == "auto":
+        best = select_most_efficient_instrument(item, default_1r_usd=default_1r_usd)
+        return f"BEST: {best['best_label']} — {best['summary']} | {best['reason']}"
     if inst_mode == "jdb_original":
         return item.get("jdb_original_proposal", {}).get("summary", "—")
     sp = item.get("option_spread", {})
@@ -46,6 +51,14 @@ def _format_exec_summary(item: dict[str, Any], inst_mode: str) -> str:
     sp_str = f"{sp['legs_label']} (R/R {sp['est_spread_rr']}x, {sp['sizing_note']})" if sp else "—"
     if inst_mode == "options":
         return sp_str
+    if inst_mode == "emini":
+        if fp.get("supported") and fp.get("fits_full_emini"):
+            return fp["emini_summary"]
+        if fp.get("supported") and fp.get("fits_1r"):
+            return f"{fp['emini_summary']} | Micro: {fp['summary']}"
+        if fp.get("supported"):
+            return f"{fp['emini_summary']} | Opts fallback: {sp_str}"
+        return f"Opts fallback: {sp_str}"
     if inst_mode == "mes":
         if fp.get("supported") and fp.get("fits_1r"):
             return f"{fp['summary']} | {fp['cake_cherry_note']}"
@@ -59,15 +72,32 @@ def _format_exec_summary(item: dict[str, Any], inst_mode: str) -> str:
 
 
 def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd: float) -> dict[str, Any]:
-    """Compute exact pre-fill instrument, qty, buying power, and risk for the 'Mark Filled' modal (#8)."""
+    """Compute exact pre-fill instrument, qty, buying power, risk, and auto-efficiency suggestion."""
     sp = item.get("option_spread", {})
     fp = item.get("futures_proposal", {})
     orig = item.get("jdb_original_proposal", {})
+    best = select_most_efficient_instrument(item, default_1r_usd=default_1r_usd)
+    best_meta = {
+        "best_instrument": best["best_instrument"],
+        "best_label": best["best_label"],
+        "best_reason": best["reason"],
+        "instrument_alternatives": best["alternatives"],
+    }
+
+    if inst_mode == "auto":
+        return {
+            "recommended_instrument": best["best_instrument"],
+            "recommended_qty": max(1, int(best["qty"])),
+            "recommended_bp_usd": round(float(best["bp_usd"]), 2),
+            "recommended_risk_usd": round(float(best["risk_usd"]), 2),
+            "recommended_max_profit_usd": round(float(best["max_profit_usd"]), 2),
+            **best_meta,
+        }
 
     if inst_mode == "jdb_original" and orig:
         if orig.get("passes_5x_staged"):
             tot_risk = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
-            staged_rr = float(orig.get("staged_rr", 0.0) or 0.0)
+            staged_rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
             return {
                 "recommended_instrument": "jdb_original",
                 "recommended_qty": max(1, int(orig.get("cake_shares", 1))),
@@ -75,6 +105,7 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
                 "recommended_risk_usd": tot_risk,
                 "staged_rr": staged_rr,
                 "recommended_max_profit_usd": round(tot_risk * staged_rr, 2) if staged_rr > 0 else 0.0,
+                **best_meta,
             }
         lin_risk = round(float(orig.get("full_linear_risk_usd", default_1r_usd)), 2)
         lin_rr = float(orig.get("linear_rr", 0.0) or 0.0)
@@ -84,9 +115,33 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
             "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", default_1r_usd)), 2),
             "recommended_risk_usd": lin_risk,
             "recommended_max_profit_usd": round(lin_risk * lin_rr, 2) if lin_rr > 0 else 0.0,
+            **best_meta,
         }
 
-    if inst_mode in ("mes", "both") and fp.get("supported") and fp.get("fits_1r"):
+    if inst_mode == "emini" and fp.get("supported") and fp.get("fits_full_emini"):
+        e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
+        e_rr = float(fp.get("rr", 0.0) or 0.0)
+        return {
+            "recommended_instrument": "cme_emini_future",
+            "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
+            "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
+            "recommended_risk_usd": e_risk,
+            "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
+            **best_meta,
+        }
+
+    if inst_mode in ("mes", "emini", "both") and fp.get("supported") and fp.get("fits_1r"):
+        if fp.get("fits_full_emini") and int(fp.get("rem_micros", 0)) == 0:
+            e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
+            e_rr = float(fp.get("rr", 0.0) or 0.0)
+            return {
+                "recommended_instrument": "cme_emini_future",
+                "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
+                "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
+                "recommended_risk_usd": e_risk,
+                "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
+                **best_meta,
+            }
         fut_risk = round(float(fp.get("actual_risk_usd", default_1r_usd)), 2)
         fut_rr = float(fp.get("rr", 0.0) or 0.0)
         return {
@@ -95,6 +150,7 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
             "recommended_bp_usd": round(float(fp.get("actual_margin_usd", 1000.0)), 2),
             "recommended_risk_usd": fut_risk,
             "recommended_max_profit_usd": round(fut_risk * fut_rr, 2) if fut_rr > 0 else 0.0,
+            **best_meta,
         }
 
     if sp:
@@ -109,6 +165,7 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
             "recommended_risk_usd": round(total_debit, 2),
             "est_spread_rr": sp_rr,
             "recommended_max_profit_usd": round(max_prof, 2),
+            **best_meta,
         }
 
     return {
@@ -116,6 +173,7 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
         "recommended_qty": 1,
         "recommended_bp_usd": round(default_1r_usd, 2),
         "recommended_risk_usd": round(default_1r_usd, 2),
+        **best_meta,
     }
 
 
@@ -391,13 +449,32 @@ def sync_armed_setups(
 
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
 
-    # Bug #5 fix: deduplicate dual-timeframe (M + W) Tier 1 picks by (ticker, direction), keeping highest score
+    # Monthly (M) Dominant MA priority:
+    # 1) In Tier 1, M strictly outranks W for the same (ticker, direction).
+    # 2) If a ticker has an active Monthly (M) Possible Dominant MA setup in the same direction
+    #    as a Weekly (W) Tier 1/Tier 2 setup, Monthly (M) governs so W does not jump ahead of M.
+    m_possible_sd: set[tuple[str, str]] = {
+        (p["ticker"].upper(), p["direction"])
+        for p in jdb_section.get("possible_setups_now", [])
+        if p.get("timeframe") == "M"
+    }
+
     t1_deduped: list[dict[str, Any]] = []
     t1_by_sym_dir: dict[tuple[str, str], dict[str, Any]] = {}
-    for p in sorted(jdb_section.get("tier1_actionable_picks", []), key=lambda x: (-int(x["score"]), x["timeframe"])):
+    for p in sorted(
+        jdb_section.get("tier1_actionable_picks", []),
+        key=lambda x: (0 if x["timeframe"] == "M" else 1, -int(x["score"])),
+    ):
         sd_key = (p["ticker"].upper(), p["direction"])
         if sd_key in t1_by_sym_dir:
-            t1_by_sym_dir[sd_key]["_dual_tf_note"] = f" [Dual-TF {t1_by_sym_dir[sd_key]['timeframe']}+{p['timeframe']} confluence — size ONCE]"
+            t1_by_sym_dir[sd_key]["_dual_tf_note"] = (
+                f" [Monthly Dominant MA priority + {p['timeframe']} confluence — size ONCE]"
+                if t1_by_sym_dir[sd_key]["timeframe"] == "M"
+                else f" [Dual-TF {t1_by_sym_dir[sd_key]['timeframe']}+{p['timeframe']} confluence — size ONCE]"
+            )
+            continue
+        if p["timeframe"] == "W" and sd_key in m_possible_sd:
+            # Monthly Dominant MA setup is active for this (ticker, direction): defer to M
             continue
         p_copy = dict(p)
         p_copy["_dual_tf_note"] = ""
@@ -431,7 +508,7 @@ def sync_armed_setups(
                 "last_price": last_c,
                 "distance_pct": dist,
                 "state": "ARMED",
-                "execution_summary": _format_exec_summary(p, inst_mode),
+                "execution_summary": _format_exec_summary(p, inst_mode, jdb_1r_usd),
                 "wait_note": (
                     f"Tier 1 triggered {p['signal_date']} (Live R/R {p['live_rr_at_close']}x, "
                     f"drift {p['pct_from_entry']:+.1f}%){p['_dual_tf_note']}"
@@ -448,6 +525,8 @@ def sync_armed_setups(
         )
 
     for p in jdb_section.get("tier2_armed_limit_picks", []):
+        if (p["ticker"].upper(), "short") in m_possible_sd or (p["ticker"].upper(), "short") in t1_by_sym_dir:
+            continue
         trig = float(p["limit_entry_50"])
         # Bug #1 fix: include rounded trigger_price in Tier 2 key so re-anchored Fib cycles get fresh keys
         key = f"{prof_name}:jdb:{p['ticker']}:W:{trig:.2f}:T2_C2_FIB50_SHORT"
@@ -474,7 +553,7 @@ def sync_armed_setups(
                 "last_price": last_c,
                 "distance_pct": dist,
                 "state": "ARMED",
-                "execution_summary": _format_exec_summary(p, inst_mode),
+                "execution_summary": _format_exec_summary(p, inst_mode, jdb_1r_usd),
                 "wait_note": f"Armed C2 ({p['trigger_reason']}): waiting for bounce to {trig} (+{p['bounce_needed_pct']:.1f}%), Exp R/R {p['expected_rr']}x",
                 "payload": {
                     "expected_rr": p["expected_rr"],
@@ -488,7 +567,11 @@ def sync_armed_setups(
         )
 
     seen_poss_sd: set[tuple[str, str]] = set(t1_by_sym_dir.keys())
-    for p in jdb_section.get("possible_setups_now", [])[:12]:
+    sorted_possible = sorted(
+        jdb_section.get("possible_setups_now", []),
+        key=lambda x: (0 if x.get("timeframe") == "M" else 1, abs(float(x.get("distance_pct", 0.0)))),
+    )
+    for p in sorted_possible[:12]:
         sd = (p["ticker"].upper(), p["direction"])
         if sd in seen_poss_sd:
             continue
@@ -518,7 +601,7 @@ def sync_armed_setups(
                 "last_price": last_c,
                 "distance_pct": dist,
                 "state": "ARMED",
-                "execution_summary": _format_exec_summary(p, inst_mode),
+                "execution_summary": _format_exec_summary(p, inst_mode, jdb_1r_usd),
                 "wait_note": f"{p['status']}: {p['what_to_wait_for']}",
                 "payload": {
                     "status": p["status"],
@@ -919,8 +1002,10 @@ def build_dashboard_snapshot(
     jdb_cap_usd = float(cap.get("jdb_sleeve_usd", cap.get("total_account_usd", 20_000.0)) or 20_000.0)
     directional_exposure = compute_directional_exposure(positions, jdb_capital=jdb_cap_usd)
     jdb_1r = float(cap.get("jdb_1r_usd", 0.0) or 0.0)
+    acct_usd = float(cap.get("total_account_usd", 0.0) or 0.0)
     for s in signals:
-        s["max_return"] = compute_signal_max_return(s, default_jdb_1r_usd=jdb_1r)
+        s["max_return"] = compute_signal_max_return(s, default_jdb_1r_usd=jdb_1r, account_usd=acct_usd)
+        s["simulated_pnl"] = compute_signal_simulated_pnl(s, default_jdb_1r_usd=jdb_1r, max_return=s["max_return"])
         if s["sleeve"] == "jdb":
             s["correlation_risk"] = check_candidate_correlation_cap(
                 directional_exposure, s["category"], s["direction"], candidate_risk_usd=jdb_1r

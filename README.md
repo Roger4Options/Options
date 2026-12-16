@@ -14,6 +14,7 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 ## Table of Contents
 
 1. [Strategy Comparison & Validated Highlights](#1-strategy-comparison--validated-highlights)
+   - [JDB Signal Tiers Explained (Tier 1 vs. Tier 2 vs. Possible Setups & Monthly Priority)](#jdb-signal-tiers-explained-tier-1-vs-tier-2-vs-possible-setups--monthly-priority)
 2. [JDB Execution Instrument Modes (`options` / `mes` / `both` / `jdb_original`)](#2-jdb-execution-instrument-modes)
 3. [Level 1 Signal-to-Entry Web App & Live Watcher](#3-level-1-signal-to-entry-web-app--live-watcher)
 4. [Account Profiles (`config/profiles.json`)](#4-account-profiles-configprofilesjson)
@@ -36,6 +37,37 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 | **EU Trader Friendly?** | **Yes** — cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`), zero assignment / zero PRIIPs block | **Yes** — EU Vertical Debit Spreads and/or CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MGC`), zero short-stock borrow |
 | **Key Risk Guardrails** | Cash sleeve separated from Deployed BP (`\$3k` cash → `<= \$1k` BP on `XSP`, or `~\$1.7k` BP on `^RUT`); `+10%` TP / `-18%` SL / `2 DTE` exit; IV cap (`RVX <= 30%`, `VIX <= 25%`) | `>= 1:5` R/R gate · `Max 2/Category` sector cap · `QQQ < Weekly EMA20` macro short-regime gate · `<= 10%` total open risk · `50%` max notional cap |
 | **Validated History** | 12y (`2014–2026`, 607 cycles): `^GSPC` `PF 1.67` (`+16.4%` CAGR), `^RUT` `PF 1.46` (`+11.0%` CAGR) | 15y Weekly (50 tickers, `MaxCat=2`, `QQQ<EMA20`): Linear `+247.8%` (`PF 1.77`, `DD 23.2%`); Stressed Cake+Cherry `+184.8%` (`PF 1.88`, `DD 13.6%`) |
+
+### JDB Signal Tiers Explained (Tier 1 vs. Tier 2 vs. Possible Setups & Monthly Priority)
+
+Every JDB scan classifies watchlist tickers into **three distinct signal tiers** based on whether the higher-timeframe setup has already closed, is waiting for a `50%` Fib bounce, or is still forming:
+
+| Dimension | **Tier 1 — Actionable Now** | **Tier 2 — Armed Limit Trap (`C2 50%` Fib)** | **Possible Setups (Developing Radar)** |
+| :--- | :--- | :--- | :--- |
+| **Trigger Status** | **Already confirmed** on a completed Weekly (`W`) or Monthly (`M`) candle close | **Breakdown confirmed**, waiting for a dead-cat bounce **up to the `50%` Fib level** | **Not yet confirmed** — price is approaching a key MA / Bollinger Band or developing a breakout |
+| **JDB Components** | `C1` Dominant-MA Breakout (Long/Short) · `C3` Bollinger Pullback/Top · `C4` RSI Divergence | `C2` Parabolic / Extended-Trend Breakdown + `50%` Retracement Short | Developing `C1`, near Lower/Upper BB (`C3`), or near-R/R (`3.0x–4.99x`) setups |
+| **When to Enter** | **Now**, provided live price drift still preserves **`Live R/R >= 5.0x`** and sector/risk capacity is open | **Do NOT chase down** — wait until intraday price bounces to **`limit_entry_50`** | **Wait for candle close** (Friday close for `W`, month-end close for `M`) before entering |
+| **Stop-Loss Formula** | Structural candle / MA / band stop (`+` stop buffer) | Exact JDB Fib stop: **`69.44%` retracement** (`stop_70`) | Preliminary structural stop (re-anchored on actual candle close) |
+| **Primary Target** | Structural mean-reversion (`MA200`) or band expansion | Mean-reversion back to **`MA200`** (`target_ma200`) | `MA200` / structural band target |
+| **Live Web App Behavior** | Fires **`ENTRY_SIGNAL`** immediately if `Live R/R >= 5.0x` and portfolio limits allow | Stays **`ARMED`** → turns **`APPROACHING`** within `1.5%` of `50%` Fib → fires **`ENTRY_SIGNAL`** on touch (or **`INVALIDATED`** if `69.44%` stop breaks) | Monitored in the **Possible Setups** tab; turns **`APPROACHING`** near trigger and notes required candle-close confirmation |
+| **Order Execution** | Limit order near current market (after verifying live Bid/Ask half-spread `< 5%`) | Resting GTC limit order (or alert-triggered limit) at the exact `50%` Fib bounce level | Watchlist only — no order until promoted or confirmed at bar close |
+
+#### Deep Dive: Tier 1 (Confirmed Higher-Timeframe Entries)
+1. **Why it is Tier 1:** A completed Weekly (`W`) or Monthly (`M`) candle already closed past its trigger (`C1` Dominant MA break, `C3` Bollinger Band rejection/pullback, or `C4` negative RSI divergence) with a structural reward-to-risk ratio **`>= 5.0x`**.
+2. **Live Drift Protection:** Between Friday close and Monday/intraday execution, price can move. On every 5-minute Fast Clock poll, the engine recalculates **`Live R/R`** from the current spot price to Stop and Target — if price ran away and Live R/R drops below `5.0x`, the signal is automatically held/blocked so you never chase a degraded entry.
+3. **Position Sizing & Max Return (`%`):** Sized strictly to `1R` (`1%–3%` of JDB sleeve), displaying both **Max Return (`%`)** on deployed Buying Power and exact `$` / `R` upside directly on the Action Queue card.
+
+#### Deep Dive: Tier 2 (`C2` 50% Fib Retracement Traps)
+1. **Step 1 — Trend Exhaustion & Breakdown:** A stock/index rides its Dominant MA (`EMA20`/`SMA20`/`EMA50`/`SMA50`) for an extended bull streak, then closes decisively **below** that Dominant MA.
+2. **Step 2 — Fibonacci Anchor:** The engine anchors the retracement between the **cycle Swing High (`H`)** and the **Post-Breakdown Low (`L`)**:
+   - **Limit Entry (`50%` Fib):** `L + 0.50 * (H - L)` — you wait for trapped bulls to drive a dead-cat bounce right back into resistance.
+   - **Hard Stop (`69.44%` Fib):** `L + 0.6944 * (H - L)` — tight invalidation just above the `61.8%` golden pocket, giving asymmetric `>= 1:5` R/R back down to `MA200`.
+3. **Step 3 — Discipline:** Never short the initial breakdown low. Let the watcher track the bounce automatically (`ARMED` → `APPROACHING` ≤ `1.5%` → `ENTRY_SIGNAL` on touch). If price rips straight above `69.44%`, the setup auto-transitions to **`INVALIDATED`**.
+
+#### How Dominant MA Selection & Monthly (`M`) Priority Work
+* **4-MA Universe (`EMA20`, `SMA20`, `EMA50`, `SMA50`):** On each timeframe, the engine measures the longest contiguous close streak on one side of each MA, tolerating at most **1 isolated minor breach (`<= 3%`)** (*JDB's "1 Bad Candle Rule"*).
+* **Golden MA Rule (`20` before `50`):** `EMA20`/`SMA20` are tested first because a shorter dominant MA leaves a wider distance back to `MA200` (higher R/R). `EMA50`/`SMA50` are used only if neither 20-period MA held the trend. Ties between `EMA` and `SMA` are broken by `(longest streak, most near-touches <= 2.5%)`.
+* **Strict Monthly (`M`) Priority Over Weekly (`W`):** Whenever **both** Monthly (`M`) and Weekly (`W`) generate a JDB setup on the same `(ticker, direction)` — whether both are Tier 1, both are Possible, or `W` is Tier 1/2 while `M` is an active Dominant MA setup (e.g., `TLT`) — **Monthly (`M`) strictly outranks Weekly (`W`)**. The engine keeps the authoritative Monthly (`M`) signal, annotates Weekly (`W`) as lower-timeframe confluence, and suppresses the lower-timeframe `W` signal so you never jump early on `W` ahead of the dominant `M` structure or accidentally double-size (`2R`).
 
 ---
 
@@ -84,9 +116,9 @@ Every trade logged in `data/positions.json` is automatically watched on every Fa
 
 ### Local Web Desk (`http://127.0.0.1:8080`)
 * **Custom Strategy Modal:** Switch live between **`Both (Barbell)`**, **`JDB Only`**, or **`TimeFlies Only`** with custom capital, BP, risk `%`, and instrument — zero restart or JSON edits needed.
-* **Action Queue Cards & Hard Guards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, **Hard `VRP < 0` TimeFlies Guard** (`BLOCKED_NEG_VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **1-Click "Mark Filled"** + **1-Click "Close"**.
+* **Action Queue Cards & Hard Guards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, **Max Return (`%` / `$` / `R`)** on every entry/armed setup, **Hard `VRP < 0` TimeFlies Guard** (`BLOCKED_NEG_VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **1-Click "Mark Filled"** + **1-Click "Close"**.
 * **Interactive Entry Visualizer & Broker Quote Auditor:** Click **Visualize** on any JDB setup for a pure-SVG candlestick chart (`EMA20`, `SMA50/200`, `BB20`, Risk/Reward zones) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click **Visualize** on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
-* **Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live mark-to-market **Unrealized PnL (`$` & `R`)** on open positions, **Portfolio Net Beta & Cross-Sector Correlation Check** (Long vs. Short risk `$` + `6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), closed-trade KPI strip (Win Rate, Realized PnL, Profit Factor, Avg R, Max DD, Sleeve Breakdown), inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
+* **Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live **Current Unrealized Return (`%` / `$` / `R`)** across all open positions (exact mark for linear/futures, Black-Scholes/tent estimate for options), **Portfolio Net Beta & Cross-Sector Correlation Check** (Long vs. Short risk `$` + `6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), closed-trade KPI strip (Win Rate, Realized Return `%`, Profit Factor, Avg R, Max DD, Sleeve Breakdown), inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
 * **Automated Weekly Digests & Built-In Scheduler:** Auto-dispatches a **Thursday TimeFlies Digest** (`19:30 CET / 13:30 ET`) and runs a **Friday Post-Close Slow Sync + JDB Digest** (`22:15 CET / 16:15 ET`) while the app is running, plus an on-demand **Send Digest** button (`POST /api/actions/send-digest`) and `python run.py schedule` Windows Task Scheduler helper.
 * **Security:** Bound strictly to `127.0.0.1` with JSON-only + `X-OptionsLab-Client` + localhost `Origin` CSRF protection on all `POST /api/*` routes.
 
@@ -164,7 +196,7 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit, integration & E2E test suite (42 tests)
+# Run full unit, integration & E2E test suite (44 tests)
 python run.py test
 ```
 
@@ -209,7 +241,7 @@ Options/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/                  # backtest.py, advisor.py
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 42 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
+└── tests/                                  # 44 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
 ```
 
 ---
@@ -234,7 +266,7 @@ Options/
 ## 10. Requirements, Testing & Caveats
 
 * **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **42** unit, integration, and CLI E2E tests execute offline).
+* **Testing:** Run `python run.py test` (all **44** unit, integration, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).

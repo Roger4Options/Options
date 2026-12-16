@@ -85,6 +85,8 @@ def build_futures_proposal(
     notional_1 = fut_entry * pt_val
 
     if micros == 0:
+        full_cts = 0
+        rem_micros = 0
         if max_by_risk == 0:
             size_label = f"0x {spec['micro']} (1x stop risk ${risk_per_micro:,.0f} > 1R=${risk_usd:,.0f} -> use EU Option Spread instead)"
         else:
@@ -113,11 +115,34 @@ def build_futures_proposal(
         else:
             cake_cherry_note = f"Pure linear {size_str} (100% risk in futures; add options once 1R allows >=2 micros)"
 
+    ratio = spec["ratio"]
+    full_pt_val = pt_val * ratio
+    full_margin = margin_1 * ratio
+    risk_per_full = risk_per_micro * ratio
+    reward_per_full = reward_per_micro * ratio
+    fits_full_emini = full_cts >= 1
+    primary_future_instrument = "cme_emini_future" if fits_full_emini else "cme_micro_future"
     action = "BUY" if direction == "long" else "SELL"
+    if fits_full_emini:
+        emini_risk = full_cts * risk_per_full
+        emini_margin = full_cts * full_margin
+        emini_summary = (
+            f"{action} {full_cts}x {spec['full']} (risk ${emini_risk:,.0f}, margin ${emini_margin:,.0f}) · "
+            f"E~{fut_entry:,.0f} SL~{fut_stop:,.0f} T~{fut_target:,.0f} ({rr:.1f}x)"
+        )
+    else:
+        emini_risk = 0.0
+        emini_margin = 0.0
+        emini_summary = (
+            f"0x {spec['full']} (1x E-Mini stop risk ${risk_per_full:,.0f} > 1R=${risk_usd:,.0f} -> "
+            f"use {spec['micro']} or EU Option Spread)"
+        )
+
     return {
         "supported": True,
         "micro_symbol": spec["micro"],
         "full_symbol": spec["full"],
+        "ratio": ratio,
         "contract_name": spec["name"],
         "action": action,
         "fut_entry": round(fut_entry, 1),
@@ -126,9 +151,20 @@ def build_futures_proposal(
         "stop_pts": round(stop_pts, 1),
         "risk_per_micro_usd": round(risk_per_micro, 0),
         "reward_per_micro_usd": round(reward_per_micro, 0),
+        "risk_per_full_usd": round(risk_per_full, 0),
+        "reward_per_full_usd": round(reward_per_full, 0),
         "notional_per_micro_usd": round(notional_1, 0),
         "margin_per_micro_usd": margin_1,
+        "margin_per_full_usd": full_margin,
+        "full_pt_val": full_pt_val,
         "micro_contracts": micros,
+        "full_contracts": full_cts,
+        "rem_micros": rem_micros,
+        "fits_full_emini": fits_full_emini,
+        "emini_risk_usd": round(emini_risk, 0),
+        "emini_margin_usd": round(emini_margin, 0),
+        "emini_summary": emini_summary,
+        "primary_future_instrument": primary_future_instrument,
         "rr": round(rr, 2),
         "actual_risk_usd": round(actual_risk, 0),
         "actual_margin_usd": round(actual_margin, 0),
@@ -375,10 +411,201 @@ def build_jdb_original_proposal(
     }
 
 
+def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float) -> dict[str, Any]:
+    """
+    Evaluate all available JDB execution instruments for a setup
+    (CME Full E-Mini, CME Micro, EU Vertical Option Spread, Original JDB Cake+Cherry, Linear Shares)
+    and recommend the single most capital- & R/R-efficient vehicle.
+    """
+    fp = item.get("futures_proposal") or {}
+    sp = item.get("option_spread") or {}
+    orig = item.get("jdb_original_proposal") or {}
+
+    candidates: list[dict[str, Any]] = []
+
+    # 1. CME Full E-Mini (ES / NQ / RTY / YM / GC) — best fee/slippage efficiency when >=1x fits 1R
+    if fp.get("supported") and fp.get("fits_full_emini"):
+        full_cts = int(fp.get("full_contracts", 1))
+        risk_u = float(fp.get("emini_risk_usd") or fp.get("actual_risk_usd") or default_1r_usd)
+        bp_u = float(fp.get("emini_margin_usd") or fp.get("actual_margin_usd") or 1.0)
+        rr = float(fp.get("rr", 0.0) or 0.0)
+        max_prof = round(risk_u * rr, 2)
+        roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
+        # High score: zero theta drag, 10x lower commissions than micros, exact linear >= 5x R/R
+        score = (100.0 if rr >= 5.0 else 65.0) + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.05 + 18.0
+        candidates.append(
+            {
+                "instrument": "cme_emini_future",
+                "label": f"CME E-Mini {fp['full_symbol']} ({full_cts}x)",
+                "qty": full_cts,
+                "bp_usd": round(bp_u, 2),
+                "risk_usd": round(risk_u, 2),
+                "max_profit_usd": max_prof,
+                "rr": round(rr, 2),
+                "roi_on_bp_pct": roi_bp,
+                "fits_1r": True,
+                "score": round(score, 2),
+                "summary": fp["emini_summary"],
+                "reason": f"Full E-Mini {fp['full_symbol']} saves 10x micro fees · {rr:.1f}x linear R/R · +{roi_bp:.0f}% on margin",
+            }
+        )
+
+    # 2. CME Micro Future (MES / MNQ / M2K / MYM / MGC) — zero theta/skew drag when 1..9x fits 1R
+    if fp.get("supported") and fp.get("fits_1r"):
+        micros = int(fp.get("micro_contracts", 1))
+        risk_u = float(fp.get("actual_risk_usd") or default_1r_usd)
+        bp_u = float(fp.get("actual_margin_usd") or 1.0)
+        rr = float(fp.get("rr", 0.0) or 0.0)
+        max_prof = round(risk_u * rr, 2)
+        roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
+        score = (100.0 if rr >= 5.0 else 65.0) + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.05 + 12.0
+        candidates.append(
+            {
+                "instrument": "cme_micro_future",
+                "label": f"CME Micro {fp['micro_symbol']} ({micros}x)",
+                "qty": micros,
+                "bp_usd": round(bp_u, 2),
+                "risk_usd": round(risk_u, 2),
+                "max_profit_usd": max_prof,
+                "rr": round(rr, 2),
+                "roi_on_bp_pct": roi_bp,
+                "fits_1r": True,
+                "score": round(score, 2),
+                "summary": fp["summary"],
+                "reason": f"Zero theta/skew drag · {rr:.1f}x linear R/R · +{roi_bp:.0f}% on margin",
+            }
+        )
+
+    # 3. EU Defined-Risk Vertical Option Spread (always EU-tradable, zero gap/margin-call risk)
+    if sp:
+        qty = max(1, int(sp.get("contracts_for_1R", 0) or 1))
+        fits_sp = bool(sp.get("contracts_for_1R", 0) >= 1)
+        risk_u = float(sp.get("total_max_risk_usd", default_1r_usd))
+        rr = float(sp.get("est_spread_rr", 0.0) or 0.0)
+        max_prof = round(float(sp.get("total_max_profit_usd") or (risk_u * rr)), 2)
+        roi_bp = round((max_prof / risk_u) * 100.0, 1) if risk_u > 0 else 0.0
+        score = (
+            (92.0 if (fits_sp and rr >= 4.0) else (72.0 if fits_sp else 40.0))
+            + min(rr, 15.0) * 2.8
+            + min(roi_bp, 600.0) * 0.04
+            + (8.0 if fits_sp else 0.0)
+        )
+        candidates.append(
+            {
+                "instrument": "option_spread",
+                "label": f"EU {sp.get('spread_name', 'Option Spread')} ({qty}x)",
+                "qty": qty,
+                "bp_usd": round(risk_u, 2),
+                "risk_usd": round(risk_u, 2),
+                "max_profit_usd": max_prof,
+                "rr": round(rr, 2),
+                "roi_on_bp_pct": roi_bp,
+                "fits_1r": fits_sp,
+                "score": round(score, 2),
+                "summary": f"{sp.get('legs_label', '—')} (R/R {rr}x, {sp.get('sizing_note', '')})",
+                "reason": f"Defined-risk EU spread · {rr:.1f}x R/R · +{roi_bp:.0f}% on debit (no gap risk)",
+            }
+        )
+
+    # 4. Original JDB (2/3 Cake Shares + 1/3 K1/K2/K3 Ladder) or 100% Linear Shares
+    if orig:
+        if orig.get("passes_5x_staged"):
+            risk_u = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
+            bp_u = round(float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
+            rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
+            max_prof = round(risk_u * rr, 2)
+            roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
+            score = 96.0 + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.04
+            candidates.append(
+                {
+                    "instrument": "jdb_original",
+                    "label": f"JDB Original Cake+Cherry ({orig.get('cake_shares', 1)} sh)",
+                    "qty": max(1, int(orig.get("cake_shares", 1))),
+                    "bp_usd": bp_u,
+                    "risk_usd": risk_u,
+                    "max_profit_usd": max_prof,
+                    "rr": round(rr, 2),
+                    "roi_on_bp_pct": roi_bp,
+                    "fits_1r": True,
+                    "score": round(score, 2),
+                    "summary": orig.get("summary", "—"),
+                    "reason": f"Staged {rr:.1f}x R/R + uncapped K1/K2/K3 tail convexity ({orig.get('tail_rr_plus20pct', rr)}x tail)",
+                }
+            )
+        elif orig.get("recommended_vehicle") == "linear_only":
+            risk_u = float(orig.get("full_linear_risk_usd", default_1r_usd))
+            bp_u = float(orig.get("full_linear_notional_usd", default_1r_usd))
+            rr = float(orig.get("linear_rr", 0.0) or 0.0)
+            max_prof = round(risk_u * rr, 2)
+            roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
+            score = 82.0 + min(rr, 15.0) * 2.5 + min(roi_bp, 600.0) * 0.03
+            candidates.append(
+                {
+                    "instrument": "linear_shares",
+                    "label": f"100% Linear Shares ({orig.get('full_linear_shares', 1)} sh)",
+                    "qty": max(1, int(orig.get("full_linear_shares", 1))),
+                    "bp_usd": round(bp_u, 2),
+                    "risk_usd": round(risk_u, 2),
+                    "max_profit_usd": max_prof,
+                    "rr": round(rr, 2),
+                    "roi_on_bp_pct": roi_bp,
+                    "fits_1r": True,
+                    "score": round(score, 2),
+                    "summary": orig.get("summary", "—"),
+                    "reason": f"Pure linear {rr:.1f}x R/R (option ladder overpriced)",
+                }
+            )
+
+    if not candidates:
+        return {
+            "best_instrument": "option_spread",
+            "best_label": "EU Option Spread",
+            "qty": 1,
+            "bp_usd": round(default_1r_usd, 2),
+            "risk_usd": round(default_1r_usd, 2),
+            "max_profit_usd": 0.0,
+            "rr": 0.0,
+            "roi_on_bp_pct": 0.0,
+            "reason": "Default defined-risk spread",
+            "summary": "—",
+            "alternatives": [],
+        }
+
+    candidates.sort(key=lambda c: (-c["score"], -c["rr"], -c["roi_on_bp_pct"]))
+    best = candidates[0]
+    return {
+        "best_instrument": best["instrument"],
+        "best_label": best["label"],
+        "qty": best["qty"],
+        "bp_usd": best["bp_usd"],
+        "risk_usd": best["risk_usd"],
+        "max_profit_usd": best["max_profit_usd"],
+        "rr": best["rr"],
+        "roi_on_bp_pct": best["roi_on_bp_pct"],
+        "reason": best["reason"],
+        "summary": best["summary"],
+        "alternatives": [
+            {
+                "instrument": c["instrument"],
+                "label": c["label"],
+                "rr": c["rr"],
+                "roi_on_bp_pct": c["roi_on_bp_pct"],
+                "bp_usd": c["bp_usd"],
+                "risk_usd": c["risk_usd"],
+            }
+            for c in candidates
+        ],
+    }
+
+
 def format_execution_cell(
-    item: dict[str, Any], mode: Literal["options", "mes", "both", "jdb_original"]
+    item: dict[str, Any], mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"]
 ) -> tuple[str, str]:
-    """Return (instrument_col, sizing_col) formatted cleanly for options, mes, both, or jdb_original."""
+    """Return (instrument_col, sizing_col) formatted cleanly for auto, options, mes, emini, both, or jdb_original."""
+    if mode == "auto":
+        best = select_most_efficient_instrument(item, default_1r_usd=float(item.get("option_spread", {}).get("total_max_risk_usd", 500.0) or 500.0))
+        return f"**BEST: `{best['best_label']}`**", f"{best['summary']} · *{best['reason']}*"
+
     if mode == "jdb_original":
         orig = item.get("jdb_original_proposal", {})
         if not orig:
@@ -410,15 +637,26 @@ def format_execution_cell(
     if mode == "options":
         return f"`{sp_legs}`", sp_meta
 
+    if mode == "emini":
+        if fp.get("supported"):
+            if fp.get("fits_full_emini"):
+                return f"**CME `{fp['full_symbol']}`** (`{fp['action']}`)", fp["emini_summary"]
+            if fp.get("fits_1r"):
+                return f"`{fp['full_symbol']}` *(>1R -> `{fp['micro_symbol']}`)*", f"{fp['emini_summary']} · Micro: {fp['summary']}"
+            return f"`{fp['full_symbol']}` *(>1R -> Opts)*", f"{fp['emini_summary']} · Fallback: `{sp_legs}` ({sp_meta})"
+        return f"Opts fallback: `{sp_legs}`", f"No CME E-Mini -> {sp_meta}"
+
     if mode == "mes":
         if fp.get("supported"):
             if fp.get("fits_1r"):
-                return f"**CME `{fp['micro_symbol']}`** (`{fp['action']}`)", f"{fp['summary']} · *{fp['cake_cherry_note']}*"
+                sym_tag = fp["full_symbol"] if fp.get("fits_full_emini") else fp["micro_symbol"]
+                return f"**CME `{sym_tag}`** (`{fp['action']}`)", f"{fp['summary']} · *{fp['cake_cherry_note']}*"
             return f"`{fp['micro_symbol']}` *(>1R -> Opts)*", f"{fp['summary']} · Fallback: `{sp_legs}` ({sp_meta})"
         return f"Opts fallback: `{sp_legs}`", f"No CME Micro -> {sp_meta}"
 
     # mode == "both"
     if fp.get("supported"):
-        fut_str = f"**`{fp['micro_symbol']}`:** {fp['summary']}"
-        return f"`{sp_legs}` / CME `{fp['micro_symbol']}`", f"Opts: {sp_meta} <br> Fut: {fut_str}"
+        sym_tag = f"{fp['full_symbol']}/{fp['micro_symbol']}"
+        fut_str = f"**`{sym_tag}`:** {fp['summary']}"
+        return f"`{sp_legs}` / CME `{sym_tag}`", f"Opts: {sp_meta} <br> Fut: {fut_str}"
     return f"`{sp_legs}` *(Opts only)*", sp_meta

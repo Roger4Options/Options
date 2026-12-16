@@ -19,6 +19,7 @@ from options_lab.app.journal import (
     compute_directional_exposure,
     compute_portfolio_analytics,
     compute_signal_max_return,
+    compute_signal_simulated_pnl,
     export_positions_csv,
 )
 from options_lab.app.scheduler import (
@@ -585,6 +586,53 @@ class TestSignalApp(unittest.TestCase):
         self.assertEqual(sp_mr["max_return_usd"], 2500.0)
         self.assertEqual(sp_mr["max_r"], 5.0)
         self.assertEqual(sp_mr["return_on_bp_pct"], 500.0)
+        self.assertTrue(sp_mr["label"].startswith("+500.0%"))
+
+        # 1b. Simulated PnL if entered at strategy trigger (JDB short moved in favor + TimeFlies inside tent)
+        sim_jdb = compute_signal_simulated_pnl(
+            {
+                "sleeve": "jdb",
+                "symbol": "IWM",
+                "direction": "short",
+                "trigger_price": 280.0,
+                "last_price": 270.0,
+                "stop_price": 289.3,
+                "k1_price": 260.0,
+                "target_price": 220.0,
+                "payload": {
+                    "recommended_instrument": "cme_micro_future",
+                    "recommended_qty": 1,
+                    "recommended_bp_usd": 900.0,
+                    "recommended_risk_usd": 465.0,
+                },
+            }
+        )
+        self.assertTrue(sim_jdb["available"])
+        self.assertEqual(sim_jdb["sim_pnl_usd"], 500.0)
+        self.assertGreater(sim_jdb["sim_return_pct"], 50.0)
+        self.assertEqual(sim_jdb["viz"]["kind"], "jdb_payoff_track")
+        self.assertTrue(sim_jdb["viz"]["in_profit"])
+
+        sim_tf = compute_signal_simulated_pnl(
+            {
+                "sleeve": "timeflies",
+                "symbol": "XSP",
+                "direction": "neutral",
+                "trigger_price": 600.0,
+                "last_price": 601.0,
+                "stop_price": 580.0,
+                "target_price": 620.0,
+                "payload": {
+                    "recommended_instrument": "option_5leg",
+                    "recommended_bp_usd": 620.0,
+                    "recommended_risk_usd": 111.6,
+                    "profit_target_usd": 62.0,
+                },
+            }
+        )
+        self.assertTrue(sim_tf["available"])
+        self.assertEqual(sim_tf["viz"]["kind"], "timeflies_tent")
+        self.assertTrue(sim_tf["viz"]["inside_tent"])
 
         # 2. Live unrealized PnL across option_spread (BS est), option_5leg (tent est), and cme_micro_future (exact)
         with tempfile.TemporaryDirectory() as tmp:
@@ -611,8 +659,130 @@ class TestSignalApp(unittest.TestCase):
             self.assertGreater(jrn["open_marks"][p_tf.id]["unrealized_pnl_usd"], 0.0)
             self.assertTrue(jrn["open_marks"][p_tf.id]["is_estimate"])
             self.assertIsNotNone(jrn["total_unrealized_pnl_usd"])
+            self.assertIsNotNone(jrn["total_unrealized_pct"])
             self.assertIsNotNone(jrn["total_unrealized_r"])
             self.assertTrue(jrn["has_estimated_marks"])
+
+    def test_monthly_dominant_ma_priority_over_weekly(self) -> None:
+        # When both M and W exist for the same (ticker, direction), M must take priority over W
+        from unittest.mock import patch
+        from options_lab.app.signal_engine import sync_armed_setups
+
+        fake_jdb = {
+            "macro_regime": {
+                "regime_verdict": "BULL",
+                "pct_above_weekly_ema20": 60.0,
+                "pct_above_weekly_ma200": 70.0,
+                "semis_below_weekly_ema20": "1/6",
+            },
+            "tier1_actionable_picks": [
+                {
+                    "ticker": "TLT", "category": "Bonds_Commodities_FX", "timeframe": "W",
+                    "component": "C1_MA_BREAK_LONG", "direction": "long", "score": 90,
+                    "signal_date": "2026-12-11", "signal_entry": 81.79, "last_close": 82.26,
+                    "stop": 78.0, "target": 105.0, "live_rr_at_close": 6.0, "pct_from_entry": 0.5,
+                },
+                {
+                    "ticker": "QQQ", "category": "US_Indices", "timeframe": "W",
+                    "component": "C1_MA_BREAK_SHORT", "direction": "short", "score": 95,
+                    "signal_date": "2026-12-11", "signal_entry": 600.0, "last_close": 598.0,
+                    "stop": 620.0, "target": 480.0, "live_rr_at_close": 6.0, "pct_from_entry": -0.3,
+                },
+                {
+                    "ticker": "QQQ", "category": "US_Indices", "timeframe": "M",
+                    "component": "C1_MA_BREAK_SHORT", "direction": "short", "score": 80,
+                    "signal_date": "2026-11-30", "signal_entry": 605.0, "last_close": 598.0,
+                    "stop": 630.0, "target": 470.0, "live_rr_at_close": 5.4, "pct_from_entry": -1.1,
+                },
+            ],
+            "tier2_armed_limit_picks": [],
+            "possible_setups_now": [
+                {
+                    "ticker": "TLT", "category": "Bonds_Commodities_FX", "timeframe": "M",
+                    "setup_type": "C1_MA_BREAK_LONG", "direction": "long", "status": "APPROACHING_C1_LONG",
+                    "last_close": 82.26, "trigger_level": 84.50, "distance_pct": 2.7,
+                    "stop": 78.0, "target": 115.0, "est_rr": 5.0,
+                    "why_possible": "Approaching Monthly EMA20", "what_to_wait_for": "Monthly close > 84.50",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            db = SignalDB(Path(tmp) / "signals.db")
+            pfile = Path(tmp) / "positions.json"
+            with (
+                patch("options_lab.app.signal_engine.fetch_watchlist_bars", return_value=({}, {})),
+                patch("options_lab.app.signal_engine.run_advisor", return_value=fake_jdb),
+                patch("options_lab.app.signal_engine.get_cached_earnings_date", return_value=None),
+            ):
+                sync_armed_setups(
+                    db,
+                    "jdb_original_100k",
+                    ROOT / "config" / "profiles.json",
+                    ROOT / "data" / "cache",
+                    pfile,
+                    refresh_cache=False,
+                )
+            sigs = db.list_signals("jdb_original_100k")
+            tlt_sigs = [s for s in sigs if s["symbol"] == "TLT"]
+            qqq_sigs = [s for s in sigs if s["symbol"] == "QQQ"]
+            # TLT: Monthly Possible (84.50) must outrank Weekly Tier 1 (81.79)
+            self.assertEqual(len(tlt_sigs), 1)
+            self.assertEqual(tlt_sigs[0]["timeframe"], "M")
+            self.assertEqual(tlt_sigs[0]["trigger_price"], 84.50)
+            # QQQ: Monthly Tier 1 (score 80) must outrank Weekly Tier 1 (score 95)
+            self.assertEqual(len(qqq_sigs), 1)
+            self.assertEqual(qqq_sigs[0]["timeframe"], "M")
+            self.assertIn("Monthly Dominant MA priority", qqq_sigs[0]["wait_note"])
+
+    def test_cme_emini_support_and_auto_most_efficient_selector(self) -> None:
+        from types import SimpleNamespace
+        from options_lab.core.instruments import (
+            build_futures_proposal,
+            build_vertical_spread_proposal,
+            select_most_efficient_instrument,
+        )
+
+        acfg = SimpleNamespace(futures_max_margin_pct=0.30, spread_maturity_years=0.5, spread_half_spread_pct=0.05, risk_free_rate=0.04)
+
+        # 1. Large account ($500k, 1R=$10k) on SPY -> fits Full E-Mini ES (1x) -> Auto picks cme_emini_future!
+        fp_large = build_futures_proposal("SPY", "short", 600.0, 615.0, 500.0, account_size=500_000.0, risk_usd=10_000.0, acfg=acfg)
+        sp_large = build_vertical_spread_proposal("short", 600.0, 500.0, 0.22, risk_usd=10_000.0, acfg=acfg)
+        self.assertTrue(fp_large["fits_full_emini"])
+        self.assertGreaterEqual(fp_large["full_contracts"], 1)
+        best_large = select_most_efficient_instrument({"futures_proposal": fp_large, "option_spread": sp_large}, default_1r_usd=10_000.0)
+        self.assertEqual(best_large["best_instrument"], "cme_emini_future")
+        self.assertIn("ES", best_large["best_label"])
+
+        # 2. Small account ($15k, 1R=$300) on SPY -> 1x MES stop risk ($750) > $300 -> Auto picks option_spread!
+        fp_small = build_futures_proposal("SPY", "short", 600.0, 615.0, 500.0, account_size=15_000.0, risk_usd=300.0, acfg=acfg)
+        sp_small = build_vertical_spread_proposal("short", 600.0, 500.0, 0.22, risk_usd=300.0, acfg=acfg)
+        self.assertFalse(fp_small["fits_1r"])
+        best_small = select_most_efficient_instrument({"futures_proposal": fp_small, "option_spread": sp_small}, default_1r_usd=300.0)
+        self.assertEqual(best_small["best_instrument"], "option_spread")
+
+        # 3. Exact live unrealized PnL & Max Return for cme_emini_future (1x ES short 600 -> 590 = +100 pts * $50 = +$5,000)
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "p.json"
+            p_es = add_position(
+                pfile, sleeve="jdb", symbol="SPY", category="US_Indices", instrument="cme_emini_future",
+                direction="short", qty=1, buying_power_usd=15_000.0, risk_usd=7_500.0, entry_price=600.0,
+            )
+            quotes = {"SPY": LiveQuote("SPY", 590.0, 595.0, 589.0, 600.0, -1.67, "REGULAR", "2026-12-14T16:00:00+00:00")}
+            jrn = compute_portfolio_analytics(load_positions(pfile), quotes, initial_capital=500_000.0)
+            self.assertEqual(jrn["open_marks"][p_es.id]["unrealized_pnl_usd"], 5000.0)
+            self.assertIn("ES", jrn["open_marks"][p_es.id]["mark_note"])
+
+        mr_es = compute_signal_max_return(
+            {
+                "sleeve": "jdb", "symbol": "SPY", "direction": "short",
+                "trigger_price": 600.0, "stop_price": 615.0, "target_price": 500.0,
+                "payload": {"recommended_instrument": "cme_emini_future", "recommended_qty": 1, "recommended_bp_usd": 15_000.0, "recommended_risk_usd": 7_500.0},
+            },
+            account_usd=500_000.0,
+        )
+        # 1x ES short 600 -> 500 = 1000 pts * $50 = $50,000 max return
+        self.assertEqual(mr_es["max_return_usd"], 50_000.0)
+        self.assertEqual(mr_es["return_on_acct_pct"], 10.0)
 
 
 if __name__ == "__main__":

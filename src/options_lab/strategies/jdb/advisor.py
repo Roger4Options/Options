@@ -768,7 +768,8 @@ def scan_possible_setups_now(
                             rvol_val=rvol,
                         )
 
-    # Sort: closest trigger / highest R/R first, prioritizing non-deferred forming setups cleanly
+    # keep M as the authoritative setup and note W as lower-timeframe confluence.
+    # Monthly (M) Dominant MA priority: if both M and W exist for the same (ticker, direction),
     status_priority = {
         "DEVELOPING_C1_LONG": 0,
         "NEAR_LOWER_BB_LONG": 1,
@@ -777,8 +778,39 @@ def scan_possible_setups_now(
         "DEFERRED_BY_SECTOR_CAP": 4,
         "NEAR_RR_ARMED_C2": 5,
     }
-    possible.sort(key=lambda x: (status_priority.get(x["status"], 9), abs(x["distance_pct"]), -x["est_rr"], x["ticker"]))
-    return possible
+    possible.sort(
+        key=lambda x: (
+            0 if x["timeframe"] == "M" else 1,
+            status_priority.get(x["status"], 9),
+            abs(x["distance_pct"]),
+            -x["est_rr"],
+            x["ticker"],
+        )
+    )
+    deduped_possible: list[dict[str, Any]] = []
+    by_sd: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in possible:
+        sd = (item["ticker"].upper(), item["direction"])
+        if sd in by_sd:
+            existing = by_sd[sd]
+            if existing["timeframe"] == "M" and item["timeframe"] == "W":
+                note_tag = f" [Monthly Dominant MA priority; W {item['status']} @ {item['trigger_level']} is confluence]"
+                if note_tag not in existing["why_possible"]:
+                    existing["why_possible"] += note_tag
+            continue
+        by_sd[sd] = item
+        deduped_possible.append(item)
+
+    deduped_possible.sort(
+        key=lambda x: (
+            status_priority.get(x["status"], 9),
+            0 if x["timeframe"] == "M" else 1,
+            abs(x["distance_pct"]),
+            -x["est_rr"],
+            x["ticker"],
+        )
+    )
+    return deduped_possible
 
 
 def apply_sector_cap_selection(
