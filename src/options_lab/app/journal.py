@@ -205,16 +205,25 @@ def compute_signal_simulated_pnl(
             "inside_tent": lo_be <= live_px <= hi_be,
         }
     else:
-        # Map Stop -> 0%, Entry -> entry_pos, K1 -> k1_pos, Target -> 100% along trade direction
+        # Piecewise visual track: 0%..18% = Risk zone (SL -> Entry), 18%..100% = Reward zone (Entry -> Target)
+        # Prevents high-R/R (1:10+) setups from squishing the SL -> Entry zone into an unreadable sliver.
         sign = 1.0 if direction == "long" else -1.0
-        # Directed distance from stop to target
-        tot_span = sign * (target_px - stop_px) if (stop_px > 0 and target_px > 0) else 0.0
-        if tot_span > 1e-6:
-            entry_pos = max(5.0, min(50.0, (sign * (entry_px - stop_px) / tot_span) * 100.0))
-            live_pos = max(0.0, min(100.0, (sign * (live_px - stop_px) / tot_span) * 100.0))
-            k1_pos = max(entry_pos, min(95.0, (sign * (k1_px - stop_px) / tot_span) * 100.0)) if k1_px > 0 else None
+        risk_span = sign * (entry_px - stop_px) if stop_px > 0 else 0.0
+        reward_span = sign * (target_px - entry_px) if target_px > 0 else 0.0
+        entry_pos = 18.0
+        if risk_span > 1e-6 and reward_span > 1e-6:
+            delta_live = sign * (live_px - entry_px)
+            if delta_live <= 0:
+                live_pos = max(0.0, entry_pos + (delta_live / risk_span) * entry_pos)
+            else:
+                live_pos = min(100.0, entry_pos + (delta_live / reward_span) * (100.0 - entry_pos))
+            if k1_px > 0:
+                delta_k1 = sign * (k1_px - entry_px)
+                k1_pos = max(entry_pos, min(95.0, entry_pos + (delta_k1 / reward_span) * (100.0 - entry_pos)))
+            else:
+                k1_pos = None
         else:
-            entry_pos, live_pos, k1_pos = 20.0, 20.0, None
+            live_pos, k1_pos = entry_pos, None
         viz = {
             "kind": "jdb_payoff_track",
             "stop_pos_pct": 0.0,
@@ -227,8 +236,9 @@ def compute_signal_simulated_pnl(
 
     if sim_pnl is not None:
         pct_s = f"{sim_pct:+.1f}% on BP" if sim_pct is not None else ""
+        usd_s = f"+${sim_pnl:,.0f}" if sim_pnl >= 0 else f"-${abs(sim_pnl):,.0f}"
         r_s = f" · {sim_r:+.2f}R" if sim_r is not None else ""
-        lbl = f"{pct_s} (${sim_pnl:+,.0f}{r_s})".strip()
+        lbl = f"{pct_s} ({usd_s}{r_s})".strip()
     else:
         lbl = "—"
 

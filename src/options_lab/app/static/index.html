@@ -10,6 +10,7 @@
       --bg-elevated: #101114;
       --panel: #141518;
       --panel-2: #1b1d22;
+      --panel-3: #20232a;
       --panel-hover: #23262d;
       --border: #282b33;
       --border-strong: #343842;
@@ -31,7 +32,7 @@
       --amber-bg: rgba(245, 158, 11, 0.11);
       --amber-border: rgba(245, 158, 11, 0.36);
 
-      --red: #ef4444;
+      --red: #f87171;
       --red-bg: rgba(239, 68, 68, 0.11);
       --red-border: rgba(239, 68, 68, 0.36);
 
@@ -564,62 +565,255 @@
     .b-filled { background: var(--purple-bg); color: #d8b4fe; border: 1px solid var(--purple-border); }
     .b-neutral { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
 
-    /* ── Action Queue Cards (2-Col Spacious Grid) ────────────────────────── */
-    .cards {
+    /* ── Action Desk: Master–Detail Split Workspace ─────────────────────── */
+    .split-desk {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+      grid-template-columns: minmax(320px, 42%) minmax(0, 58%);
       gap: 16px;
+      align-items: start;
     }
-    @media (max-width: 600px) { .cards { grid-template-columns: 1fr; } }
+    @media (max-width: 960px) {
+      .split-desk { grid-template-columns: 1fr; }
+    }
 
-    .card {
+    .queue-pane {
       background: var(--panel);
       border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .queue-pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 14px;
+      background: var(--panel-2);
+      border-bottom: 1px solid var(--border);
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .kbd-hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--dim);
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .kbd-hint kbd {
+      display: inline-block;
+      padding: 1px 4px;
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 9.5px;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      line-height: 1.2;
+    }
+
+    .queue-group-hdr {
+      padding: 6px 14px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 210px);
+      overflow-y: auto;
+    }
+    @media (max-width: 960px) {
+      .queue-list { max-height: 360px; }
+    }
+
+    .q-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      align-items: center;
+      padding: 10px 14px 10px 12px;
+      border-bottom: 1px solid var(--border);
+      border-left: 3px solid transparent;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .q-row:last-child { border-bottom: none; }
+    .q-row.entry { border-left-color: rgba(34, 197, 94, 0.42); }
+    .q-row.approaching { border-left-color: rgba(245, 158, 11, 0.42); }
+    .q-row:hover { background: rgba(255, 255, 255, 0.028); }
+    .q-row.selected {
+      background: var(--panel-3);
+      border-left-color: var(--accent-bone);
+    }
+    .q-row.selected.entry {
+      border-left-color: var(--green);
+    }
+
+    .q-left {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .q-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .q-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1.5px 6px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      line-height: 1.35;
+      flex-shrink: 0;
+    }
+    .q-pill.entry {
+      background: var(--green-bg);
+      color: #4ade80;
+      border: 1px solid var(--green-border);
+    }
+    .q-pill.appr {
+      background: var(--amber-bg);
+      color: #fbbf24;
+      border: 1px solid var(--amber-border);
+    }
+    .q-sym {
+      font-size: 14.5px;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      color: #fff;
+    }
+    .q-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .q-flags {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .q-flag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 700;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .q-flag.warn { background: var(--amber-bg); color: #fbbf24; border: 1px solid var(--amber-border); }
+    .q-flag.risk { background: var(--red-bg); color: #f87171; border: 1px solid var(--red-border); }
+    .q-flag.veh { background: var(--brass-bg); color: #f59e0b; border: 1px solid var(--brass-border); }
+
+    .q-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .q-price-line {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .q-dist {
+      font-size: 11px;
+      font-weight: 600;
+      margin-left: 5px;
+    }
+    .q-ret-line {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* ── Right Pane: Selected Trade Inspector ────────────────────────────── */
+    .inspector-pane {
+      position: sticky;
+      top: 72px;
+      align-self: start;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 2px solid var(--border-strong);
       border-radius: var(--radius-lg);
       padding: 18px 20px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      transition: border-color 0.14s ease;
+      gap: 14px;
     }
-    .card:hover { border-color: var(--border-strong); }
-    .card.entry {
-      border-color: var(--green-border);
-      border-left: 3px solid var(--green);
-    }
-    .card.approaching {
-      border-color: var(--amber-border);
-      border-left: 3px solid var(--amber);
+    .inspector-pane.entry { border-top-color: var(--green); }
+    .inspector-pane.approaching { border-top-color: var(--amber); }
+    @media (max-width: 960px) {
+      .inspector-pane { position: static; }
     }
 
-    .card-head {
+    .insp-head {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
       gap: 10px;
     }
-    .card-id {
+    .insp-id {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px 8px;
     }
     .sym {
-      font-size: 20px;
+      font-size: 22px;
       font-weight: 800;
       letter-spacing: -0.02em;
       color: #fff;
+      line-height: 1.1;
     }
 
     .levels {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
+      gap: 10px;
       background: var(--panel-2);
       border: 1px solid var(--border);
-      padding: 10px 12px;
+      padding: 12px 14px;
       border-radius: 8px;
-      font-size: 12.5px;
+      font-size: 16px;
+    }
+    .levels > div b { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+    @media (max-width: 560px) {
+      .levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .levels > div span {
       display: block;
@@ -634,16 +828,19 @@
 
     .highlight-row {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 600px) {
+      .highlight-row { grid-template-columns: 1fr; }
     }
     .hl-pill {
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
       border-radius: 8px;
-      padding: 8px 11px;
-      font-size: 11.5px;
+      padding: 9px 12px;
+      font-size: 12px;
     }
     .hl-pill.return {
       background: rgba(34, 197, 94, 0.08);
@@ -665,7 +862,7 @@
       background: var(--bg-elevated);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 9px 11px;
+      padding: 10px 12px;
       cursor: pointer;
       transition: border-color 0.14s ease, background 0.14s ease;
     }
@@ -674,11 +871,29 @@
       background: #13151a;
     }
 
+    .ticket-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .ticket-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ticket-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
     .ticket {
       font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
       font-size: 11.5px;
       background: var(--bg-elevated);
-      padding: 9px 11px;
+      padding: 10px 12px;
       border-radius: 7px;
       border: 1px solid var(--border);
       color: var(--text-secondary);
@@ -686,19 +901,19 @@
       line-height: 1.5;
     }
     .card-wait {
-      font-size: 11.5px;
+      font-size: 12px;
       color: var(--muted);
-      line-height: 1.4;
+      line-height: 1.45;
     }
-    .card-actions {
+    .insp-actions {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      padding-top: 8px;
+      padding-top: 12px;
       border-top: 1px solid var(--border);
-      margin-top: auto;
     }
-    .card-actions .danger { margin-left: auto; }
+    .insp-actions .danger { margin-left: auto; }
 
     .empty-state {
       background: var(--panel);
@@ -1106,7 +1321,21 @@
         <span class="muted" id="armedSummaryHint"></span>
       </div>
 
-      <div class="cards" id="actionCards"></div>
+      <div id="actionEmptyHost"></div>
+
+      <div class="split-desk" id="actionSplitDesk" style="display:none;">
+        <div class="queue-pane">
+          <div class="queue-pane-head">
+            <span>Setup / Triage</span>
+            <span style="display:inline-flex;align-items:center;gap:8px;">
+              <span>Price &middot; Max / Sim</span>
+              <span class="kbd-hint" title="Use Up/Down arrow keys to navigate queue"><kbd>&uarr;</kbd><kbd>&darr;</kbd></span>
+            </span>
+          </div>
+          <div class="queue-list" id="actionQueueList" role="listbox" aria-label="Action Queue"></div>
+        </div>
+        <aside class="inspector-pane" id="actionInspector" aria-live="polite"></aside>
+      </div>
 
       <!-- Compact Open Positions & Net Beta Exposure Snapshot -->
       <div class="quick-risk-card" id="quickRiskCard">
@@ -1360,6 +1589,9 @@
   let fillSignalKey = null;
   let vizSignalKey = null;
   let vizChartContext = null;
+  let selectedActionKey = null;
+  let currentActionQueue = [];
+  let lastArmedCount = 0;
 
   const TAB_STORAGE_KEY = "options_lab_active_tab";
   const VALID_TABS = ["action", "radar", "positions", "feed"];
@@ -1371,7 +1603,35 @@
     return "action";
   })();
 
-  const fmtUsd = (n) => "$" + Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const fmtUsd = (n) => {
+    const v = Number(n || 0);
+    const absStr = Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    return v < 0 ? `-$${absStr}` : `$${absStr}`;
+  };
+  const humanTf = (tf) => {
+    const s = shortTf(tf);
+    return s === "M" ? "Monthly" : (s === "W" ? "Weekly" : (s === "D" ? "Daily" : s));
+  };
+  const humanTier = (t) => ({
+    TIER1: "Tier 1",
+    TIER2: "Tier 2 · 50% Limit",
+    POSSIBLE: "Possible",
+    TIMEFLIES: "TimeFlies",
+  }[t] || t);
+  const humanSetup = (code) => ({
+    C1_MA_BREAK_LONG: "Dominant MA Breakout",
+    C1_MA_BREAK_SHORT: "Dominant MA Breakdown",
+    C2_FIB50_SHORT: "50% Fib Retracement",
+    C3_BB_BULL_LONG: "Bollinger Pullback",
+    C3_BB_BEAR_SHORT: "Bollinger Rejection",
+    C4_RSI_DIV_SHORT: "RSI Divergence",
+    TIMEFLIES_5LEG: "TimeFlies 5-Leg",
+  }[code] || String(code || "").replace(/_/g, " "));
+  const formatTicketHtml = (raw) => {
+    const parts = String(raw || "—").split(/\s*\|\|\s*|\s+\|\s+/).filter(Boolean);
+    if (parts.length <= 1) return parts[0] || "—";
+    return parts.map(p => `<div style="padding:2px 0;">${p}</div>`).join("");
+  };
   const badgeClass = (st) => ({
     ENTRY_SIGNAL: "b-entry", APPROACHING: "b-approach", ARMED: "b-armed",
     INVALIDATED: "b-invalid", FILLED: "b-filled", DISMISSED: "b-invalid",
@@ -1405,7 +1665,24 @@
     document.querySelectorAll(".modal-backdrop.open").forEach(m => m.classList.remove("open"));
   }
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeAllModals();
+    if (e.key === "Escape") {
+      closeAllModals();
+      return;
+    }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && activeTab === "action" && currentActionQueue.length > 0) {
+      if (document.querySelector(".modal-backdrop.open")) return;
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || (document.activeElement && document.activeElement.isContentEditable)) return;
+      e.preventDefault();
+      const curIdx = Math.max(0, currentActionQueue.findIndex(s => s.signal_key === selectedActionKey));
+      const nextIdx = e.key === "ArrowDown"
+        ? Math.min(currentActionQueue.length - 1, curIdx + 1)
+        : Math.max(0, curIdx - 1);
+      if (nextIdx !== curIdx || !selectedActionKey) {
+        selectedActionKey = currentActionQueue[nextIdx].signal_key;
+        renderActionDesk(currentActionQueue, lastArmedCount, true);
+      }
+    }
   });
   document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
     backdrop.addEventListener("click", (e) => {
@@ -1436,7 +1713,7 @@
     const simEst = sim.is_estimate ? " <span class='muted'>(Est.)</span>" : "";
     const simHeader = `
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
-        <div><span class="muted">Sim PnL (@ ${s.trigger_price}):</span> <b class="num" style="color:${simCol};">${sim.label || '—'}</b>${simEst}</div>
+        <div><span class="muted">Sim PnL (Entry <b class="num" style="color:var(--text);">${s.trigger_price}</b> &rarr; Live <b class="num" style="color:${simCol};">${s.last_price}</b>):</span> <b class="num" style="color:${simCol};">${sim.label || '—'}</b>${simEst}</div>
         <span class="muted" style="font-size:10.5px;color:var(--text-secondary);">Expand chart &nearr;</span>
       </div>`;
 
@@ -1471,17 +1748,21 @@
       const fillW = Math.max(2, Math.abs(xLive - xEntry));
       const fillCol = xLive >= xEntry ? "rgba(34,197,94,0.55)" : "rgba(239,68,68,0.55)";
       const dotCol = xLive >= xEntry ? "#22c55e" : "#ef4444";
+      const entryAnchor = xEntry < 78 ? "start" : "middle";
+      const entryTextX = xEntry < 78 ? Math.max(L, xEntry - 2) : xEntry;
+      const showK1Text = xK1 != null && (xK1 - entryTextX) > 68 && (R - xK1) > 40;
+      const showLiveBottom = xLive > 125 && xLive < 245;
       svg = `
         <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
           <rect x="${xStop}" y="${yBar}" width="${Math.max(2, xEntry - xStop)}" height="${bh}" rx="3" fill="rgba(239,68,68,0.20)" stroke="rgba(239,68,68,0.42)" stroke-width="1"/>
           <rect x="${xEntry}" y="${yBar}" width="${Math.max(2, xTarget - xEntry)}" height="${bh}" rx="3" fill="rgba(34,197,94,0.15)" stroke="rgba(34,197,94,0.38)" stroke-width="1"/>
           <rect x="${fillX}" y="${yBar}" width="${fillW}" height="${bh}" rx="2" fill="${fillCol}"/>
-          ${xK1 ? `<line x1="${xK1}" y1="${yBar - 4}" x2="${xK1}" y2="${yBar + bh + 4}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2,2"/><text x="${xK1}" y="12" fill="#f59e0b" font-size="8.5" text-anchor="middle">K1</text>` : ''}
+          ${xK1 ? `<line x1="${xK1}" y1="${yBar - 4}" x2="${xK1}" y2="${yBar + bh + 4}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2,2"/>${showK1Text ? `<text x="${xK1}" y="12" fill="#f59e0b" font-size="8.5" text-anchor="middle">K1</text>` : ''}` : ''}
           <line x1="${xEntry}" y1="${yBar - 5}" x2="${xEntry}" y2="${yBar + bh + 5}" stroke="#e5e7eb" stroke-width="1.6"/>
           <circle cx="${xLive}" cy="${yBar + bh / 2}" r="4.5" fill="${dotCol}" stroke="#101114" stroke-width="1.5"/>
           <text x="${xStop}" y="52" fill="#f87171" font-size="9" text-anchor="start">SL ${s.stop_price} (-1R)</text>
-          <text x="${xEntry}" y="12" fill="#d1d5db" font-size="9" text-anchor="middle">Entry ${s.trigger_price}</text>
-          <text x="${xLive}" y="52" fill="${dotCol}" font-size="9" text-anchor="middle">Live ${s.last_price}</text>
+          <text x="${entryTextX}" y="12" fill="#d1d5db" font-size="9" text-anchor="${entryAnchor}">Entry ${s.trigger_price}</text>
+          ${showLiveBottom ? `<text x="${xLive}" y="52" fill="${dotCol}" font-size="9" text-anchor="middle">Live ${s.last_price}</text>` : ''}
           <text x="${xTarget}" y="52" fill="#4ade80" font-size="9" text-anchor="end">Tgt ${s.target_price} (+${mr.return_on_bp_pct || 0}%)</text>
         </svg>`;
     }
@@ -1490,6 +1771,248 @@
         ${simHeader}
         ${svg}
       </div>`;
+  }
+
+  function shortTf(tf) {
+    const raw = String(tf || "").trim();
+    const low = raw.toLowerCase();
+    if (low === "monthly" || low === "1mo" || low === "mo") return "M";
+    if (low === "weekly" || low === "1wk" || low === "wk") return "W";
+    if (low === "daily" || low === "1d") return "D";
+    return raw.toUpperCase() || "—";
+  }
+
+  function shortVehicleFlag(label) {
+    if (!label) return "";
+    const paren = String(label).match(/\(([^)]+)\)/);
+    if (paren && paren[1]) return paren[1].trim().slice(0, 10);
+    const low = String(label).toLowerCase();
+    if (low.includes("spread")) return "Spread";
+    if (low.includes("original")) return "JDB";
+    return String(label).split(/\s+/)[0].slice(0, 10);
+  }
+
+  function shortSimPct(sim) {
+    if (!sim || !sim.available || sim.sim_pnl_usd == null) return null;
+    if (sim.sim_bp_pct != null) return `${sim.sim_bp_pct >= 0 ? "+" : ""}${sim.sim_bp_pct}%`;
+    const m = String(sim.label || "").match(/[+-]?\d+(?:\.\d+)?%/);
+    if (m) return m[0];
+    return `${sim.sim_pnl_usd >= 0 ? "+" : ""}${fmtUsd(sim.sim_pnl_usd)}`;
+  }
+
+  function selectActionSignal(encKey) {
+    selectedActionKey = decodeURIComponent(encKey);
+    renderActionDesk(currentActionQueue, lastArmedCount, false);
+  }
+
+  async function copyInspectorTicket(btn) {
+    const sig = currentActionQueue.find(s => s.signal_key === selectedActionKey);
+    if (!sig || !sig.execution_summary) return;
+    const text = sig.execution_summary;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      const orig = btn.textContent;
+      btn.textContent = "Copied \u2713";
+      setTimeout(() => { btn.textContent = orig; }, 1400);
+    } catch (_) {}
+  }
+
+  function renderActionDesk(queue, armedCount, scrollSelected = false) {
+    currentActionQueue = queue || [];
+    lastArmedCount = armedCount || 0;
+
+    const emptyHost = document.getElementById("actionEmptyHost");
+    const splitDesk = document.getElementById("actionSplitDesk");
+    const listEl = document.getElementById("actionQueueList");
+    const inspEl = document.getElementById("actionInspector");
+
+    if (!currentActionQueue.length) {
+      selectedActionKey = null;
+      splitDesk.style.display = "none";
+      listEl.innerHTML = "";
+      inspEl.innerHTML = "";
+      emptyHost.innerHTML = `
+        <div class="empty-state">
+          <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;">No active ENTRY_SIGNAL or APPROACHING triggers right now</div>
+          <div>Watcher is actively monitoring <b>${lastArmedCount}</b> armed setups. <a href="#" onclick="event.preventDefault();switchTab('radar');" style="color:var(--text);text-decoration:underline;font-weight:600;">Inspect Watchlist Radar &rarr;</a></div>
+        </div>`;
+      return;
+    }
+
+    emptyHost.innerHTML = "";
+    splitDesk.style.display = "";
+
+    // Persist selectedActionKey across auto-refresh; default to first item if missing
+    if (!selectedActionKey || !currentActionQueue.some(s => s.signal_key === selectedActionKey)) {
+      selectedActionKey = currentActionQueue[0].signal_key;
+    }
+
+    // LEFT PANE: Compact Action Queue List grouped cleanly by Sleeve (TimeFlies vs JDB)
+    const renderQueueRow = (s) => {
+      const isTf = s.sleeve === "timeflies";
+      const pl = s.payload || {};
+      const isEntry = s.state === "ENTRY_SIGNAL";
+      const isStandDown = isTf && (s.state === "BLOCKED_NEG_VRP" || s.state === "INVALIDATED" || (pl.vrp_pts != null && Number(pl.vrp_pts) < 0));
+      const isSel = s.signal_key === selectedActionKey;
+      const encKey = encodeURIComponent(s.signal_key);
+      const mr = s.max_return || {};
+      const sim = s.simulated_pnl || {};
+      const simTxt = shortSimPct(sim);
+      const simCol = sim.sim_pnl_usd == null ? "var(--muted)" : (sim.sim_pnl_usd >= 0 ? "var(--green)" : "var(--red)");
+      const distCol = isTf
+        ? ((pl.vrp_pts != null && Number(pl.vrp_pts) < 0) ? "var(--red)" : "var(--green)")
+        : (s.distance_pct <= 0 ? "var(--green)" : "var(--amber)");
+      const distTxt = isTf
+        ? `VRP ${pl.vrp_pts != null ? (Number(pl.vrp_pts) >= 0 ? '+' : '') + pl.vrp_pts : s.distance_pct}`
+        : `${s.distance_pct > 0 ? "+" : ""}${s.distance_pct}%`;
+      const vehFlag = (s.payload && s.payload.best_label) ? shortVehicleFlag(s.payload.best_label) : "";
+
+      const flags = [];
+      if (s.event_risk && s.event_risk.has_warning) {
+        flags.push(`<span class="q-flag warn" title="${s.event_risk.note || ''}">&#9888; ${s.event_risk.badge}</span>`);
+      }
+      if (s.correlation_risk && s.correlation_risk.would_breach) {
+        flags.push(`<span class="q-flag risk" title="${s.correlation_risk.warning || ''}">&#9888; ${s.correlation_risk.badge || 'Corr'}</span>`);
+      }
+      if (vehFlag) {
+        flags.push(`<span class="q-flag veh" title="${s.payload.best_label}">&#9733; ${vehFlag}</span>`);
+      }
+
+      const maxRetHtml = (mr.max_return_usd > 0 && mr.return_on_bp_pct != null)
+        ? `<span style="color:var(--green);font-weight:700;">+${mr.return_on_bp_pct}% BP</span>`
+        : `<span class="muted">—</span>`;
+      const simHtml = simTxt
+        ? `<span style="color:${simCol};font-weight:600;">Sim ${simTxt}</span>`
+        : "";
+
+      const pillCls = isEntry ? "entry" : (isStandDown ? "risk" : "appr");
+      const pillTxt = isTf
+        ? (isEntry ? "ENTER" : (isStandDown ? "STAND DOWN" : "ARMED"))
+        : (isEntry ? "ENTRY" : "APPR");
+
+      return `
+        <div class="q-row ${isEntry ? 'entry' : 'approaching'} ${isSel ? 'selected' : ''}"
+             role="option" aria-selected="${isSel ? 'true' : 'false'}"
+             data-key="${encKey}"
+             onclick="selectActionSignal('${encKey}')">
+          <div class="q-left">
+            <div class="q-top">
+              <span class="q-pill ${pillCls}">${pillTxt}</span>
+              <span class="q-sym">${s.symbol}</span>
+              ${flags.length ? `<span class="q-flags">${flags.join("")}</span>` : ''}
+            </div>
+            <div class="q-meta">${shortTf(s.timeframe)} &middot; ${(s.direction || '').toUpperCase()} &middot; ${humanSetup(s.setup_type)}</div>
+          </div>
+          <div class="q-right mono">
+            <div class="q-price-line">${s.last_price}<span class="q-dist" style="color:${distCol};">${distTxt}</span></div>
+            <div class="q-ret-line">${maxRetHtml}${simHtml ? `<span style="color:var(--dim);">&middot;</span>${simHtml}` : ''}</div>
+          </div>
+        </div>`;
+    };
+
+    const tfQueue = currentActionQueue.filter(s => s.sleeve === "timeflies");
+    const jdbQueue = currentActionQueue.filter(s => s.sleeve !== "timeflies");
+    let queueHtml = "";
+    if (tfQueue.length) {
+      queueHtml += `<div class="queue-group-hdr"><span>Sleeve 1 &middot; TimeFlies</span><span class="mono">${tfQueue.length}</span></div>`;
+      queueHtml += tfQueue.map(renderQueueRow).join("");
+    }
+    if (jdbQueue.length) {
+      queueHtml += `<div class="queue-group-hdr"><span>Sleeve 2 &middot; JDB</span><span class="mono">${jdbQueue.length}</span></div>`;
+      queueHtml += jdbQueue.map(renderQueueRow).join("");
+    }
+    listEl.innerHTML = queueHtml;
+
+    if (scrollSelected) {
+      const selEl = listEl.querySelector(".q-row.selected");
+      if (selEl) selEl.scrollIntoView({ block: "nearest" });
+    }
+
+    // RIGHT PANE: Selected Trade Inspector
+    const s = currentActionQueue.find(x => x.signal_key === selectedActionKey) || currentActionQueue[0];
+    const isEntry = s.state === "ENTRY_SIGNAL";
+    const encKey = encodeURIComponent(s.signal_key);
+    const mr = s.max_return || {};
+    const hasMr = mr.max_return_usd > 0;
+    const hasBest = Boolean(s.payload && s.payload.best_label);
+    const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : "";
+    const distCol = s.distance_pct <= 0 ? "var(--green)" : "var(--amber)";
+
+    const inspStateTxt = (s.sleeve === "timeflies" && (s.state === "BLOCKED_NEG_VRP" || ((s.payload || {}).vrp_pts != null && Number(s.payload.vrp_pts) < 0)))
+      ? "STAND DOWN — NEG VRP"
+      : (s.sleeve === "timeflies" && s.state === "INVALIDATED" ? "STAND DOWN — IV CAP" : s.state);
+
+    inspEl.className = `inspector-pane ${isEntry ? "entry" : "approaching"}`;
+    inspEl.innerHTML = `
+      <div class="insp-head">
+        <div class="insp-id">
+          <span class="sym">${s.symbol}</span>
+          <span class="badge b-neutral">${humanTier(s.tier)}</span>
+          <span class="badge b-neutral">${humanTf(s.timeframe)} &middot; ${humanSetup(s.setup_type)} &middot; ${(s.direction || '').toUpperCase()}</span>
+          ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${s.event_risk.note || ''}">&#9888; ${s.event_risk.badge}</span>` : ''}
+          ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${s.correlation_risk.warning || ''}">&#9888; ${s.correlation_risk.badge}</span>` : ''}
+        </div>
+        <span class="badge ${badgeClass(s.state)}">${inspStateTxt}</span>
+      </div>
+
+      <div class="levels mono">
+        ${s.sleeve === "timeflies" ? `
+          <div><span>Spot</span><b>${s.last_price}</b></div>
+          <div><span>ATM IV / Cap</span><b>${(s.payload || {}).atm_iv_pct ?? '—'}% / &le;${(s.payload || {}).max_iv_cap_pct ?? '—'}%</b></div>
+          <div><span>VRP (IV &minus; RV)</span><b style="color:${((s.payload || {}).vrp_pts ?? 0) < 0 ? 'var(--red)' : 'var(--green)'};">${(s.payload || {}).vrp_pts != null ? (Number(s.payload.vrp_pts) >= 0 ? '+' : '') + s.payload.vrp_pts + ' pts' : '—'}</b></div>
+          <div><span>2-DTE Breakevens</span><b style="color:#4ade80;">${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
+        ` : `
+          <div><span>Live</span><b>${s.last_price}</b></div>
+          <div><span>Trigger</span><b>${s.trigger_price}</b> <span style="display:inline;color:${distCol};font-size:11px;">(${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%)</span></div>
+          <div><span>Stop (-1R)</span><b style="color:#f87171;">${s.stop_price || '—'}</b></div>
+          <div><span>K1 / Target</span><b style="color:#4ade80;">${s.k1_price || '—'} / ${s.target_price || '—'}</b></div>
+        `}
+      </div>
+
+      ${(hasMr || hasBest) ? `
+      <div class="highlight-row">
+        ${hasMr ? `
+        <div class="hl-pill return">
+          <span class="hl-k">Max Possible Return</span>
+          <div class="num"><b style="color:var(--green);font-size:13.5px;">+${mr.return_on_bp_pct}% on BP</b> <span class="muted">(+${fmtUsd(mr.max_return_usd)} &middot; +${mr.max_r}R${acctTag})</span></div>
+          <div class="muted">Risk ${fmtUsd(mr.risk_usd)} &middot; ${mr.basis || ''}</div>
+        </div>` : ''}
+        ${hasBest ? `
+        <div class="hl-pill vehicle">
+          <span class="hl-k" style="color:var(--amber);">&#9733; Most Efficient Vehicle</span>
+          <div><b>${s.payload.best_label}</b></div>
+          <div class="muted">${s.payload.best_reason || ''}</div>
+        </div>` : ''}
+      </div>` : ''}
+
+      ${renderCardMiniViz(s)}
+
+      <div class="ticket-block">
+        <div class="ticket-head">
+          <span class="ticket-label">Execution Ticket</span>
+          <button class="ghost sm" onclick="copyInspectorTicket(this)" title="Copy execution ticket to clipboard">Copy</button>
+        </div>
+        <div class="ticket">${formatTicketHtml(s.execution_summary)}</div>
+        ${s.wait_note ? `<div class="card-wait">${s.wait_note}</div>` : ''}
+      </div>
+
+      <div class="insp-actions">
+        <button class="primary sm" onclick="openVizModal('${encKey}')">Full Chart &amp; Spread Audit</button>
+        <button class="success sm" onclick="openFillModal('${encKey}')">Mark Filled &rarr; Log Trade</button>
+        <button class="danger sm" onclick="dismissSig('${encKey}')">Dismiss</button>
+      </div>
+    `;
   }
 
   function renderRadarTable() {
@@ -1594,9 +2117,12 @@
     // Core counts & journal metrics
     const entries = sigs.filter(s => s.state === "ENTRY_SIGNAL");
     const approaching = sigs.filter(s => s.state === "APPROACHING");
+    const activeTimeflies = sigs.filter(
+      s => s.sleeve === "timeflies" && !["ENTRY_SIGNAL", "APPROACHING", "FILLED", "DISMISSED"].includes(s.state)
+    );
     const armedCount = sigs.filter(s => s.state === "ARMED").length;
     const activeRadarCount = sigs.filter(s => !["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)).length;
-    const queue = [...entries, ...approaching];
+    const queue = [...entries, ...approaching, ...activeTimeflies];
     const openPos = pos.open_positions || [];
     const unackAlerts = alerts.filter(a => !a.acknowledged).length;
 
@@ -1622,17 +2148,25 @@
     const jdbUsedPct = Math.min(100, Math.round((jdbUsed / jdbCapTotal) * 100));
     const jdbBarCol = jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--text-secondary)");
 
-    // 5 Executive KPI Cards
+    // 5 Executive KPI Cards (Action Queue split cleanly by Sleeve 1: TF vs Sleeve 2: JDB)
+    const tfQueued = queue.filter(s => s.sleeve === "timeflies");
+    const jdbQueued = queue.filter(s => s.sleeve !== "timeflies");
+    const tfKpiTag = tfQueued.length
+      ? (tfQueued[0].state === "ENTRY_SIGNAL" ? "ENTER" : ((tfQueued[0].state === "BLOCKED_NEG_VRP" || tfQueued[0].state === "INVALIDATED") ? "STAND DOWN" : "ARMED"))
+      : (cap.strategy_mode === "jdb_only" ? "OFF" : "0");
+    const jdbEntryCnt = jdbQueued.filter(s => s.state === "ENTRY_SIGNAL").length;
+    const jdbApprCnt = jdbQueued.filter(s => s.state === "APPROACHING").length;
+
     document.getElementById("kpiGrid").innerHTML = `
       <div class="kpi" style="--accent: var(--border-strong);">
         <div class="label">Active Account &amp; Mode</div>
         <div class="value">${fmtUsd(cap.total_account_usd)}</div>
         <div class="sub">${modeLabel} · <b>${(cap.jdb_instrument_mode || "").toUpperCase()}</b></div>
       </div>
-      <div class="kpi" style="--accent: ${entries.length ? 'var(--green)' : (approaching.length ? 'var(--amber)' : 'var(--border-strong)')};">
-        <div class="label">Actionable Signals</div>
-        <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${entries.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">entry</span></div>
-        <div class="sub">${approaching.length} approaching (&le; 1.5%) · ${armedCount} armed</div>
+      <div class="kpi" style="--accent: ${entries.length ? 'var(--green)' : (queue.length ? 'var(--amber)' : 'var(--border-strong)')};">
+        <div class="label">Action Queue (By Sleeve)</div>
+        <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${queue.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${entries.length} entry)</span></div>
+        <div class="sub">TF: <b>${tfQueued.length}</b> (${tfKpiTag}) · JDB: <b>${jdbQueued.length}</b> (${jdbEntryCnt}E / ${jdbApprCnt}A)</div>
       </div>
       <div class="kpi" style="--accent: ${totUnrl == null ? 'var(--border-strong)' : (totUnrl >= 0 ? 'var(--green)' : 'var(--red)')};">
         <div class="label">Current Unrealized Return</div>
@@ -1664,7 +2198,7 @@
       <div class="macro-chips">
         <div class="macro-chip"><span class="k">JDB Macro</span><span class="v">${macro.jdb_macro_verdict || "—"}</span></div>
         <div class="macro-chip"><span class="k">Breadth</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
-        <div class="macro-chip"><span class="k">TimeFlies Vol/VRP</span><span class="v">${macro.timeflies_vol_verdict || "—"}</span></div>
+        <div class="macro-chip"><span class="k">TimeFlies Vol/VRP</span><span class="v">${String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")}</span></div>
       </div>
       ${macWarnHtml}
     `;
@@ -1686,7 +2220,10 @@
       tfHost.innerHTML = "";
     } else {
       const tfSigs = sigs.filter(s => s.sleeve === "timeflies");
-      if (!tfSigs.length) {
+      const tfInQueue = queue.some(s => s.sleeve === "timeflies");
+      if (tfInQueue) {
+        tfHost.innerHTML = "";
+      } else if (!tfSigs.length) {
         tfHost.innerHTML = `
           <div class="tf-status-card" style="border-left-color: var(--amber);">
             <div class="tf-status-head">
@@ -1758,71 +2295,10 @@
       }
     }
 
-    // TAB 1: Action Queue Cards
+    // TAB 1: Action Queue (Master–Detail Split Desk)
     document.getElementById("actionCount").textContent = queue.length;
     document.getElementById("armedSummaryHint").textContent = `Monitoring ${armedCount} armed setups across watchlist`;
-    const cardsEl = document.getElementById("actionCards");
-    if (!queue.length) {
-      cardsEl.innerHTML = `
-        <div class="empty-state" style="grid-column: 1 / -1;">
-          <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;">No active ENTRY_SIGNAL or APPROACHING triggers right now</div>
-          <div>Watcher is actively monitoring <b>${armedCount}</b> armed setups. <a href="#" onclick="event.preventDefault();switchTab('radar');" style="color:var(--text);text-decoration:underline;font-weight:600;">Inspect Watchlist Radar &rarr;</a></div>
-        </div>`;
-    } else {
-      cardsEl.innerHTML = queue.map(s => {
-        const mr = s.max_return || {};
-        const hasMr = mr.max_return_usd > 0;
-        const hasBest = Boolean(s.payload && s.payload.best_label);
-        const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : '';
-        return `
-        <article class="card ${s.state === 'ENTRY_SIGNAL' ? 'entry' : 'approaching'}">
-          <div class="card-head">
-            <div class="card-id">
-              <span class="sym">${s.symbol}</span>
-              <span class="badge b-neutral">${s.tier}</span>
-              <span class="badge b-neutral">${s.setup_type} · ${s.direction.toUpperCase()}</span>
-              ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${s.event_risk.note || ''}">&#9888; ${s.event_risk.badge}</span>` : ''}
-              ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${s.correlation_risk.warning || ''}">&#9888; ${s.correlation_risk.badge}</span>` : ''}
-            </div>
-            <span class="badge ${badgeClass(s.state)}">${s.state}</span>
-          </div>
-
-          <div class="levels mono">
-            <div><span>Live</span><b>${s.last_price}</b></div>
-            <div><span>Trigger (Dist)</span><b>${s.trigger_price}</b> <span style="display:inline;color:${s.distance_pct <= 0 ? 'var(--green)' : 'var(--amber)'};font-size:11px;">(${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%)</span></div>
-            <div><span>Stop</span><b style="color:#f87171;">${s.stop_price || '—'}</b></div>
-            <div><span>K1 · Target</span><b style="color:#4ade80;">${s.k1_price || '—'} · ${s.target_price || '—'}</b></div>
-          </div>
-
-          ${(hasMr || hasBest) ? `
-          <div class="highlight-row">
-            ${hasMr ? `
-            <div class="hl-pill return">
-              <span class="hl-k">Max Possible Return</span>
-              <div class="num"><b style="color:var(--green);">${mr.label}</b></div>
-              <div class="muted">Risk ${fmtUsd(mr.risk_usd)} · ${mr.basis}${acctTag}</div>
-            </div>` : ''}
-            ${hasBest ? `
-            <div class="hl-pill vehicle">
-              <span class="hl-k" style="color:var(--amber);">&#9733; Most Efficient Vehicle</span>
-              <div><b>${s.payload.best_label}</b></div>
-              <div class="muted">${s.payload.best_reason || ''}</div>
-            </div>` : ''}
-          </div>` : ''}
-
-          ${renderCardMiniViz(s)}
-
-          <div class="ticket">${s.execution_summary}</div>
-          <div class="card-wait">${s.wait_note}</div>
-
-          <div class="card-actions">
-            <button class="primary sm" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Visualize</button>
-            <button class="success sm" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Mark Filled</button>
-            <button class="danger sm" onclick="dismissSig('${encodeURIComponent(s.signal_key)}')">Dismiss</button>
-          </div>
-        </article>`;
-      }).join("");
-    }
+    renderActionDesk(queue, armedCount, false);
 
     // TAB 2: Watchlist Radar
     renderRadarTable();
