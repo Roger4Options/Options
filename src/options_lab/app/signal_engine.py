@@ -22,6 +22,8 @@ from options_lab.app.events import (
     get_upcoming_macro_events,
 )
 from options_lab.app.journal import (
+    _estimate_open_unrealized,
+    _evaluate_quick_tp_50,
     check_candidate_correlation_cap,
     compute_directional_exposure,
     compute_portfolio_analytics,
@@ -754,8 +756,12 @@ def evaluate_fast_tick(
                 else:
                     new_state = "ARMED"
             elif tier == "TIER1":
-                # Bug #2 fix: enforce JDB's live >= 5.0x R/R gate before promoting Tier 1 to ENTRY_SIGNAL!
-                if abs(dist_pct) <= 3.0 and cur_rr >= min_rr:
+                # Bug #2 fix: enforce JDB's live >= 5.0x R/R gate before promoting Tier 1 to ENTRY_SIGNAL.
+                # Favorable entry (price better than trigger & still safely inside stop) always qualifies if R/R >= min_rr!
+                favorable_price = (direction == "short" and px >= trig and px < stop) or (
+                    direction == "long" and px <= trig and px > stop
+                )
+                if (favorable_price or abs(dist_pct) <= 3.0) and cur_rr >= min_rr:
                     new_state = "ENTRY_SIGNAL"
                 elif abs(dist_pct) <= 5.0 and cur_rr >= max(3.5, min_rr * 0.75):
                     new_state = "APPROACHING"
@@ -788,12 +794,13 @@ def evaluate_fast_tick(
                 elif abs(dist_pct) <= approach_threshold_pct:
                     new_state = "APPROACHING"
 
-            # Bug #6 fix: downgrade JDB ENTRY_SIGNAL if blocked by open positions, sector cap, or risk budget
-            if new_state == "ENTRY_SIGNAL":
+            # Bug #6 fix: always flag already-held symbols as BLOCKED_HELD (unless invalidated),
+            # and downgrade ENTRY_SIGNAL if blocked by sector cap or remaining risk budget.
+            if sym in open_jdb_syms and new_state != "INVALIDATED":
+                new_state = "BLOCKED_HELD"
+            elif new_state == "ENTRY_SIGNAL":
                 req_risk = float(payload.get("recommended_risk_usd", payload.get("default_risk_usd", 0.0)))
-                if sym in open_jdb_syms:
-                    new_state = "BLOCKED_HELD"
-                elif s["category"] in sat_cats:
+                if s["category"] in sat_cats:
                     new_state = "BLOCKED_SECTOR"
                 elif req_risk > 0 and rem_jdb_risk < req_risk - 1e-6:
                     new_state = "BLOCKED_RISK"
@@ -906,6 +913,23 @@ def evaluate_fast_tick(
                             f"Live {q.price:.2f} reached target {pos.target_price:.2f} — harvest profits (keep K3 runner if applicable).",
                         )
                         db.set_meta(mkey, today_iso)
+            # Quick Take-Profit 50% rule: >50% time to expiration left AND >= +50% on BP -> suggest close
+            mk_live = _estimate_open_unrealized(pos, q, today=now_t.date())
+            qtp = _evaluate_quick_tp_50(
+                pos, mk_live.get("unrealized_pnl_usd"), mk_live.get("unrealized_bp_pct"), today=now_t.date()
+            )
+            if qtp.get("triggered"):
+                mkey = f"pos_alert:{pos.id}:QUICK_TP_50"
+                if not db.get_meta(mkey):
+                    _emit(
+                        "ACTION",
+                        pos.id,
+                        pos.symbol,
+                        "QUICK_TP_50",
+                        f"SUGGEST CLOSE — QUICK 50% TP: {pos.symbol} ({pos.id})",
+                        qtp["note"],
+                    )
+                    db.set_meta(mkey, today_iso)
 
     poll_iso = dt.datetime.now().isoformat(timespec="seconds")
     db.set_meta("last_fast_poll_at", poll_iso)

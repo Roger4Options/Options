@@ -784,6 +784,32 @@ class TestSignalApp(unittest.TestCase):
         self.assertEqual(mr_es["max_return_usd"], 50_000.0)
         self.assertEqual(mr_es["return_on_acct_pct"], 10.0)
 
+    def test_quick_take_profit_50pct_bp_with_more_than_half_dte_left(self) -> None:
+        from options_lab.app.journal import _evaluate_quick_tp_50
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "p.json"
+            # Entered 2026-12-09 with ~120d DTE, BP $1,000 -> 50% BP = $500
+            p = add_position(
+                pfile, sleeve="jdb", symbol="PLTR", category="Technology", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=1000.0, risk_usd=861.0,
+                entry_price=188.0, notes="1 Bear Put spread 160P/120P ~120d", entry_date="2026-12-09",
+            )
+            # Case A: 10 days held (110/120 = 91.7% DTE left > 50%) AND +55% BP ($550) -> TRIGGERED!
+            q_hit = _evaluate_quick_tp_50(p, unrealized_pnl_usd=550.0, unrealized_bp_pct=55.0, today=dt.date(2026, 12, 19))
+            self.assertTrue(q_hit["triggered"])
+            self.assertEqual(q_hit["badge"], "SUGGEST CLOSE · 50% TP")
+            self.assertEqual(q_hit["remaining_dte"], 110)
+
+            # Case B: Same profit (+55% BP), but 70 days held (50/120 = 41.7% DTE left <= 50%) -> NOT triggered
+            q_late = _evaluate_quick_tp_50(p, unrealized_pnl_usd=550.0, unrealized_bp_pct=55.0, today=dt.date(2027, 2, 17))
+            self.assertFalse(q_late["triggered"])
+            self.assertFalse(q_late["more_than_half_time_left"])
+
+            # Case C: Lots of time left, but only +25% BP -> NOT triggered
+            q_low = _evaluate_quick_tp_50(p, unrealized_pnl_usd=250.0, unrealized_bp_pct=25.0, today=dt.date(2026, 12, 19))
+            self.assertFalse(q_low["triggered"])
+
 
 if __name__ == "__main__":
     unittest.main()

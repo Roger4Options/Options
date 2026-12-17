@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal, Optional
 
+from options_lab.app.market_feed import is_us_market_holiday
 from options_lab.core.data import Bar
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
 from options_lab.strategies.jdb.backtest import compute_ema, compute_realized_vol
@@ -87,14 +88,26 @@ def compute_position_bpr_per_lot(
     return max(debit, down_bpr, up_bpr)
 
 
+def _previous_us_trading_day(d: dt.date) -> dt.date:
+    """Snap a date backward to the nearest open NYSE/CBOE trading day (OCC holiday expiration rule)."""
+    while d.weekday() >= 5 or is_us_market_holiday(d):
+        d -= dt.timedelta(days=1)
+    return d
+
+
 def next_weekly_fridays(as_of: dt.date, min_front_dte: int = 6) -> tuple[dt.date, dt.date]:
-    """Return actual upcoming (front_friday, back_friday) option expiration dates."""
+    """
+    Return actual upcoming (front_expiry, back_expiry) weekly option expiration dates.
+    Per OCC/CBOE rules, if a Friday expiration falls on a U.S. market holiday
+    (e.g., Good Friday, Christmas Dec 25, New Year's Day Jan 1), expiry moves to
+    the preceding trading day (Thursday).
+    """
     d = as_of + dt.timedelta(days=min_front_dte)
     while d.weekday() != 4:  # 4 = Friday
         d += dt.timedelta(days=1)
-    front_fri = d
-    back_fri = front_fri + dt.timedelta(days=7)
-    return front_fri, back_fri
+    front_exp = _previous_us_trading_day(d)
+    back_exp = _previous_us_trading_day(d + dt.timedelta(days=7))
+    return front_exp, back_exp
 
 
 def build_live_friday_ticket(
@@ -209,7 +222,7 @@ def build_live_friday_ticket(
     cost_drag_pct = ((rt_comm_lot + rt_slip_lot) / tp_per_lot * 100.0) if tp_per_lot > 0 else 100.0
 
     # Build 2-DTE Payoff Curve Stress Table (-4% to +4% spot moves with realistic spot-vol response)
-    eval_date = front_exp - dt.timedelta(days=acfg.exit_dte)
+    eval_date = _previous_us_trading_day(front_exp - dt.timedelta(days=acfg.exit_dte))
     curve_rows: list[dict[str, Any]] = []
     roc_denom = bpr_per_lot_usd if acfg.target_buying_power_usd is not None else lot_cap
     for move_pct in (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0):

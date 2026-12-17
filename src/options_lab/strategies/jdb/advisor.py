@@ -255,14 +255,38 @@ def _scan_timeframe(
 
             # Check if stop has already been breached since signal bar
             subsequent = bars[sig.bar_idx + 1 :]
+            effective_stop = sig.stop_price
+            extra_tags = list(sig.confluence_tags)
             if sig.direction == "long":
                 invalidated = any(b.low <= sig.stop_price for b in subsequent)
                 pct_from_entry = (last_close / sig.entry_price - 1.0) * 100.0
-                live_rr = (sig.target_price - last_close) / max(1e-6, last_close - sig.stop_price) if last_close > sig.stop_price else 0.0
+                live_rr = (sig.target_price - last_close) / max(1e-6, last_close - effective_stop) if last_close > effective_stop else 0.0
             else:
-                invalidated = any(b.high >= sig.stop_price for b in subsequent)
+                if sig.component == "C2_FIB50_SHORT" and sig.stop_price > sig.entry_price:
+                    # C2 Golden Pocket (50%-61.8%) rule:
+                    # - Any weekly CLOSE >= 69.44% stop strictly invalidates the setup.
+                    # - A minor intra-week stop-hunt wick (<= 2.0% overshoot) that rejects and CLOSES back
+                    #   inside the 50%-61.8% Golden Pocket remains valid with stop re-anchored above the wick.
+                    fib_span_ratio = max(1e-6, scfg.retracement_stop_fib - scfg.retracement_entry_fib)
+                    fib_618 = sig.entry_price + ((0.618 - scfg.retracement_entry_fib) / fib_span_ratio) * (sig.stop_price - sig.entry_price)
+                    closed_above_stop = any(b.close >= sig.stop_price for b in subsequent)
+                    max_sub_high = max((b.high for b in subsequent), default=sig.entry_price)
+                    wick_overshoot = ((max_sub_high / sig.stop_price) - 1.0) if max_sub_high > sig.stop_price else 0.0
+                    if closed_above_stop or wick_overshoot > 0.02:
+                        invalidated = True
+                    elif max_sub_high > sig.stop_price:
+                        if last_close <= fib_618:
+                            invalidated = False
+                            effective_stop = round(max(sig.stop_price, max_sub_high * 1.005), 2)
+                            extra_tags.append(f"C2_GOLDEN_POCKET_WICK_REJECTED(H={max_sub_high:.2f}<=61.8%:{fib_618:.2f})")
+                        else:
+                            invalidated = True
+                    else:
+                        invalidated = False
+                else:
+                    invalidated = any(b.high >= sig.stop_price for b in subsequent)
                 pct_from_entry = (last_close / sig.entry_price - 1.0) * 100.0
-                live_rr = (last_close - sig.target_price) / max(1e-6, sig.stop_price - last_close) if sig.stop_price > last_close else 0.0
+                live_rr = (last_close - sig.target_price) / max(1e-6, effective_stop - last_close) if effective_stop > last_close else 0.0
 
             if invalidated or live_rr < 2.5:
                 continue
@@ -301,25 +325,25 @@ def _scan_timeframe(
                     "signal_entry": round(sig.entry_price, 2),
                     "last_close": round(last_close, 2),
                     "pct_from_entry": round(pct_from_entry, 2),
-                    "stop": round(sig.stop_price, 2),
+                    "stop": round(effective_stop, 2),
                     "target": round(sig.target_price, 2),
                     "signal_rr": round(sig.rr_ratio, 2),
                     "live_rr_at_close": round(live_rr, 2),
                     "realized_vol_pct": round(rvol * 100.0, 1),
-                    "tags": sig.confluence_tags,
+                    "tags": extra_tags,
                     "hist_jdb_record": f"{hist_trades} trades, AvgR={hist_avg_r:+.2f}R" if hist_trades else "no prior trades",
                     "sizing": _compute_sizing(
-                        acfg.account_size, acfg.risk_per_trade, last_close, sig.stop_price, sig.target_price, sig.direction
+                        acfg.account_size, acfg.risk_per_trade, last_close, effective_stop, sig.target_price, sig.direction
                     ),
                     "option_spread": build_vertical_spread_proposal(
                         sig.direction, last_close, sig.target_price, rvol, acfg.account_size * acfg.risk_per_trade, acfg
                     ),
                     "futures_proposal": build_futures_proposal(
-                        sym, sig.direction, last_close, sig.stop_price, sig.target_price,
+                        sym, sig.direction, last_close, effective_stop, sig.target_price,
                         acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
                     ),
                     "jdb_original_proposal": build_jdb_original_proposal(
-                        sig.direction, last_close, sig.stop_price, sig.target_price, rvol,
+                        sig.direction, last_close, effective_stop, sig.target_price, rvol,
                         acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
                     ),
                     "execution_guidance": _instrument_guidance(
@@ -336,15 +360,18 @@ def _scan_timeframe(
             fib_range = c2.peak_high - c2.trough_low
             if fib_range > 0:
                 entry_50 = c2.trough_low + scfg.retracement_entry_fib * fib_range
+                entry_618 = c2.trough_low + 0.618 * fib_range
                 stop_70 = c2.trough_low + scfg.retracement_stop_fib * fib_range
-                stop_dist_pct = (stop_70 - entry_50) / entry_50 if entry_50 > 0 else 0.0
-                if ma200 < entry_50 < stop_70 and last_close < stop_70 and stop_dist_pct >= scfg.min_stop_dist_pct:
-                    rr = (entry_50 - ma200) / (stop_70 - entry_50)
+                ref_entry = last_close if (entry_50 <= last_close <= entry_618) else entry_50
+                stop_dist_pct = (stop_70 - ref_entry) / ref_entry if ref_entry > 0 else 0.0
+                if ma200 < entry_50 < stop_70 and last_close <= entry_618 and last_close < stop_70 and stop_dist_pct >= scfg.min_stop_dist_pct:
+                    rr = (ref_entry - ma200) / (stop_70 - ref_entry)
                     bounce_needed_pct = ((entry_50 / last_close) - 1.0) * 100.0
-                    if rr >= acfg.min_rr and bounce_needed_pct > -2.0:
+                    in_golden_pocket = entry_50 <= last_close <= entry_618
+                    if rr >= acfg.min_rr:
                         score = 62 + min(18, int(rr * 2.0))
-                        if 0.0 <= bounce_needed_pct <= 10.0:
-                            score += 10  # Near the 50% trigger zone
+                        if in_golden_pocket or (0.0 <= bounce_needed_pct <= 10.0):
+                            score += 10  # Inside 50%-61.8% Golden Pocket or near 50% trigger zone
                         if c2.reason == "pointed_roof_blowoff":
                             score += 5
                         if hist_avg_r is not None and hist_trades >= 3:
@@ -362,6 +389,8 @@ def _scan_timeframe(
                                 "trigger_reason": c2.reason,
                                 "last_close": round(last_close, 2),
                                 "limit_entry_50": round(entry_50, 2),
+                                "limit_entry_618": round(entry_618, 2),
+                                "in_golden_pocket": in_golden_pocket,
                                 "bounce_needed_pct": round(bounce_needed_pct, 1),
                                 "stop_70": round(stop_70, 2),
                                 "target_ma200": round(ma200, 2),
@@ -369,13 +398,13 @@ def _scan_timeframe(
                                 "realized_vol_pct": round(rvol * 100.0, 1),
                                 "hist_jdb_record": f"{hist_trades} trades, AvgR={hist_avg_r:+.2f}R" if hist_trades else "no prior trades",
                                 "sizing": _compute_sizing(
-                                    acfg.account_size, acfg.risk_per_trade, entry_50, stop_70, ma200, "short"
+                                    acfg.account_size, acfg.risk_per_trade, ref_entry, stop_70, ma200, "short"
                                 ),
                                 "option_spread": build_vertical_spread_proposal(
-                                    "short", entry_50, ma200, rvol, acfg.account_size * acfg.risk_per_trade, acfg
+                                    "short", ref_entry, ma200, rvol, acfg.account_size * acfg.risk_per_trade, acfg
                                 ),
                                 "futures_proposal": build_futures_proposal(
-                                    sym, "short", entry_50, stop_70, ma200,
+                                    sym, "short", ref_entry, stop_70, ma200,
                                     acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
                                 ),
                                 "jdb_original_proposal": build_jdb_original_proposal(

@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import re
 from typing import Any
 
 from options_lab.app.market_feed import LiveQuote
@@ -397,6 +398,142 @@ def _estimate_open_unrealized(
     }
 
 
+def _estimate_open_max_potential(pos: Position) -> dict[str, Any]:
+    """
+    Compute maximum potential profit ($), % ROI on BP, and Max R/R for an open held position:
+      - Vertical option spreads: parses strike width from notes (e.g. `600P/540P`, `240P/260P`, `80C/100C`)
+        when present, else falls back to `abs(target_price - entry_price)`.
+      - CME Micro / E-Mini Futures & Linear Shares: exact payoff from `entry_price -> target_price`.
+      - TimeFlies 5-leg: `+10%` BP profit target vs `-18%` SL risk.
+    """
+    bp = float(pos.buying_power_usd or 0.0)
+    risk = float(pos.risk_usd or 0.0)
+    qty = max(1, int(pos.qty or 1))
+    inst = (pos.instrument or "").lower()
+    ep = float(pos.entry_price or 0.0)
+    tp = float(pos.target_price or 0.0)
+    max_profit: float | None = None
+    note = ""
+
+    if inst == "option_5leg" or pos.sleeve == "timeflies":
+        if bp > 0:
+            max_profit = round(bp * 0.10, 2)
+            note = "+10% BP target"
+    elif inst == "option_spread":
+        # Parse explicit strike pair from notes like `600P/540P`, `240P/260P`, `160/120`, `85C/105C`
+        m = re.search(r"(\d+(?:\.\d+)?)\s*[CPcp]?\s*/\s*(\d+(?:\.\d+)?)\s*[CPcp]?", pos.notes or "")
+        if m:
+            k1, k2 = float(m.group(1)), float(m.group(2))
+            width = abs(k1 - k2)
+            if width > 0:
+                debit = risk if risk > 0 else bp
+                max_val = width * 100.0 * qty
+                max_profit = round(max(0.0, max_val - debit), 2)
+                note = f"{width:g}pt spread width"
+        if max_profit is None and ep > 0 and tp > 0:
+            width = abs(tp - ep)
+            debit = risk if risk > 0 else bp
+            max_profit = round(max(0.0, width * 100.0 * qty - debit), 2)
+            note = "Target width est."
+    elif inst in ("cme_micro_future", "cme_emini_future") and ep > 0 and tp > 0:
+        spec = CME_FUTURES_SPECS.get(pos.symbol.upper())
+        if spec:
+            is_etf_scale = ep < (tp * 2.5) and tp < (ep * 2.5)
+            mult = spec["price_mult"] if is_etf_scale else 1.0
+            pt_val = spec["micro_pt_val"] * (spec["ratio"] if inst == "cme_emini_future" else 1.0)
+            max_profit = round(abs(tp - ep) * mult * pt_val * qty, 2)
+            note = f"To target {tp:g}"
+    elif inst in ("linear_shares", "shares", "stock", "jdb_original") and ep > 0 and tp > 0:
+        max_profit = round(abs(tp - ep) * qty, 2)
+        note = f"To target {tp:g}"
+
+    if max_profit is None or max_profit <= 0:
+        return {"max_profit_usd": None, "max_rr": None, "max_return_bp_pct": None, "max_potential_note": "Set target or strikes"}
+
+    denom_risk = risk if risk > 0 else bp
+    denom_bp = bp if bp > 0 else risk
+    max_rr = round(max_profit / denom_risk, 1) if denom_risk > 0 else None
+    max_bp_pct = round((max_profit / denom_bp) * 100.0, 1) if denom_bp > 0 else None
+    return {
+        "max_profit_usd": max_profit,
+        "max_rr": max_rr,
+        "max_return_bp_pct": max_bp_pct,
+        "max_potential_note": note,
+    }
+
+
+def _evaluate_quick_tp_50(
+    pos: Position,
+    unrealized_pnl_usd: float | None,
+    unrealized_bp_pct: float | None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """
+    Quick Take-Profit 50% Rule for held positions:
+    When remaining time to expiration is > 50% of initial DTE AND unrealized profit reaches
+    >= +50% of Buying Power (BP), suggest closing the position early to lock in fast gains.
+    """
+    ref_day = today or dt.date.today()
+    bp = float(pos.buying_power_usd or 0.0)
+    if bp <= 0 or pos.sleeve == "timeflies":
+        return {"eligible": False, "triggered": False, "badge": None, "note": ""}
+
+    # Determine initial_dte & remaining_dte from exit_by_date or `~185d` / `123 DTE` in notes
+    initial_dte: int | None = None
+    remaining_dte: int | None = None
+    if pos.exit_by_date:
+        try:
+            exp_d = dt.date.fromisoformat(pos.exit_by_date[:10])
+            ent_d = dt.date.fromisoformat(pos.entry_date[:10]) if pos.entry_date else ref_day
+            initial_dte = max(1, (exp_d - ent_d).days)
+            remaining_dte = max(0, (exp_d - ref_day).days)
+        except ValueError:
+            pass
+    if initial_dte is None:
+        m = re.search(r"~?\s*(\d{1,3})\s*(?:d\b|dte\b)", pos.notes or "", re.IGNORECASE)
+        if m:
+            initial_dte = max(1, int(m.group(1)))
+        elif (pos.instrument or "").lower() in ("option_spread", "jdb_original"):
+            initial_dte = 180
+        if initial_dte is not None:
+            days_held = _days_since(pos.entry_date, ref_day)
+            remaining_dte = max(0, initial_dte - days_held)
+
+    if initial_dte is None or remaining_dte is None:
+        return {"eligible": False, "triggered": False, "badge": None, "note": ""}
+
+    time_rem_pct = round((remaining_dte / initial_dte) * 100.0, 1)
+    more_than_half_left = remaining_dte > (initial_dte / 2.0)
+    target_usd = round(bp * 0.50, 2)
+    hit_50_bp = (unrealized_bp_pct is not None and unrealized_bp_pct >= 50.0) or (
+        unrealized_pnl_usd is not None and unrealized_pnl_usd >= target_usd
+    )
+    triggered = bool(more_than_half_left and hit_50_bp)
+
+    if triggered:
+        note = (
+            f"Quick TP hit: +{unrealized_bp_pct:.1f}% on BP (>=50%) with "
+            f"{remaining_dte}d/{initial_dte}d ({time_rem_pct:.0f}%) DTE left — suggest closing!"
+        )
+        badge = "SUGGEST CLOSE · 50% TP"
+    else:
+        note = f"Quick TP +50% BP (${target_usd:,.0f}) · {remaining_dte}d/{initial_dte}d left"
+        badge = None
+
+    return {
+        "eligible": True,
+        "triggered": triggered,
+        "target_usd": target_usd,
+        "target_bp_pct": 50.0,
+        "initial_dte": initial_dte,
+        "remaining_dte": remaining_dte,
+        "time_remaining_pct": time_rem_pct,
+        "more_than_half_time_left": more_than_half_left,
+        "badge": badge,
+        "note": note,
+    }
+
+
 def compute_portfolio_analytics(
     positions: list[Position],
     live_quotes: dict[str, LiveQuote],
@@ -421,6 +558,8 @@ def compute_portfolio_analytics(
     }
     for p in open_pos:
         mk = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
+        mk.update(_estimate_open_max_potential(p))
+        mk["quick_tp_50"] = _evaluate_quick_tp_50(p, mk.get("unrealized_pnl_usd"), mk.get("unrealized_bp_pct"))
         open_marks[p.id] = mk
         r_u = float(p.risk_usd or 0.0)
         bp_u = float(p.buying_power_usd or p.risk_usd or 0.0)
@@ -548,6 +687,29 @@ EQUITY_BETA_CATEGORIES: frozenset[str] = frozenset(
 DEFAULT_DIRECTIONAL_CAP_PCT = 0.06  # 6.0% max same-direction correlated equity risk
 
 
+NON_EQUITY_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "Bonds_Commodities_FX",
+        "TimeFlies_Income",
+        "Bonds",
+        "Commodities",
+        "FX",
+        "Metals",
+        "Rates",
+    }
+)
+
+
+def _is_equity_beta_category(category: str) -> bool:
+    c = (category or "").strip()
+    if not c or c in NON_EQUITY_CATEGORIES:
+        return False
+    low = c.lower()
+    if any(k in low for k in ("bond", "treasury", "rate", "commodit", "metal", "gold", "fx", "currency", "timeflies")):
+        return False
+    return True
+
+
 def compute_directional_exposure(
     positions: list[Position],
     jdb_capital: float,
@@ -569,7 +731,7 @@ def compute_directional_exposure(
         r = max(float(p.risk_usd or 0.0), 0.0)
         d = (p.direction or "").lower()
         cat = p.category or "Other"
-        is_eq = cat in EQUITY_BETA_CATEGORIES
+        is_eq = _is_equity_beta_category(cat)
         c_row = by_cat.setdefault(
             cat,
             {"long_risk_usd": 0.0, "short_risk_usd": 0.0, "net_risk_usd": 0.0, "count": 0, "is_equity_beta": is_eq},

@@ -18,17 +18,20 @@ from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_
 
 class TestTimeFliesAdvisor(unittest.TestCase):
     def test_next_weekly_fridays_snaps_to_real_fridays(self) -> None:
-        # Saturday Dec 12, 2026 -> front Friday Dec 18, 2026 (6 DTE), back Friday Dec 25, 2026
-        f1, b1 = next_weekly_fridays(dt.date(2026, 12, 12), min_front_dte=6)
-        self.assertEqual(f1.weekday(), 4)
-        self.assertEqual(b1.weekday(), 4)
-        self.assertEqual((b1 - f1).days, 7)
-        self.assertGreaterEqual((f1 - dt.date(2026, 12, 12)).days, 6)
+        # Normal non-holiday week: Thu Nov 5, 2026 -> Fri Nov 13 (8 DTE), Fri Nov 20 (15 DTE)
+        f0, b0 = next_weekly_fridays(dt.date(2026, 11, 5), min_front_dte=6)
+        self.assertEqual(f0, dt.date(2026, 11, 13))
+        self.assertEqual(b0, dt.date(2026, 11, 20))
+        self.assertEqual(f0.weekday(), 4)
+        self.assertEqual(b0.weekday(), 4)
 
-        # Thursday Dec 10, 2026 -> front Friday Dec 18, 2026 (8 DTE), back Friday Dec 25, 2026 (15 DTE)
-        f2, b2 = next_weekly_fridays(dt.date(2026, 12, 10), min_front_dte=6)
-        self.assertEqual((f2 - dt.date(2026, 12, 10)).days, 8)
-        self.assertEqual((b2 - dt.date(2026, 12, 10)).days, 15)
+        # Holiday rollback (OCC/CBOE rule): Thu Dec 17, 2026 ->
+        # Dec 25 (Christmas) rolls back to Thu Dec 24; Jan 1 (New Year's) rolls back to Thu Dec 31!
+        f_xmas, b_ny = next_weekly_fridays(dt.date(2026, 12, 17), min_front_dte=6)
+        self.assertEqual(f_xmas, dt.date(2026, 12, 24))
+        self.assertEqual(b_ny, dt.date(2026, 12, 31))
+        self.assertEqual(f_xmas.weekday(), 3)  # Thursday
+        self.assertEqual(b_ny.weekday(), 3)    # Thursday
 
     def test_build_live_friday_ticket_and_guardrails(self) -> None:
         acfg = TimeFliesAdvisorConfig(account_size=20_000.0, max_utilization_pct=0.30)

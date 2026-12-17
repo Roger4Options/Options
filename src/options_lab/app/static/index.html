@@ -1409,6 +1409,7 @@
               <th>Instrument</th>
               <th class="right">BP / Risk</th>
               <th class="right">Live Mark / Unrl Return (%)</th>
+              <th class="right">Max Potential (R/R)</th>
               <th class="right">SL / K1 / Target</th>
               <th class="right">Action</th>
             </tr>
@@ -2329,10 +2330,15 @@
           const pTxt = mk.unrealized_bp_pct != null
             ? `${mk.unrealized_bp_pct >= 0 ? '+' : ''}${mk.unrealized_bp_pct}%`
             : (mk.unrealized_pnl_usd != null ? `${mk.unrealized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(mk.unrealized_pnl_usd)}` : "—");
-          return `<div class="qpos-pill">
+          const qtp = mk.quick_tp_50 || {};
+          const rrChip = qtp.triggered
+            ? `<span class="badge b-entry" title="${qtp.note || ''}">CLOSE · 50% TP</span>`
+            : (mk.max_rr != null ? `<span class="muted num">Max ${mk.max_rr}x</span>` : "");
+          return `<div class="qpos-pill" style="${qtp.triggered ? 'border-color:var(--green-border);' : ''}">
             <strong>${p.symbol}</strong>
             <span class="muted">${p.direction.toUpperCase()} x${p.qty}</span>
             <span class="num" style="color:${pCol};font-weight:700;">${pTxt}</span>
+            ${rrChip}
           </div>`;
         }).join("")
       : "";
@@ -2367,21 +2373,35 @@
             <b style="color:${col}">${pctMain}</b>
             ${markBadge}
           </div>
-          <div class="muted">${subDetails} · ${p.entry_price ? p.entry_price + ' &rarr; ' : 'Live '}${mk.live_price ?? '—'}</div>`;
+          <div class="muted">${subDetails} · ${p.entry_price ? Number(p.entry_price).toFixed(2) + ' &rarr; ' : 'Live '}${mk.live_price != null ? Number(mk.live_price).toFixed(2) : '—'}</div>`;
       } else if (mk.live_price != null) {
         markHtml = `<b>${mk.live_price}</b><div class="muted">${mk.mark_note}</div>`;
       }
+      const qtp = mk.quick_tp_50 || {};
+      const qtpLine = qtp.triggered
+        ? `<div style="margin-top:3px;"><span class="badge b-entry" title="${qtp.note || ''}">&#10003; ${qtp.badge}</span></div>`
+        : (qtp.eligible ? `<div class="muted">${qtp.note}</div>` : "");
+      let maxPotHtml = `<span class="muted">${mk.max_potential_note || '—'}</span>${qtpLine}`;
+      if (mk.max_profit_usd != null) {
+        const rrTxt = mk.max_rr != null ? `${mk.max_rr}x R/R` : '';
+        const bpTxt = mk.max_return_bp_pct != null ? `+${mk.max_return_bp_pct}% BP` : '';
+        maxPotHtml = `<b style="color:var(--green);">${rrTxt || bpTxt}</b><div class="muted">+${fmtUsd(mk.max_profit_usd)}${bpTxt && rrTxt ? ' · ' + bpTxt : ''}${mk.max_potential_note ? ' · ' + mk.max_potential_note : ''}</div>${qtpLine}`;
+      }
+      const closeBtn = qtp.triggered
+        ? `<button class="success sm" onclick="closePos('${p.id}')" title="${qtp.note || ''}">Close (+50% TP)</button>`
+        : `<button class="danger sm" onclick="closePos('${p.id}')">Close</button>`;
       return `
-      <tr>
+      <tr style="${qtp.triggered ? 'background:rgba(34,197,94,0.06);' : ''}">
         <td class="mono"><b>${p.id}</b><div class="muted">${p.sleeve.toUpperCase()} · ${p.entry_date}</div></td>
         <td><strong style="color:#fff;">${p.symbol}</strong><div class="muted">${p.category}</div></td>
         <td>${p.instrument} <span class="badge b-neutral">${p.direction.toUpperCase()} x${p.qty}</span></td>
         <td class="mono right">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
         <td class="mono right">${markHtml}</td>
+        <td class="mono right">${maxPotHtml}</td>
         <td class="mono right">${p.stop_price ?? '—'} / ${p.k1_price ?? '—'} / ${p.target_price ?? (p.exit_by_date || '—')}</td>
-        <td class="right"><button class="danger sm" onclick="closePos('${p.id}')">Close</button></td>
+        <td class="right">${closeBtn}</td>
       </tr>`;
-    }).join("") || `<tr><td colspan="7" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
+    }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
 
     // Performance Journal KPIs, Realized Equity Curve & Closed Trades
     const tfStat = (jrn.by_sleeve || {}).timeflies || { trades: 0, pnl: 0 };
