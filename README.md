@@ -32,7 +32,7 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 | Dimension | Sleeve 1: Simon Black **TimeFlies** | Sleeve 2: **JDB (`@JDB_trading`)** |
 | :--- | :--- | :--- |
 | **Role** | Weekly theta income ("pay the bills" in calm/range-bound markets) | Multi-week directional convexity & crash-tail protection |
-| **Timeframe / Cadence** | Weekly (`8/15 DTE` Thu entry → `2 DTE` Wed hard exit) | Higher-timeframe Weekly (`W`) & Monthly (`M`) closes + intraday limit fills |
+| **Timeframe / Cadence** | Weekly (`8/15 DTE` Thu entry → `2 DTE` Wed hard exit; auto-rolls Friday holidays like Christmas/New Year's back to Thursday per OCC/CBOE rules) | Higher-timeframe Weekly (`W`) & Monthly (`M`) closes + intraday limit fills |
 | **Core Structure** | 5-leg delta-neutral: Downside Put Diagonal + Upside Call BWB | `C1` Dominant-MA breakout · `C2` `50%` Fib retracement short (`SL @ 69.44%`, target `MA200`) · `C3` Bollinger pullback/top · `C4` RSI divergence |
 | **EU Trader Friendly?** | **Yes** — cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`), zero assignment / zero PRIIPs block | **Yes** — EU Vertical Debit Spreads and/or CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MGC`), zero short-stock borrow |
 | **Key Risk Guardrails** | Cash sleeve separated from Deployed BP (`\$3k` cash → `<= \$1k` BP on `XSP`, or `~\$1.7k` BP on `^RUT`); `+10%` TP / `-18%` SL / `2 DTE` exit; IV cap (`RVX <= 30%`, `VIX <= 25%`) | `>= 1:5` R/R gate · `Max 2/Category` sector cap · `QQQ < Weekly EMA20` macro short-regime gate · `<= 10%` total open risk · `50%` max notional cap |
@@ -57,11 +57,11 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 2. **Live Drift Protection:** Between Friday close and Monday/intraday execution, price can move. On every 5-minute Fast Clock poll, the engine recalculates **`Live R/R`** from the current spot price to Stop and Target — if price ran away and Live R/R drops below `5.0x`, the signal is automatically held/blocked so you never chase a degraded entry.
 3. **Position Sizing & Max Return (`%`):** Sized strictly to `1R` (`1%–3%` of JDB sleeve), displaying both **Max Return (`%`)** on deployed Buying Power and exact `$` / `R` upside directly on the Action Queue card.
 
-#### Deep Dive: Tier 2 (`C2` 50% Fib Retracement Traps)
+#### Deep Dive: Tier 2 (`C2` 50%–61.8% Golden Pocket Retracement Traps)
 1. **Step 1 — Trend Exhaustion & Breakdown:** A stock/index rides its Dominant MA (`EMA20`/`SMA20`/`EMA50`/`SMA50`) for an extended bull streak, then closes decisively **below** that Dominant MA.
-2. **Step 2 — Fibonacci Anchor:** The engine anchors the retracement between the **cycle Swing High (`H`)** and the **Post-Breakdown Low (`L`)**:
-   - **Limit Entry (`50%` Fib):** `L + 0.50 * (H - L)` — you wait for trapped bulls to drive a dead-cat bounce right back into resistance.
-   - **Hard Stop (`69.44%` Fib):** `L + 0.6944 * (H - L)` — tight invalidation just above the `61.8%` golden pocket, giving asymmetric `>= 1:5` R/R back down to `MA200`.
+2. **Step 2 — Fibonacci Anchor (`50%–61.8%` Golden Pocket):** The engine anchors the retracement between the **cycle Swing High (`H`)** and the **Post-Breakdown Low (`L`)**:
+   - **Golden Pocket Entry Zone (`50.0%–61.8%` Fib):** `L + 0.50 * (H - L)` through `L + 0.618 * (H - L)` — you wait for trapped bulls to drive a dead-cat bounce right back into resistance.
+   - **Hard Stop (`69.44%` Fib):** `L + 0.6944 * (H - L)` — tight invalidation just above the `61.8%` golden pocket, giving asymmetric `>= 1:5` R/R back down to `MA200`. Any weekly **close** `>= 69.44%` strictly invalidates the setup; minor rejected stop-hunt wicks (`<= 2.0%` overshoot closing back inside `50%–61.8%`) stay valid with the stop re-anchored `+0.5%` above the wick.
 3. **Step 3 — Discipline:** Never short the initial breakdown low. Let the watcher track the bounce automatically (`ARMED` → `APPROACHING` ≤ `1.5%` → `ENTRY_SIGNAL` on touch). If price rips straight above `69.44%`, the setup auto-transitions to **`INVALIDATED`**.
 
 #### How Dominant MA Selection & Monthly (`M`) Priority Work
@@ -77,9 +77,11 @@ Choose your JDB execution vehicle via `--instrument` / `--jdb-instrument` (or in
 
 | Mode | What It Proposes | Best For | Built-In Safety Guardrails |
 | :--- | :--- | :--- | :--- |
+| **`auto`** | **All Instruments — Auto-Suggest Most Efficient:** Evaluates Full E-Minis, Micros, EU Spreads, and JDB Original on every ticker and selects the optimal vehicle | Any account size wanting the best capital & fee efficiency automatically | Prefers Full E-Mini (`>= 10` micros), Micros (`1–9` fit), or EU Spreads (when `1x` micro > `1R` or single stocks) |
 | **`options`** | Defined-risk EU Vertical Debit Spreads (`Bear Put` for shorts, `Bull Call` for longs, `~180 DTE`) | Small EU accounts (`\$10k–\$35k`), single stocks, zero margin-call risk | Flags when `1x` wide spread costs `> 1R` so you narrow the width; never shorts stock |
-| **`mes`** | CME Micro / Full E-Mini Futures on supported macro ETFs, with automatic EU options fallback on single stocks | Accounts wanting linear `>= 5x` R/R without theta/put-skew drag | **Small-account lock:** outputs `0x` and redirects to EU spreads whenever `1x` micro stop `> 1R` or margin `> 30%` sleeve. **Large-account scaling:** consolidates `>= 10` micros into Full E-Minis (`ES`/`NQ`/`RTY`) + micro remainder |
-| **`both`** *(default)* | Displays **EU Vertical Spread** and **CME Micro Future** side-by-side | Comparing exact R/R and `1R` sizing before placing an order | Same `0x` small-account protection & large-account scaling |
+| **`mes`** | CME Micro Futures (`MES`/`MNQ`/`M2K`/`MYM`/`MGC`) on supported macro ETFs, with automatic EU options fallback on single stocks | Accounts wanting linear `>= 5x` R/R without theta/put-skew drag | **Small-account lock:** outputs `0x` and redirects to EU spreads whenever `1x` micro stop `> 1R` or margin `> 30%` sleeve |
+| **`emini`** | CME Full E-Mini Futures (`ES`/`NQ`/`RTY`/`YM`/`GC`, 10× micro point value & lower fees) with Micro/Spread fallback | Larger accounts (`\$100k+`) trading macro indices/gold | Automatically falls back to Micros or EU Spreads whenever `1x` full E-Mini stop exceeds `1R` |
+| **`both`** *(default)* | Displays **EU Vertical Spread** and **CME Micro & E-Mini Future** side-by-side | Comparing exact R/R and `1R` sizing before placing an order | Same `0x` small-account protection & large-account E-Mini scaling |
 | **`jdb_original`** | Authentic `@JDB_trading` **`2/3` Linear Cake Shares** (hard stop, hand-off at `K1`) + **`1/3` 3-Strike OTM Option Ladder (`K1`/`K2`/`K3`, `~365 DTE`)** | Larger non-PRIIPs accounts (`\$100k+`) trading the exact original JDB system | **5x Gate:** if an overpriced put ladder drags staged R/R `< 5.0x` while linear shares offer `>= 5.0x`, flags **`LADDER FAIL -> USE 100% LINEAR`** with exact full-`1R` share count |
 
 ### Supported CME Micro / E-Mini Futures Mapping
@@ -110,15 +112,17 @@ ARMED ──(within 1.5%)──▶ APPROACHING ──(level hit + live R/R >= 5x
 ### Open-Position Exit & Management Alerts
 Every trade logged in `data/positions.json` is automatically watched on every Fast Clock tick for:
 * **`EXIT_SL`** — live price breached hard stop-loss.
+* **`QUICK_TP_50`** — **Quick Take-Profit 50% Rule:** unrealized profit reached **`>= +50%` of Buying Power** while **`> 50%` of time to expiration** remains → suggests closing early to lock fast gains (highlights row + green `Close (+50% TP)` button).
 * **`HANDOFF_K1`** — price reached `K1` (close linear Cake, let Cherry options run).
 * **`TARGET_HIT`** — primary structural target (`MA200` / band expansion) reached.
-* **`EXIT_2DTE`** — TimeFlies Wednesday `2 DTE` hard gamma exit date reached.
+* **`EXIT_2DTE`** — TimeFlies `2 DTE` hard gamma exit date reached (holiday-adjusted to an open U.S. trading day).
 
 ### Local Web Desk (`http://127.0.0.1:8080`)
-* **Custom Strategy Modal:** Switch live between **`Both (Barbell)`**, **`JDB Only`**, or **`TimeFlies Only`** with custom capital, BP, risk `%`, and instrument — zero restart or JSON edits needed.
-* **Action Queue Cards & Hard Guards:** Exact order tickets, live prices, Trigger / Stop / `K1` / Target levels, **Max Return (`%` / `$` / `R`)** on every entry/armed setup, **Hard `VRP < 0` TimeFlies Guard** (`BLOCKED_NEG_VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **1-Click "Mark Filled"** + **1-Click "Close"**.
-* **Interactive Entry Visualizer & Broker Quote Auditor:** Click **Visualize** on any JDB setup for a pure-SVG candlestick chart (`EMA20`, `SMA50/200`, `BB20`, Risk/Reward zones) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click **Visualize** on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
-* **Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live **Current Unrealized Return (`%` / `$` / `R`)** across all open positions (exact mark for linear/futures, Black-Scholes/tent estimate for options), **Portfolio Net Beta & Cross-Sector Correlation Check** (Long vs. Short risk `$` + `6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), closed-trade KPI strip (Win Rate, Realized Return `%`, Profit Factor, Avg R, Max DD, Sleeve Breakdown), inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
+* **4-Tab Matte Charcoal Trading Desk:** Clean, zero-dependency institutional workspace (**Action Desk**, **Watchlist Radar**, **Positions & Journal**, **Signal Feed**) with persistent tab state across 15s auto-refresh and `Escape` modal dismissal.
+* **Master–Detail Split Action Desk:** Compact sleeve-grouped left triage queue (**Sleeve 1 · TimeFlies** + **Sleeve 2 · JDB**, `↑`/`↓` keyboard navigation) paired with a sticky right **Trade Inspector** showing humanized setup labels, **Max Possible Return (`% on BP` / `$` / `R` / `% Acct`)**, **★ Most Efficient Vehicle** suggestion, inline piecewise **Mini-Viz + Simulated Strategy PnL**, multi-line **Execution Ticket** with **1-click Copy**, and **1-Click "Mark Filled"** (all 6 instrument types) + **Dismiss**.
+* **Hard Risk & Event Guards:** Always-on **`BLOCKED_HELD`** guard on already-open tickers, **Hard `VRP < 0` TimeFlies Guard** (`STAND DOWN — NEG VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **Custom Strategy Modal** (`Both`, `JDB Only`, `TimeFlies Only` + `auto`/`emini`/`mes`/`options`/`both`/`jdb_original`).
+* **Interactive Entry Visualizer & Broker Quote Auditor:** Click **Full Chart & Spread Audit** on any JDB setup for a pure-SVG candlestick chart (`EMA20`, `SMA50/200`, `BB20`, Risk/Reward zones) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
+* **Positions, Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live **Current Unrealized Return (`% on BP` / `$` / `R`)** and **Max Potential (`R/R`, `$`, `% on BP`)** across all open positions (exact mark for linear/micros/E-Minis, Black-Scholes/tent estimate for options), **Quick 50% TP** close suggestions, **Portfolio Net Beta & Cross-Sector Correlation Check** (`6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), **Open + Realized Sleeve Attribution**, inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
 * **Automated Weekly Digests & Built-In Scheduler:** Auto-dispatches a **Thursday TimeFlies Digest** (`19:30 CET / 13:30 ET`) and runs a **Friday Post-Close Slow Sync + JDB Digest** (`22:15 CET / 16:15 ET`) while the app is running, plus an on-demand **Send Digest** button (`POST /api/actions/send-digest`) and `python run.py schedule` Windows Task Scheduler helper.
 * **Security:** Bound strictly to `127.0.0.1` with JSON-only + `X-OptionsLab-Client` + localhost `Origin` CSRF protection on all `POST /api/*` routes.
 
@@ -196,7 +200,7 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit, integration & E2E test suite (44 tests)
+# Run full unit, integration & E2E test suite (46 tests)
 python run.py test
 ```
 
@@ -241,7 +245,7 @@ Options/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   └── timeflies/                  # backtest.py, advisor.py
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 44 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
+└── tests/                                  # 46 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
 ```
 
 ---
@@ -266,7 +270,7 @@ Options/
 ## 10. Requirements, Testing & Caveats
 
 * **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **44** unit, integration, and CLI E2E tests execute offline).
+* **Testing:** Run `python run.py test` (all **46** unit, integration, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).
