@@ -77,20 +77,32 @@ class SignalAppController:
             return res
 
     def sync_custom(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Apply an ad-hoc custom strategy setup (jdb, timeflies, or both) directly from the Web UI."""
+        """Apply an ad-hoc custom strategy setup (jdb, timeflies, both, or mean_reversion) directly from the Web UI."""
         strat = str(body.get("strategy", "both")).lower()
-        mode_map = {"both": "barbell", "barbell": "barbell", "jdb": "jdb_only", "jdb_only": "jdb_only", "timeflies": "timeflies_only", "timeflies_only": "timeflies_only"}
+        mode_map = {
+            "both": "barbell",
+            "barbell": "barbell",
+            "jdb": "jdb_only",
+            "jdb_only": "jdb_only",
+            "timeflies": "timeflies_only",
+            "timeflies_only": "timeflies_only",
+            "mean_reversion": "mean_reversion_only",
+            "mean_reversion_only": "mean_reversion_only",
+            "mr": "mean_reversion_only",
+        }
         strategy_mode = mode_map.get(strat, "barbell")
+        enable_mr = bool(body.get("enable_mean_reversion", strategy_mode == "mean_reversion_only"))
         account = max(500.0, float(body.get("account", 20000.0)))
-        tf_cap = account if strategy_mode == "timeflies_only" else (0.0 if strategy_mode == "jdb_only" else float(body.get("timeflies_capital", 3000.0)))
-        tf_bp = 0.0 if strategy_mode == "jdb_only" else float(body.get("timeflies_bp", min(1000.0, tf_cap)))
+        tf_cap = account if strategy_mode == "timeflies_only" else (0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else float(body.get("timeflies_capital", 3000.0)))
+        tf_bp = 0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else float(body.get("timeflies_bp", min(1000.0, tf_cap)))
         jdb_risk = float(body.get("jdb_risk", 0.02))
         jdb_inst = str(body.get("jdb_instrument", "both"))
         refresh = bool(body.get("refresh_cache", False))
-        tag_inst = "tf" if strategy_mode == "timeflies_only" else jdb_inst
+        tag_inst = "tf" if strategy_mode == "timeflies_only" else ("mr" if strategy_mode == "mean_reversion_only" else jdb_inst)
         override = {
             "name": f"custom_{strategy_mode}_{int(account // 1000)}k_{tag_inst}",
             "strategy_mode": strategy_mode,
+            "enable_mean_reversion": enable_mr,
             "account": account,
             "timeflies_capital": tf_cap,
             "timeflies_bp": tf_bp,
@@ -98,7 +110,7 @@ class SignalAppController:
             "jdb_instrument": jdb_inst,
             "jdb_watchlist": str(body.get("watchlist", "config/watchlists/jdb_50.json")),
             "allow_large_barbell": True,  # User explicitly chose Both in Custom Setup UI
-            "description": f"Custom UI ({strategy_mode}): ${account:,.0f}",
+            "description": f"Custom UI ({strategy_mode}{' + MR' if enable_mr and strategy_mode != 'mean_reversion_only' else ''}): ${account:,.0f}",
         }
         self.profile_override = override
         return self.sync_now(profile_name=override["name"], refresh_cache=refresh)
@@ -129,10 +141,19 @@ class SignalAppController:
             raise KeyError(f"Signal not found: {signal_key}")
         payload = sig.get("payload", {})
         qty = int(body.get("qty", payload.get("recommended_qty", payload.get("recommended_lots", 1))))
-        bp = float(body.get("buying_power_usd", payload.get("recommended_bp_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0)))))
-        risk = float(body.get("risk_usd", payload.get("recommended_risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0)))))
+        combo_a_bp = float(body.get("combo_a_bp_usd") or 0.0)
+        combo_b_bp = float(body.get("combo_b_bp_usd") or 0.0)
+        if combo_a_bp > 0 or combo_b_bp > 0:
+            bp = round(combo_a_bp + combo_b_bp, 2)
+        else:
+            bp = float(body.get("buying_power_usd", payload.get("recommended_bp_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0)))))
+        default_risk = round(bp * 0.18, 2) if (sig["sleeve"] == "timeflies" and (combo_a_bp > 0 or combo_b_bp > 0)) else payload.get("recommended_risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0)))
+        risk = float(body.get("risk_usd", default_risk))
         inst = str(body.get("instrument", payload.get("recommended_instrument", "option_5leg" if sig["sleeve"] == "timeflies" else "option_spread")))
-        notes = str(body.get("notes", sig.get("execution_summary", "")))[:240]
+        notes = str(body.get("notes", sig.get("execution_summary", "")))
+        if (combo_a_bp > 0 or combo_b_bp > 0) and "Combo A BP:" not in notes:
+            notes = f"{notes} | Combo A BP: ${combo_a_bp:,.0f} + Combo B BP: ${combo_b_bp:,.0f}"
+        notes = notes[:240]
         entry_px = float(body.get("entry_price", sig["last_price"] or sig["trigger_price"]))
         stop_px = float(body.get("stop_price", sig["stop_price"])) if sig["stop_price"] else None
         k1_px = float(body.get("k1_price", sig["k1_price"])) if sig["k1_price"] else None

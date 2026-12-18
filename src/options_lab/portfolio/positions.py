@@ -13,7 +13,7 @@ from typing import Any, Literal, Optional
 @dataclasses.dataclass
 class Position:
     id: str
-    sleeve: Literal["timeflies", "jdb"]
+    sleeve: Literal["timeflies", "jdb", "mean_reversion"]
     status: Literal["open", "closed"]
     symbol: str
     category: str
@@ -78,7 +78,7 @@ def save_positions(path: Path, positions: list[Position]) -> None:
 
 def add_position(
     path: Path,
-    sleeve: Literal["timeflies", "jdb"],
+    sleeve: Literal["timeflies", "jdb", "mean_reversion"],
     symbol: str,
     category: str,
     instrument: str,
@@ -96,7 +96,7 @@ def add_position(
 ) -> Position:
     positions = load_positions(path)
     edate = entry_date or dt.date.today().isoformat()
-    prefix = "TF" if sleeve == "timeflies" else "JDB"
+    prefix = "TF" if sleeve == "timeflies" else ("MR" if sleeve == "mean_reversion" else "JDB")
     sym_u = symbol.upper()
     existing_ids = {p.id for p in positions}
     base_id = f"{prefix}-{edate}-{sym_u}"

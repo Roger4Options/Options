@@ -810,6 +810,68 @@ class TestSignalApp(unittest.TestCase):
             q_low = _evaluate_quick_tp_50(p, unrealized_pnl_usd=250.0, unrealized_bp_pct=25.0, today=dt.date(2026, 12, 19))
             self.assertFalse(q_low["triggered"])
 
+    def test_mean_reversion_sleeve_in_signal_engine_and_positions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = SignalDB(Path(tmp) / "s.db")
+            pfile = Path(tmp) / "p.json"
+            db.upsert_armed_signal(
+                {
+                    "signal_key": "small_20k:MR:SPY:D:RSI2_IBS:2026-12-18",
+                    "profile": "small_20k",
+                    "sleeve": "mean_reversion",
+                    "symbol": "SPY",
+                    "category": "CME_Micro_MR",
+                    "timeframe": "D",
+                    "setup_type": "RSI2_IBS_LONG",
+                    "direction": "long",
+                    "tier": "MR_DAILY",
+                    "score": 92,
+                    "trigger_price": 580.0,
+                    "stop_price": 565.0,
+                    "target_price": 590.0,
+                    "k1_price": 590.0,
+                    "last_price": 580.0,
+                    "distance_pct": 0.0,
+                    "state": "ENTRY_SIGNAL",
+                    "execution_summary": "BUY 1x MES @ ~5800 | SL ~5650",
+                    "wait_note": "RSI(2)=6.2, IBS=0.14",
+                    "payload": {
+                        "micro": "MES",
+                        "rsi2": 6.2,
+                        "ibs": 0.14,
+                        "above_trend": True,
+                        "mr_status": "ENTER_LONG",
+                        "recommended_instrument": "cme_micro_future",
+                        "recommended_qty": 1,
+                        "recommended_bp_usd": 1350.0,
+                        "recommended_risk_usd": 525.0,
+                    },
+                }
+            )
+            now_t = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.timezone.utc)
+
+            # 1. Live price above stop -> stays ENTRY_SIGNAL
+            q_ok = {"SPY": LiveQuote("SPY", 580.5, 581.0, 579.0, 580.0, 0.09, "REGULAR", now_t.isoformat())}
+            evaluate_fast_tick(db, "small_20k", q_ok, pfile, now_utc=now_t)
+            self.assertEqual(db.get_signal("small_20k:MR:SPY:D:RSI2_IBS:2026-12-18")["state"], "ENTRY_SIGNAL")
+
+            # 2. Log open mean_reversion position -> prefix MR- and signal transitions to BLOCKED_HELD
+            pos = add_position(
+                pfile, sleeve="mean_reversion", symbol="SPY", category="CME_Micro_MR",
+                instrument="cme_micro_future", direction="long", qty=1,
+                buying_power_usd=1350.0, risk_usd=525.0, entry_price=580.0, stop_price=565.0, target_price=590.0,
+            )
+            self.assertTrue(pos.id.startswith("MR-"))
+            evaluate_fast_tick(db, "small_20k", q_ok, pfile, now_utc=now_t)
+            self.assertEqual(db.get_signal("small_20k:MR:SPY:D:RSI2_IBS:2026-12-18")["state"], "BLOCKED_HELD")
+
+            # 3. Live low breaches stop -> INVALIDATED + open-position EXIT_SL alert emitted
+            q_sl = {"SPY": LiveQuote("SPY", 564.0, 580.0, 563.5, 580.0, -2.76, "REGULAR", now_t.isoformat())}
+            evaluate_fast_tick(db, "small_20k", q_sl, pfile, now_utc=now_t)
+            self.assertEqual(db.get_signal("small_20k:MR:SPY:D:RSI2_IBS:2026-12-18")["state"], "INVALIDATED")
+            alerts = db.list_alerts(limit=10)
+            self.assertTrue(any(a["event_type"] == "EXIT_SL" and a["symbol"] == "SPY" for a in alerts))
+
 
 if __name__ == "__main__":
     unittest.main()

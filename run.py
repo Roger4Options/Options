@@ -24,6 +24,9 @@ Usage:
   python run.py barbell --profile small_20k           # Explicit Small-Account Barbell (<= $35k guardrail)
   python run.py jdb --profile jdb_original_100k       # Explicit Standalone JDB
   python run.py timeflies --profile small_20k_rut
+  python run.py ddo --symbol ^GSPC --account 20000    # Standalone DataDrivenOptions Top-3 weekly plan (not in Web App)
+  python run.py mr --account 20000                    # Standalone Connors RSI(2)+IBS Daily/Weekly CME Micro Scanner
+  python run.py vix-curl --account 20000              # Standalone VIX Panic Curl (XSP Put Spread / MES) Scanner
   python run.py positions list | add | close
   python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
   python run.py test
@@ -61,9 +64,12 @@ from options_lab.portfolio.positions import (  # noqa: E402
     close_position,
     load_positions,
 )
+from options_lab.strategies.ddo import advisor as ddo_advisor_mod  # noqa: E402
 from options_lab.strategies.jdb import advisor as jdb_advisor_mod  # noqa: E402
 from options_lab.strategies.jdb import options_check as jdb_opt_mod  # noqa: E402
+from options_lab.strategies.mean_reversion import advisor as mr_mod  # noqa: E402
 from options_lab.strategies.timeflies import advisor as tf_advisor_mod  # noqa: E402
+from options_lab.strategies.vix_curl import advisor as vix_curl_mod  # noqa: E402
 
 PROFILES_PATH = ROOT / "config" / "profiles.json"
 DEFAULT_POSITIONS_PATH = ROOT / "data" / "positions.json"
@@ -436,6 +442,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_jdb(rest)
     if cmd == "timeflies":
         return _cmd_timeflies(rest)
+    if cmd == "ddo":
+        return ddo_advisor_mod.main(rest)
+    if cmd == "mr":
+        return mr_mod.main(rest)
+    if cmd == "vix-curl":
+        return vix_curl_mod.main(rest)
     if cmd == "positions":
         return _cmd_positions(rest)
     if cmd == "options-check":

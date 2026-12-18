@@ -462,6 +462,51 @@ def _estimate_open_max_potential(pos: Position) -> dict[str, Any]:
     }
 
 
+def _compute_open_dte(pos: Position, today: dt.date | None = None) -> dict[str, Any]:
+    """Compute live Days to Expiration (DTE) for open option positions (spreads, 5-leg TimeFlies, JDB Original)."""
+    inst = (pos.instrument or "").lower()
+    if inst not in ("option_spread", "option_5leg", "jdb_original") and pos.sleeve != "timeflies":
+        return {"dte": None, "days_to_exit": None, "dte_label": None}
+
+    ref_day = today or dt.date.today()
+    dte: int | None = None
+    days_to_exit: int | None = None
+
+    if inst == "option_5leg" or pos.sleeve == "timeflies":
+        # Check explicit ISO front expiry in notes (e.g. `2026-12-24 251P`)
+        m_iso = re.search(r"(20\d{2}-\d{2}-\d{2})", pos.notes or "")
+        if m_iso:
+            try:
+                front_exp = dt.date.fromisoformat(m_iso.group(1))
+                dte = max(0, (front_exp - ref_day).days)
+            except ValueError:
+                pass
+        if pos.exit_by_date:
+            try:
+                ex_d = dt.date.fromisoformat(pos.exit_by_date[:10])
+                days_to_exit = (ex_d - ref_day).days
+                if dte is None:
+                    dte = max(0, days_to_exit + 2)
+            except ValueError:
+                pass
+        if dte is None:
+            dte = max(0, 8 - _days_since(pos.entry_date, ref_day))
+        lbl = f"{dte}d DTE" + (f" · Exit {days_to_exit}d" if days_to_exit is not None and days_to_exit > 0 else (" · EXIT NOW" if days_to_exit is not None and days_to_exit <= 0 else ""))
+        return {"dte": dte, "days_to_exit": days_to_exit, "dte_label": lbl}
+
+    # JDB option_spread / jdb_original
+    if pos.exit_by_date:
+        try:
+            dte = max(0, (dt.date.fromisoformat(pos.exit_by_date[:10]) - ref_day).days)
+        except ValueError:
+            pass
+    if dte is None:
+        m = re.search(r"~?\s*(\d{1,3})\s*(?:d\b|dte\b)", pos.notes or "", re.IGNORECASE)
+        init_dte = int(m.group(1)) if m else (365 if inst == "jdb_original" else 180)
+        dte = max(0, init_dte - _days_since(pos.entry_date, ref_day))
+    return {"dte": dte, "days_to_exit": None, "dte_label": f"{dte}d DTE"}
+
+
 def _evaluate_quick_tp_50(
     pos: Position,
     unrealized_pnl_usd: float | None,
@@ -555,10 +600,12 @@ def compute_portfolio_analytics(
     by_sleeve: dict[str, dict[str, Any]] = {
         "timeflies": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
         "jdb": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
+        "mean_reversion": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
     }
     for p in open_pos:
         mk = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
         mk.update(_estimate_open_max_potential(p))
+        mk.update(_compute_open_dte(p))
         mk["quick_tp_50"] = _evaluate_quick_tp_50(p, mk.get("unrealized_pnl_usd"), mk.get("unrealized_bp_pct"))
         open_marks[p.id] = mk
         r_u = float(p.risk_usd or 0.0)

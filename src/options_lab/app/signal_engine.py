@@ -32,12 +32,15 @@ from options_lab.app.journal import (
 )
 from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
+from options_lab.core.data import load_or_fetch_yahoo_bars
 from options_lab.core.instruments import select_most_efficient_instrument
 from options_lab.core.profiles import list_profiles, load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
 from options_lab.portfolio.positions import load_positions, summarize_open_positions
 from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
 from options_lab.strategies.jdb.portfolio import fetch_watchlist_bars, load_watchlist_metadata
+from options_lab.strategies.mean_reversion.advisor import run_rsi2_ibs_scanner
+from options_lab.strategies.mean_reversion.backtest import DEFAULT_MR_SYMBOLS, RSI2IBSConfig
 from options_lab.strategies.timeflies.advisor import DEFAULT_CANDIDATES
 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, load_symbol_and_vol_series
 
@@ -207,7 +210,18 @@ def sync_armed_setups(
     prof_name = str(profile_override.get("name") or profile_name or "custom") if profile_override is not None else load_profile(profile_name, profiles_path)[0]
     prof = dict(profile_override) if profile_override is not None else load_profile(profile_name, profiles_path)[1]
     raw_mode = str(prof.get("strategy_mode", "barbell")).lower()
-    strategy_mode = {"both": "barbell", "barbell": "barbell", "jdb": "jdb_only", "jdb_only": "jdb_only", "timeflies": "timeflies_only", "timeflies_only": "timeflies_only"}.get(raw_mode, "barbell")
+    strategy_mode = {
+        "both": "barbell",
+        "barbell": "barbell",
+        "jdb": "jdb_only",
+        "jdb_only": "jdb_only",
+        "timeflies": "timeflies_only",
+        "timeflies_only": "timeflies_only",
+        "mean_reversion": "mean_reversion_only",
+        "mean_reversion_only": "mean_reversion_only",
+        "mr": "mean_reversion_only",
+    }.get(raw_mode, "barbell")
+    enable_mr = bool(prof.get("enable_mean_reversion", strategy_mode == "mean_reversion_only"))
     inst_mode = prof.get("jdb_instrument", "both")
     account = float(prof["account"])
     tf_cap = float(prof.get("timeflies_capital", account if strategy_mode == "timeflies_only" else 0.0))
@@ -221,7 +235,28 @@ def sync_armed_setups(
     cap_summary: dict[str, Any] = {}
     jdb_section: dict[str, Any] = {}
 
-    if strategy_mode == "timeflies_only":
+    if strategy_mode == "mean_reversion_only":
+        macro_summary = {
+            "jdb_macro_verdict": "DISABLED (Connors RSI(2)+IBS Only)",
+            "timeflies_vol_verdict": "DISABLED (Connors RSI(2)+IBS Only)",
+            "breadth_above_ema20_pct": "—",
+            "breadth_above_ma200_pct": "—",
+            "semis_below_ema20": "—",
+        }
+        cap_summary = {
+            "strategy_mode": "mean_reversion_only",
+            "total_account_usd": account,
+            "account_tier": "CONNORS RSI(2)+IBS ONLY (CME Micros)",
+            "jdb_instrument_mode": "mes",
+            "timeflies_sleeve_usd": 0.0,
+            "timeflies_target_bp_usd": 0.0,
+            "tf_deployed_bp_usd": 0.0,
+            "jdb_sleeve_usd": 0.0,
+            "jdb_1r_usd": round(account * jdb_risk, 2),
+            "jdb_max_open_risk_usd": 0.0,
+            "enable_mean_reversion": True,
+        }
+    elif strategy_mode == "timeflies_only":
         from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, run_timeflies_advisor
 
         tf_map: dict[str, Any] = {}
@@ -617,9 +652,97 @@ def sync_armed_setups(
             }
         )
 
+    # Sleeve 3: Connors RSI(2) + IBS Daily Mean-Reversion Overlay (CME Micros)
+    if enable_mr:
+        cap_summary["enable_mean_reversion"] = True
+        mr_bars_map: dict[str, Any] = {}
+        for msym in DEFAULT_MR_SYMBOLS:
+            try:
+                mb = load_or_fetch_yahoo_bars(
+                    msym,
+                    years=15,
+                    cache_dir=cache_dir,
+                    refresh_cache=refresh_cache,
+                    max_cache_age_hours=max_cache_age_hours,
+                )
+                if len(mb) >= 210:
+                    mr_bars_map[msym] = mb
+            except Exception:
+                continue
+        if mr_bars_map:
+            mr_cfg = RSI2IBSConfig(account_size=account, risk_pct_per_trade=min(0.03, max(0.01, jdb_risk)))
+            mr_rep = run_rsi2_ibs_scanner(mr_bars_map, mr_cfg, include_backtest=False)
+            open_mr_syms = {p.symbol.upper() for p in positions if p.status == "open" and p.sleeve == "mean_reversion"}
+            mr_entries = 0
+            mr_bear = 0
+            for r in mr_rep["daily_scan"]:
+                msym = str(r["symbol"]).upper()
+                st_raw = str(r["status"])
+                if st_raw in ("ENTER_LONG", "ENTER_LONG_USE_SPREAD"):
+                    init_state = "BLOCKED_HELD" if msym in open_mr_syms else "ENTRY_SIGNAL"
+                    mr_entries += 1
+                elif st_raw == "APPROACHING":
+                    init_state = "APPROACHING"
+                elif st_raw == "STAND_DOWN_BEAR":
+                    init_state = "INVALIDATED"
+                    mr_bear += 1
+                else:
+                    init_state = "ARMED"
+                key = f"{prof_name}:MR:{msym}:D:RSI2_IBS:{r['as_of']}"
+                valid_keys.add(key)
+                close_px = float(r["close"])
+                stop_px = float(r["stop_price"])
+                tgt_px = round(max(float(r["prev_high"]), float(r["sma5"] or close_px)), 2)
+                if tgt_px <= close_px:
+                    tgt_px = round(close_px + 1.5 * float(r["atr14"]), 2)
+                db.upsert_armed_signal(
+                    {
+                        "signal_key": key,
+                        "profile": prof_name,
+                        "sleeve": "mean_reversion",
+                        "symbol": msym,
+                        "category": "CME_Micro_MR",
+                        "timeframe": "D",
+                        "setup_type": "RSI2_IBS_LONG",
+                        "direction": "long",
+                        "tier": "MR_DAILY",
+                        "score": 92 if init_state == "ENTRY_SIGNAL" else (70 if init_state == "APPROACHING" else 40),
+                        "trigger_price": close_px,
+                        "stop_price": stop_px,
+                        "target_price": tgt_px,
+                        "k1_price": tgt_px,
+                        "last_price": close_px,
+                        "distance_pct": 0.0,
+                        "state": init_state,
+                        "execution_summary": r["action_note"],
+                        "wait_note": r["action_note"],
+                        "payload": {
+                            "micro": r["micro"],
+                            "rsi2": r["rsi2"],
+                            "ibs": r["ibs"],
+                            "trend_ma": r["trend_ma"],
+                            "above_trend": r["above_trend"],
+                            "sma5": r["sma5"],
+                            "prev_high": r["prev_high"],
+                            "atr14": r["atr14"],
+                            "mr_status": st_raw,
+                            "recommended_instrument": "cme_micro_future" if st_raw != "ENTER_LONG_USE_SPREAD" else "option_spread",
+                            "recommended_qty": max(1, int(r["recommended_qty"])),
+                            "recommended_bp_usd": float(r["margin_usd"]),
+                            "recommended_risk_usd": float(r["risk_usd"]),
+                            "default_risk_usd": float(r["risk_usd"]),
+                        },
+                    }
+                )
+            macro_summary["mr_verdict"] = (
+                f"{mr_entries} ENTRY · {mr_bear}/{len(mr_rep['daily_scan'])} STAND DOWN (< SMA200)"
+                if mr_rep["daily_scan"]
+                else "No MR data"
+            )
+
     pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
     # Best-effort cache refresh of upcoming single-stock earnings dates for armed JDB stocks (24h TTL)
-    if strategy_mode != "timeflies_only":
+    if strategy_mode not in ("timeflies_only", "mean_reversion_only"):
         for sig in db.list_signals(prof_name):
             if sig["sleeve"] == "jdb":
                 get_cached_earnings_date(db, sig["symbol"], allow_network=True)
@@ -737,6 +860,19 @@ def evaluate_fast_tick(
             else:
                 new_state = "ARMED"
             dist_pct = round(live_vrp, 2)
+        elif s["sleeve"] == "mean_reversion":
+            mr_open_syms = {p.symbol.upper() for p in positions if p.status == "open" and p.sleeve == "mean_reversion"}
+            mr_status = str(payload.get("mr_status", ""))
+            if not payload.get("above_trend", True) or mr_status == "STAND_DOWN_BEAR":
+                new_state = "INVALIDATED"
+            elif stop > 0 and lo <= stop:
+                new_state = "INVALIDATED"
+            elif mr_status in ("ENTER_LONG", "ENTER_LONG_USE_SPREAD"):
+                new_state = "BLOCKED_HELD" if sym.upper() in mr_open_syms else "ENTRY_SIGNAL"
+            elif mr_status == "APPROACHING":
+                new_state = "APPROACHING"
+            else:
+                new_state = "ARMED"
         else:
             direction = s["direction"]
             tier = s["tier"]
@@ -864,7 +1000,7 @@ def evaluate_fast_tick(
 
         if q is None:
             continue
-        if pos.sleeve == "jdb":
+        if pos.sleeve in ("jdb", "mean_reversion"):
             if pos.stop_price is not None:
                 hit_sl = (pos.direction == "long" and q.day_low <= pos.stop_price) or (
                     pos.direction == "short" and q.day_high >= pos.stop_price

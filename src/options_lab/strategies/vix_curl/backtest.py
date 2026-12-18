@@ -1,0 +1,264 @@
+"""
+VIX Panic Spike Mean-Reversion (`VIX Curl`) Backtest Engine.
+
+Complements TimeFlies by turning ON during high-IV panic windows (`^VIX >= 25` or `>= 28`)
+when TimeFlies is forced to stand down, waiting for the first curl-down off a 5-day VIX peak:
+  - B1 (Primary): `XSP` 10-pt wide 30-DTE ~25-delta Bull Put Credit Spread
+    (50% credit TP, 2x credit SL, 10 DTE time exit, <= 20% buying-power cap).
+  - B2 (Futures): `1x MES` Relief Bounce
+    (-2.5 * ATR(14) stop, exit when VIX drops -20% from entry or 15 trading days).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import statistics
+from typing import Any, Optional
+
+from options_lab.core.pricing import black_scholes_price as bs_price
+from options_lab.core.data import Bar
+from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.strategies.mean_reversion.backtest import compute_atr
+
+
+@dataclasses.dataclass
+class VixCurlConfig:
+    account_size: float = 20_000.0
+    vix_spike_threshold: float = 25.0       # Primary: 25.0 (strict variant: 28.0)
+    peak_lookback_days: int = 5             # 5-day rolling VIX peak
+    b1_curl_drop_pct: float = 0.05          # VIX closes >= 5% below 5-day peak
+    b2_curl_drop_pct: float = 0.06          # VIX closes >= 6% below 5-day peak
+    b1_dte: int = 30
+    b1_exit_dte: int = 10
+    b1_spread_width: float = 10.0           # 10-pt XSP bull put spread ($1,000 max width)
+    b1_max_bpr_pct: float = 0.20            # <= 20% of account in BPR ($4,000 on $20k)
+    b1_tp_pct: float = 0.50                 # Close at 50% of initial credit
+    b1_sl_mult: float = 2.0                 # Stop at 2.0x initial credit loss
+    b2_stop_atr_mult: float = 2.5           # Hard stop = entry - 2.5 * ATR(14)
+    b2_vix_crush_exit_pct: float = 0.20     # Exit MES when VIX falls >= 20% from entry
+    b2_max_hold_days: int = 15
+    risk_free_rate: float = 0.04
+
+
+def _align_spy_and_vix(spy_bars: list[Bar], vix_bars: list[Bar]) -> tuple[list[Bar], list[float]]:
+    vix_map = {b.date: b.close for b in vix_bars}
+    aligned_spy: list[Bar] = []
+    aligned_vix: list[float] = []
+    for b in spy_bars:
+        if b.date in vix_map and vix_map[b.date] > 0:
+            aligned_spy.append(b)
+            aligned_vix.append(vix_map[b.date])
+    return aligned_spy, aligned_vix
+
+
+def _solve_put_strike_by_delta(
+    spot: float,
+    t_years: float,
+    r: float,
+    iv: float,
+    target_abs_delta: float = 0.25,
+    step: float = 1.0,
+) -> float:
+    """Find OTM put strike closest to target_abs_delta using lognormal approximation."""
+    # For N(-d1) ~= target_abs_delta: d1 ~= 0.6745 for 25-delta
+    z = 0.6745 if abs(target_abs_delta - 0.25) < 0.02 else 0.8416
+    raw_k = spot * math.exp(-z * iv * math.sqrt(max(t_years, 1e-4)))
+    return round(raw_k / step) * step
+
+
+def run_vix_curl_b1_backtest(
+    spy_bars: list[Bar],
+    vix_bars: list[Bar],
+    cfg: VixCurlConfig,
+    vix_threshold: Optional[float] = None,
+) -> dict[str, Any]:
+    """Strictly causal 15y backtest of Strategy B1: VIX Curl -> XSP 10-pt 30-DTE 25d Bull Put Spread."""
+    thr = cfg.vix_spike_threshold if vix_threshold is None else vix_threshold
+    bars, vixes = _align_spy_and_vix(spy_bars, vix_bars)
+    if len(bars) < 30:
+        return {"variant": f"B1 (VIX>={thr:.0f})", "trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0}
+
+    eq = cfg.account_size
+    pk = eq
+    mdd = 0.0
+    costs = 0.0
+    trades: list[dict[str, Any]] = []
+    pos: Optional[dict[str, Any]] = None
+
+    for i in range(cfg.peak_lookback_days, len(bars)):
+        b = bars[i]
+        vix = vixes[i]
+        iv = max(0.08, vix / 100.0)
+
+        if pos is not None:
+            dte_left = max(0, (pos["exp_idx"] - i))
+            t_yr = max(1e-4, dte_left / 252.0)
+            # Mark bull put spread with modest put skew (+0.02 vol on short put, +0.03 on long put)
+            sp_px = bs_price(b.close, pos["k_short"], t_yr, cfg.risk_free_rate, iv + 0.02, "put")
+            lp_px = bs_price(b.close, pos["k_long"], t_yr, cfg.risk_free_rate, iv + 0.03, "put")
+            spread_val = max(0.0, sp_px - lp_px)
+            # Pay 1-tick exit slippage ($0.05/leg -> $0.10 spread) + $1.30/contract RT fee
+            pnl_per = (pos["credit"] - spread_val - 0.10) * 100.0
+            hit_tp = spread_val <= pos["credit"] * (1.0 - cfg.b1_tp_pct)
+            hit_sl = (spread_val - pos["credit"]) >= pos["credit"] * cfg.b1_sl_mult
+            hit_dte = dte_left <= cfg.b1_exit_dte
+            if hit_tp or hit_sl or hit_dte:
+                fee = 2.60 * pos["qty"]
+                slip = 10.0 * pos["qty"]
+                pnl = (pos["credit"] - spread_val) * 100.0 * pos["qty"] - fee - slip
+                # Cap loss at defined spread max loss
+                max_loss = (cfg.b1_spread_width - pos["credit"]) * 100.0 * pos["qty"] + fee
+                pnl = max(pnl, -max_loss)
+                eq += pnl
+                pk = max(pk, eq)
+                mdd = max(mdd, (pk - eq) / pk * 100.0)
+                costs += fee + slip
+                trades.append({"pnl": pnl, "hold": i - pos["idx"]})
+                pos = None
+
+        if pos is None:
+            vix_peak = max(vixes[i - cfg.peak_lookback_days : i])
+            if vix_peak >= thr and vix <= vix_peak * (1.0 - cfg.b1_curl_drop_pct):
+                t_entry = cfg.b1_dte / 365.0
+                k_short = _solve_put_strike_by_delta(b.close, t_entry, cfg.risk_free_rate, iv, 0.25, step=1.0)
+                k_long = k_short - cfg.b1_spread_width
+                sp_px = bs_price(b.close, k_short, t_entry, cfg.risk_free_rate, iv + 0.02, "put")
+                lp_px = bs_price(b.close, k_long, t_entry, cfg.risk_free_rate, iv + 0.03, "put")
+                credit = max(0.0, sp_px - lp_px - 0.10)  # net of $0.10 entry spread slippage
+                if credit >= 0.80:
+                    bpr_1 = max(100.0, (cfg.b1_spread_width - credit) * 100.0)
+                    qty = max(1, int((eq * cfg.b1_max_bpr_pct) // bpr_1))
+                    if bpr_1 * qty <= eq * (cfg.b1_max_bpr_pct * 1.15):
+                        # ~21 trading days per 30 calendar DTE
+                        pos = {
+                            "idx": i,
+                            "exp_idx": i + 21,
+                            "k_short": k_short,
+                            "k_long": k_long,
+                            "credit": credit,
+                            "qty": qty,
+                        }
+
+    return _summarize_bt(
+        variant=f"B1: VIX>={thr:.0f} Curl -> XSP 10pt Put Spread",
+        vehicle="XSP 10pt Bull Put Spread",
+        vix_threshold=thr,
+        trades=trades,
+        eq=eq,
+        start_eq=cfg.account_size,
+        mdd=mdd,
+        costs=costs,
+        start_date=bars[cfg.peak_lookback_days].date,
+        end_date=bars[-1].date,
+    )
+
+
+def run_vix_curl_b2_backtest(
+    spy_bars: list[Bar],
+    vix_bars: list[Bar],
+    cfg: VixCurlConfig,
+    vix_threshold: Optional[float] = None,
+) -> dict[str, Any]:
+    """Strictly causal 15y backtest of Strategy B2: VIX Curl -> 1x MES Relief Bounce."""
+    thr = cfg.vix_spike_threshold if vix_threshold is None else vix_threshold
+    bars, vixes = _align_spy_and_vix(spy_bars, vix_bars)
+    if len(bars) < 30:
+        return {"variant": f"B2 (VIX>={thr:.0f})", "trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0}
+
+    spec = CME_FUTURES_SPECS["SPY"]
+    pt_val = float(spec["micro_pt_val"]) * float(spec["price_mult"])
+    rt_cost_1 = 2.50 + 0.02 * pt_val
+    atr14 = compute_atr(bars, 14)
+
+    eq = cfg.account_size
+    pk = eq
+    mdd = 0.0
+    costs = 0.0
+    trades: list[dict[str, Any]] = []
+    pos: Optional[dict[str, Any]] = None
+
+    for i in range(max(15, cfg.peak_lookback_days), len(bars)):
+        b = bars[i]
+        vix = vixes[i]
+        atr = atr14[i]
+        if atr is None:
+            continue
+
+        if pos is not None:
+            hold = i - pos["idx"]
+            hit_sl = b.low <= pos["stop"]
+            hit_vix = vix <= pos["entry_vix"] * (1.0 - cfg.b2_vix_crush_exit_pct)
+            hit_time = hold >= cfg.b2_max_hold_days
+            if hit_sl or hit_vix or hit_time:
+                ex_px = pos["stop"] if hit_sl else b.close
+                c = rt_cost_1 * pos["qty"]
+                pnl = (ex_px - pos["entry"]) * pt_val * pos["qty"] - c
+                eq += pnl
+                pk = max(pk, eq)
+                mdd = max(mdd, (pk - eq) / pk * 100.0)
+                costs += c
+                trades.append({"pnl": pnl, "hold": hold})
+                pos = None
+
+        if pos is None:
+            vix_peak = max(vixes[i - cfg.peak_lookback_days : i])
+            if vix_peak >= thr and vix <= vix_peak * (1.0 - cfg.b2_curl_drop_pct):
+                stop_px = b.close - cfg.b2_stop_atr_mult * atr
+                pos = {"idx": i, "entry": b.close, "stop": stop_px, "entry_vix": vix, "qty": 1}
+
+    return _summarize_bt(
+        variant=f"B2: VIX>={thr:.0f} Curl -> 1x MES Relief Bounce",
+        vehicle="1x MES Micro Future",
+        vix_threshold=thr,
+        trades=trades,
+        eq=eq,
+        start_eq=cfg.account_size,
+        mdd=mdd,
+        costs=costs,
+        start_date=bars[15].date,
+        end_date=bars[-1].date,
+    )
+
+
+def _summarize_bt(
+    variant: str,
+    vehicle: str,
+    vix_threshold: float,
+    trades: list[dict[str, Any]],
+    eq: float,
+    start_eq: float,
+    mdd: float,
+    costs: float,
+    start_date: Any,
+    end_date: Any,
+) -> dict[str, Any]:
+    n = len(trades)
+    wins = [t["pnl"] for t in trades if t["pnl"] > 0]
+    losses = [t["pnl"] for t in trades if t["pnl"] <= 0]
+    pf = round(sum(wins) / abs(sum(losses)), 2) if losses else (99.9 if wins else 0.0)
+    wr = round((len(wins) / n) * 100.0, 1) if n else 0.0
+    yrs = max(0.5, (end_date - start_date).days / 365.25)
+    cagr = round(((max(eq, 1.0) / start_eq) ** (1.0 / yrs) - 1.0) * 100.0, 1)
+    tot_ret = round(((eq / start_eq) - 1.0) * 100.0, 1)
+    rets = [t["pnl"] / start_eq for t in trades]
+    sharpe = (
+        round((statistics.mean(rets) / statistics.stdev(rets)) * math.sqrt(n / yrs), 2)
+        if len(rets) >= 5 and statistics.stdev(rets) > 1e-9
+        else 0.0
+    )
+    avg_hold = round(statistics.mean([t["hold"] for t in trades]), 1) if n else 0.0
+    return {
+        "variant": variant,
+        "vehicle": vehicle,
+        "vix_threshold": vix_threshold,
+        "trades": n,
+        "win_rate_pct": wr,
+        "profit_factor": pf,
+        "cagr_pct": cagr,
+        "total_return_pct": tot_ret,
+        "max_dd_pct": round(mdd, 1),
+        "sharpe": sharpe,
+        "avg_hold_days": avg_hold,
+        "total_costs_usd": round(costs, 0),
+    }

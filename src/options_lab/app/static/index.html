@@ -1360,6 +1360,7 @@
           <span class="tab" data-filter="TIER2">JDB Tier 2 (50% Limit)</span>
           <span class="tab" data-filter="POSSIBLE">Possible</span>
           <span class="tab" data-filter="TIMEFLIES">TimeFlies</span>
+          <span class="tab" data-filter="MR_DAILY">RSI(2)+IBS</span>
           <span class="tab" data-filter="DONE">Filled / Invalidated</span>
         </div>
         <div class="search-box">
@@ -1480,7 +1481,14 @@
           <option value="both">Both (Barbell: TimeFlies + JDB)</option>
           <option value="jdb">JDB Only (@JDB_trading)</option>
           <option value="timeflies">TimeFlies Only (Simon Black)</option>
+          <option value="mean_reversion">Connors RSI(2)+IBS Only (CME Micros)</option>
         </select>
+      </div>
+      <div class="form-row" id="rowEnableMr" style="margin-top:6px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+          <input id="cEnableMr" type="checkbox" checked style="width:auto;" />
+          Include Sleeve 3: Connors RSI(2)+IBS (MES/MYM/MGC/MNQ/M2K)
+        </label>
       </div>
       <div class="form-grid">
         <div class="form-row"><label for="cAccount">Total Account ($)</label><input id="cAccount" type="number" step="1000" value="20000" /></div>
@@ -1568,6 +1576,16 @@
             <option value="option_5leg">TimeFlies 5-Leg Index (option_5leg)</option>
           </select>
         </div>
+        <div class="form-row" id="tfComboBpBox" style="grid-column: 1 / -1; display:none; background:var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:12px;">TimeFlies Per-Combo Buying Power (IBKR)</strong>
+            <span class="muted" id="tfComboSummary" style="font-size:11.5px;">Enter Combo A &amp; Combo B BP</span>
+          </div>
+          <div class="form-grid" style="gap:8px;">
+            <div class="form-row"><label for="fComboABp">Combo A BP — Put Diagonal ($)</label><input id="fComboABp" type="number" step="1" min="0" placeholder="e.g. 520" /></div>
+            <div class="form-row"><label for="fComboBBp">Combo B BP — Call BWB ($)</label><input id="fComboBBp" type="number" step="1" min="0" placeholder="e.g. 410" /></div>
+          </div>
+        </div>
         <div class="form-row"><label for="fQty">Quantity</label><input id="fQty" type="number" min="1" value="1" /></div>
         <div class="form-row"><label for="fBp">Buying Power / Debit ($)</label><input id="fBp" type="number" step="1" /></div>
         <div class="form-row"><label for="fRisk">Hard Stop Risk 1R ($)</label><input id="fRisk" type="number" step="1" /></div>
@@ -1618,6 +1636,7 @@
     TIER2: "Tier 2 · 50% Limit",
     POSSIBLE: "Possible",
     TIMEFLIES: "TimeFlies",
+    MR_DAILY: "RSI(2)+IBS · Daily",
   }[t] || t);
   const humanSetup = (code) => ({
     C1_MA_BREAK_LONG: "Dominant MA Breakout",
@@ -1627,6 +1646,7 @@
     C3_BB_BEAR_SHORT: "Bollinger Rejection",
     C4_RSI_DIV_SHORT: "RSI Divergence",
     TIMEFLIES_5LEG: "TimeFlies 5-Leg",
+    RSI2_IBS_LONG: "Connors RSI(2)+IBS",
   }[code] || String(code || "").replace(/_/g, " "));
   const formatTicketHtml = (raw) => {
     const parts = String(raw || "—").split(/\s*\|\|\s*|\s+\|\s+/).filter(Boolean);
@@ -1862,6 +1882,7 @@
     // LEFT PANE: Compact Action Queue List grouped cleanly by Sleeve (TimeFlies vs JDB)
     const renderQueueRow = (s) => {
       const isTf = s.sleeve === "timeflies";
+      const isMr = s.sleeve === "mean_reversion";
       const pl = s.payload || {};
       const isEntry = s.state === "ENTRY_SIGNAL";
       const isStandDown = isTf && (s.state === "BLOCKED_NEG_VRP" || s.state === "INVALIDATED" || (pl.vrp_pts != null && Number(pl.vrp_pts) < 0));
@@ -1873,10 +1894,10 @@
       const simCol = sim.sim_pnl_usd == null ? "var(--muted)" : (sim.sim_pnl_usd >= 0 ? "var(--green)" : "var(--red)");
       const distCol = isTf
         ? ((pl.vrp_pts != null && Number(pl.vrp_pts) < 0) ? "var(--red)" : "var(--green)")
-        : (s.distance_pct <= 0 ? "var(--green)" : "var(--amber)");
+        : (isMr ? (isEntry ? "var(--green)" : "var(--amber)") : (s.distance_pct <= 0 ? "var(--green)" : "var(--amber)"));
       const distTxt = isTf
         ? `VRP ${pl.vrp_pts != null ? (Number(pl.vrp_pts) >= 0 ? '+' : '') + pl.vrp_pts : s.distance_pct}`
-        : `${s.distance_pct > 0 ? "+" : ""}${s.distance_pct}%`;
+        : (isMr ? `RSI ${pl.rsi2 ?? "—"} · IBS ${pl.ibs ?? "—"}` : `${s.distance_pct > 0 ? "+" : ""}${s.distance_pct}%`);
       const vehFlag = (s.payload && s.payload.best_label) ? shortVehicleFlag(s.payload.best_label) : "";
 
       const flags = [];
@@ -1923,7 +1944,8 @@
     };
 
     const tfQueue = currentActionQueue.filter(s => s.sleeve === "timeflies");
-    const jdbQueue = currentActionQueue.filter(s => s.sleeve !== "timeflies");
+    const jdbQueue = currentActionQueue.filter(s => s.sleeve === "jdb");
+    const mrQueue = currentActionQueue.filter(s => s.sleeve === "mean_reversion");
     let queueHtml = "";
     if (tfQueue.length) {
       queueHtml += `<div class="queue-group-hdr"><span>Sleeve 1 &middot; TimeFlies</span><span class="mono">${tfQueue.length}</span></div>`;
@@ -1932,6 +1954,10 @@
     if (jdbQueue.length) {
       queueHtml += `<div class="queue-group-hdr"><span>Sleeve 2 &middot; JDB</span><span class="mono">${jdbQueue.length}</span></div>`;
       queueHtml += jdbQueue.map(renderQueueRow).join("");
+    }
+    if (mrQueue.length) {
+      queueHtml += `<div class="queue-group-hdr"><span>Sleeve 3 &middot; Connors RSI(2)+IBS</span><span class="mono">${mrQueue.length}</span></div>`;
+      queueHtml += mrQueue.map(renderQueueRow).join("");
     }
     listEl.innerHTML = queueHtml;
 
@@ -1973,12 +1999,17 @@
           <div><span>ATM IV / Cap</span><b>${(s.payload || {}).atm_iv_pct ?? '—'}% / &le;${(s.payload || {}).max_iv_cap_pct ?? '—'}%</b></div>
           <div><span>VRP (IV &minus; RV)</span><b style="color:${((s.payload || {}).vrp_pts ?? 0) < 0 ? 'var(--red)' : 'var(--green)'};">${(s.payload || {}).vrp_pts != null ? (Number(s.payload.vrp_pts) >= 0 ? '+' : '') + s.payload.vrp_pts + ' pts' : '—'}</b></div>
           <div><span>2-DTE Breakevens</span><b style="color:#4ade80;">${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
+        ` : (s.sleeve === "mean_reversion" ? `
+          <div><span>Live / Micro</span><b>${s.last_price} <span class="muted">(${(s.payload || {}).micro || 'Micro'})</span></b></div>
+          <div><span>RSI(2) / IBS</span><b style="color:${Number((s.payload || {}).rsi2) < 10 && Number((s.payload || {}).ibs) < 0.25 ? 'var(--green)' : 'var(--amber)'};">${(s.payload || {}).rsi2 ?? '—'} / ${(s.payload || {}).ibs ?? '—'}</b></div>
+          <div><span>SMA200 Regime</span><b style="color:${(s.payload || {}).above_trend ? 'var(--green)' : 'var(--red)'};">${(s.payload || {}).above_trend ? 'ABOVE' : 'BELOW'} (${(s.payload || {}).trend_ma ?? '—'})</b></div>
+          <div><span>Stop (-3&times;ATR) / Target</span><b style="color:#f87171;">${s.stop_price || '—'}</b> <span style="display:inline;color:#4ade80;">/ ${s.target_price || '—'}</span></div>
         ` : `
           <div><span>Live</span><b>${s.last_price}</b></div>
           <div><span>Trigger</span><b>${s.trigger_price}</b> <span style="display:inline;color:${distCol};font-size:11px;">(${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%)</span></div>
           <div><span>Stop (-1R)</span><b style="color:#f87171;">${s.stop_price || '—'}</b></div>
           <div><span>K1 / Target</span><b style="color:#4ade80;">${s.k1_price || '—'} / ${s.target_price || '—'}</b></div>
-        `}
+        `)}
       </div>
 
       ${(hasMr || hasBest) ? `
@@ -2023,6 +2054,8 @@
     const filtered = sigs.filter(s => {
       if (activeFilter === "DONE") {
         if (!["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)) return false;
+      } else if (activeFilter === "MR_DAILY") {
+        if (s.sleeve !== "mean_reversion") return false;
       } else {
         if (["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)) return false;
         if (activeFilter !== "ALL" && s.tier !== activeFilter) return false;
@@ -2036,13 +2069,19 @@
 
     document.getElementById("radarBody").innerHTML = filtered.map(s => {
       const isTf = s.sleeve === "timeflies";
+      const isMr = s.sleeve === "mean_reversion";
       const pl = s.payload || {};
       const trigCell = isTf
         ? `<b>IV ${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b><div class="muted" style="color:${s.distance_pct < 0 ? 'var(--red)' : 'var(--green)'}">VRP: ${s.distance_pct >= 0 ? '+' : ''}${s.distance_pct} pts (${s.distance_pct < 0 ? 'NO ENTRY' : 'OK'})</div>`
-        : `<b>${s.trigger_price}</b><div class="muted">${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%</div>`;
+        : (isMr
+          ? `<b>RSI(2) ${pl.rsi2 ?? '—'} · IBS ${pl.ibs ?? '—'}</b><div class="muted" style="color:${pl.above_trend ? 'var(--green)' : 'var(--red)'}">SMA200: ${pl.above_trend ? 'ABOVE' : 'BELOW'} (${pl.trend_ma ?? '—'})</div>`
+          : `<b>${s.trigger_price}</b><div class="muted">${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%</div>`);
       const levelsCell = isTf
         ? `2-DTE BE: ${s.stop_price} – ${s.target_price}<div class="muted">Exit: ${pl.hard_exit_date || '2 DTE'}</div>`
-        : `${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}`;
+        : (isMr
+          ? `SL ${s.stop_price} / Tgt ${s.target_price}<div class="muted">${pl.micro || 'Micro'} · Exit PrevHi/SMA5/7d</div>`
+          : `${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}`);
+      const radarStateTxt = (isMr && s.state === "INVALIDATED" && !pl.above_trend) ? "STAND DOWN (BEAR)" : s.state;
       const mr = s.max_return || {};
       const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : '';
       const mrCell = (mr.max_return_usd > 0)
@@ -2050,7 +2089,7 @@
         : `<span class="muted">—</span>`;
       return `
       <tr>
-        <td><span class="badge ${badgeClass(s.state)}">${s.state}</span></td>
+        <td><span class="badge ${badgeClass(s.state)}">${radarStateTxt}</span></td>
         <td>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             <strong style="font-size:13.5px;color:#fff;">${s.symbol}</strong>
@@ -2149,14 +2188,16 @@
     const jdbUsedPct = Math.min(100, Math.round((jdbUsed / jdbCapTotal) * 100));
     const jdbBarCol = jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--text-secondary)");
 
-    // 5 Executive KPI Cards (Action Queue split cleanly by Sleeve 1: TF vs Sleeve 2: JDB)
+    // 5 Executive KPI Cards (Action Queue split cleanly by Sleeve 1: TF, Sleeve 2: JDB, Sleeve 3: MR)
     const tfQueued = queue.filter(s => s.sleeve === "timeflies");
-    const jdbQueued = queue.filter(s => s.sleeve !== "timeflies");
+    const jdbQueued = queue.filter(s => s.sleeve === "jdb");
+    const mrQueued = queue.filter(s => s.sleeve === "mean_reversion");
     const tfKpiTag = tfQueued.length
       ? (tfQueued[0].state === "ENTRY_SIGNAL" ? "ENTER" : ((tfQueued[0].state === "BLOCKED_NEG_VRP" || tfQueued[0].state === "INVALIDATED") ? "STAND DOWN" : "ARMED"))
-      : (cap.strategy_mode === "jdb_only" ? "OFF" : "0");
+      : (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only" ? "OFF" : "0");
     const jdbEntryCnt = jdbQueued.filter(s => s.state === "ENTRY_SIGNAL").length;
     const jdbApprCnt = jdbQueued.filter(s => s.state === "APPROACHING").length;
+    const mrSubTag = cap.enable_mean_reversion ? ` · MR: <b>${mrQueued.length}</b>` : "";
 
     document.getElementById("kpiGrid").innerHTML = `
       <div class="kpi" style="--accent: var(--border-strong);">
@@ -2167,7 +2208,7 @@
       <div class="kpi" style="--accent: ${entries.length ? 'var(--green)' : (queue.length ? 'var(--amber)' : 'var(--border-strong)')};">
         <div class="label">Action Queue (By Sleeve)</div>
         <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${queue.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${entries.length} entry)</span></div>
-        <div class="sub">TF: <b>${tfQueued.length}</b> (${tfKpiTag}) · JDB: <b>${jdbQueued.length}</b> (${jdbEntryCnt}E / ${jdbApprCnt}A)</div>
+        <div class="sub">TF: <b>${tfQueued.length}</b> (${tfKpiTag}) · JDB: <b>${jdbQueued.length}</b> (${jdbEntryCnt}E / ${jdbApprCnt}A)${mrSubTag}</div>
       </div>
       <div class="kpi" style="--accent: ${totUnrl == null ? 'var(--border-strong)' : (totUnrl >= 0 ? 'var(--green)' : 'var(--red)')};">
         <div class="label">Current Unrealized Return</div>
@@ -2200,6 +2241,7 @@
         <div class="macro-chip"><span class="k">JDB Macro</span><span class="v">${macro.jdb_macro_verdict || "—"}</span></div>
         <div class="macro-chip"><span class="k">Breadth</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
         <div class="macro-chip"><span class="k">TimeFlies Vol/VRP</span><span class="v">${String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")}</span></div>
+        ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">RSI(2)+IBS (MR)</span><span class="v">${macro.mr_verdict}</span></div>` : ""}
       </div>
       ${macWarnHtml}
     `;
@@ -2334,9 +2376,11 @@
           const rrChip = qtp.triggered
             ? `<span class="badge b-entry" title="${qtp.note || ''}">CLOSE · 50% TP</span>`
             : (mk.max_rr != null ? `<span class="muted num">Max ${mk.max_rr}x</span>` : "");
+          const dteChip = mk.dte != null ? `<span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${mk.dte}d DTE</span>` : "";
           return `<div class="qpos-pill" style="${qtp.triggered ? 'border-color:var(--green-border);' : ''}">
             <strong>${p.symbol}</strong>
             <span class="muted">${p.direction.toUpperCase()} x${p.qty}</span>
+            ${dteChip}
             <span class="num" style="color:${pCol};font-weight:700;">${pTxt}</span>
             ${rrChip}
           </div>`;
@@ -2394,7 +2438,7 @@
       <tr style="${qtp.triggered ? 'background:rgba(34,197,94,0.06);' : ''}">
         <td class="mono"><b>${p.id}</b><div class="muted">${p.sleeve.toUpperCase()} · ${p.entry_date}</div></td>
         <td><strong style="color:#fff;">${p.symbol}</strong><div class="muted">${p.category}</div></td>
-        <td>${p.instrument} <span class="badge b-neutral">${p.direction.toUpperCase()} x${p.qty}</span></td>
+        <td>${p.instrument} <span class="badge b-neutral">${p.direction.toUpperCase()} x${p.qty}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${mk.dte_label}</span>` : ''}</td>
         <td class="mono right">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
         <td class="mono right">${markHtml}</td>
         <td class="mono right">${maxPotHtml}</td>
@@ -2406,6 +2450,9 @@
     // Performance Journal KPIs, Realized Equity Curve & Closed Trades
     const tfStat = (jrn.by_sleeve || {}).timeflies || { trades: 0, pnl: 0 };
     const jdbStat = (jrn.by_sleeve || {}).jdb || { trades: 0, pnl: 0 };
+    const mrStat = (jrn.by_sleeve || {}).mean_reversion || { trades: 0, pnl: 0 };
+    const mrTot = (mrStat.pnl || 0) + (mrStat.unrealized_pnl_usd || 0);
+    const showMrAttr = cap.enable_mean_reversion || (mrStat.open_count || 0) > 0 || (mrStat.trades || 0) > 0;
     const rCol = (jrn.total_realized_pnl_usd || 0) >= 0 ? "var(--green)" : "var(--red)";
     const rPct = jrn.total_realized_return_pct || 0;
     document.getElementById("journalKpis").innerHTML = `
@@ -2421,8 +2468,8 @@
       </div>
       <div class="kpi" style="--accent: var(--border-strong);">
         <div class="label">Sleeve Attribution (Realized + Open)</div>
-        <div class="value" style="font-size:15px;">TF ${((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0)) >= 0 ? '+' : ''}${fmtUsd((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0))} · JDB ${((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0)) >= 0 ? '+' : ''}${fmtUsd((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0))}</div>
-        <div class="sub">TF: ${tfStat.open_count || 0} open / ${tfStat.trades || 0} closed · JDB: ${jdbStat.open_count || 0} open / ${jdbStat.trades || 0} closed</div>
+        <div class="value" style="font-size:14.5px;">TF ${((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0)) >= 0 ? '+' : ''}${fmtUsd((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0))} · JDB ${((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0)) >= 0 ? '+' : ''}${fmtUsd((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0))}${showMrAttr ? ` · MR ${mrTot >= 0 ? '+' : ''}${fmtUsd(mrTot)}` : ''}</div>
+        <div class="sub">TF: ${tfStat.open_count || 0}o/${tfStat.trades || 0}c · JDB: ${jdbStat.open_count || 0}o/${jdbStat.trades || 0}c${showMrAttr ? ` · MR: ${mrStat.open_count || 0}o/${mrStat.trades || 0}c` : ''}</div>
       </div>
       <div class="kpi" style="--accent: ${unrlCol};">
         <div class="label">Current Unrealized (All Open)</div>
@@ -2744,6 +2791,30 @@
     if (vizSignalKey) openFillModal(encodeURIComponent(vizSignalKey));
   };
 
+  function syncFillComboVisibility() {
+    const isTf = document.getElementById("fInstrument").value === "option_5leg";
+    document.getElementById("tfComboBpBox").style.display = isTf ? "block" : "none";
+  }
+
+  function recalcComboBp() {
+    const a = parseFloat(document.getElementById("fComboABp").value) || 0;
+    const b = parseFloat(document.getElementById("fComboBBp").value) || 0;
+    const tot = Math.round((a + b) * 100) / 100;
+    if (tot > 0) {
+      const tp = Math.round(tot * 0.10);
+      const sl = Math.round(tot * 0.18);
+      document.getElementById("fBp").value = Math.round(tot);
+      document.getElementById("fRisk").value = sl;
+      document.getElementById("tfComboSummary").innerHTML =
+        `Total BP: <b style="color:var(--text);">${fmtUsd(tot)}</b> · <span style="color:var(--green);">+10% TP: +${fmtUsd(tp)}</span> · <span style="color:var(--red);">-18% SL: -${fmtUsd(sl)}</span>`;
+    } else {
+      document.getElementById("tfComboSummary").textContent = "Enter Combo A & Combo B BP to auto-sum Total BP & -18% SL";
+    }
+  }
+  document.getElementById("fInstrument").onchange = syncFillComboVisibility;
+  document.getElementById("fComboABp").oninput = recalcComboBp;
+  document.getElementById("fComboBBp").oninput = recalcComboBp;
+
   function openFillModal(encKey) {
     const key = decodeURIComponent(encKey);
     const sig = (appState.signals || []).find(s => s.signal_key === key);
@@ -2752,13 +2823,18 @@
     const pl = sig.payload || {};
     document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${sig.setup_type})`;
     document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
-    document.getElementById("fInstrument").value = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
+    const instVal = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
+    document.getElementById("fInstrument").value = instVal;
     document.getElementById("fQty").value = pl.recommended_qty || pl.recommended_lots || 1;
     document.getElementById("fBp").value = Math.round(pl.recommended_bp_usd || pl.deployed_bp_usd || pl.default_risk_usd || 500);
     document.getElementById("fRisk").value = Math.round(pl.recommended_risk_usd || pl.risk_usd || pl.default_risk_usd || 500);
+    document.getElementById("fComboABp").value = "";
+    document.getElementById("fComboBBp").value = "";
     document.getElementById("fEntry").value = sig.last_price || sig.trigger_price || 0;
     document.getElementById("fStop").value = sig.stop_price || 0;
     document.getElementById("fNotes").value = sig.execution_summary.slice(0, 180);
+    syncFillComboVisibility();
+    recalcComboBp();
     document.getElementById("fillModal").classList.add("open");
   }
 
@@ -2781,8 +2857,9 @@
     const st = document.getElementById("cStrategy").value;
     document.getElementById("rowTfCap").style.display = st === "both" ? "block" : "none";
     document.getElementById("rowTfBp").style.display = (st === "both" || st === "timeflies") ? "block" : "none";
-    document.getElementById("rowJdbRisk").style.display = (st === "both" || st === "jdb") ? "block" : "none";
+    document.getElementById("rowJdbRisk").style.display = (st === "both" || st === "jdb" || st === "mean_reversion") ? "block" : "none";
     document.getElementById("rowJdbInst").style.display = (st === "both" || st === "jdb") ? "block" : "none";
+    document.getElementById("rowEnableMr").style.display = st === "mean_reversion" ? "none" : "block";
   }
   document.getElementById("cStrategy").onchange = updateCustomVisibility;
   document.getElementById("btnCustom").onclick = () => {
@@ -2794,8 +2871,10 @@
     const btn = e.currentTarget;
     btn.disabled = true; btn.textContent = "Syncing...";
     try {
+      const stVal = document.getElementById("cStrategy").value;
       const res = await api("/api/custom-sync", "POST", {
-        strategy: document.getElementById("cStrategy").value,
+        strategy: stVal,
+        enable_mean_reversion: stVal === "mean_reversion" ? true : document.getElementById("cEnableMr").checked,
         account: parseFloat(document.getElementById("cAccount").value) || 20000,
         timeflies_capital: parseFloat(document.getElementById("cTfCap").value) || 3000,
         timeflies_bp: parseFloat(document.getElementById("cTfBp").value) || 1000,
@@ -2812,11 +2891,15 @@
   document.getElementById("btnCancelFill").onclick = () => document.getElementById("fillModal").classList.remove("open");
   document.getElementById("btnConfirmFill").onclick = async () => {
     try {
+      const comboA = parseFloat(document.getElementById("fComboABp").value) || 0;
+      const comboB = parseFloat(document.getElementById("fComboBBp").value) || 0;
       const res = await api("/api/signals/fill", "POST", {
         signal_key: fillSignalKey,
         instrument: document.getElementById("fInstrument").value,
         qty: parseInt(document.getElementById("fQty").value, 10) || 1,
         buying_power_usd: parseFloat(document.getElementById("fBp").value) || 0,
+        combo_a_bp_usd: comboA > 0 ? comboA : undefined,
+        combo_b_bp_usd: comboB > 0 ? comboB : undefined,
         risk_usd: parseFloat(document.getElementById("fRisk").value) || 0,
         entry_price: parseFloat(document.getElementById("fEntry").value) || 0,
         stop_price: parseFloat(document.getElementById("fStop").value) || 0,

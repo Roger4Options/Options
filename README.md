@@ -1,9 +1,11 @@
 # Options Lab — Multi-Strategy Research, Backtesting & Signal-to-Entry Suite
 
-A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and real-time **Signal-to-Entry** trading desk combining two complementary, empirically validated strategies:
+A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and real-time **Signal-to-Entry** trading desk combining three complementary, empirically validated live Web App sleeves — plus two standalone CLI research scanners:
 
 1. **Sleeve 1 — Simon Black (`Plenitude Trading`) TimeFlies:** Weekly 5-leg delta-neutral theta income (`Put Diagonal` + `Call Broken Wing Butterfly`) on cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`).
 2. **Sleeve 2 — JDB (`@JDB_trading`):** Higher-timeframe (Weekly/Monthly) contrarian trend & bubble-retracement convexity executed via **EU Vertical Option Spreads**, **CME Micro & Full E-Mini Futures** (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MYM`, `MGC`), or **Original `@JDB_trading` Cake+Cherry** (`2/3` Linear Shares + `1/3` 3-Strike OTM Option Ladder `K1`/`K2`/`K3`).
+3. **Sleeve 3 — Connors `RSI(2) + IBS` Mean-Reversion:** Short-term bull-regime pullback overlay (`Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25`) executed via 1-leg **CME Micro Futures** (`MES`, `MYM`, `MGC`, `MNQ`, `M2K`) on otherwise-idle cash (`2.7–3.2` day average hold, pennies in IBKR fees).
+4. **Standalone CLI Scanners (Research / Optional):** **VIX Panic Curl** (`python run.py vix-curl` — post-panic IV-crush `XSP` put spreads / `MES` relief bounces when TimeFlies stands down) and **Data Driven Options** (`python run.py ddo` — `DDO_CPS`, `DDO_BWBF`, `DDO_1122` weekly index option plans).
 
 > **Core Portfolio Rule:**
 > * **Small Accounts (`<= \$35,000`):** Run **Barbell Mode** (fixed TimeFlies cash sleeve deploying `<= 1/3`–`1/2` in Buying Power + remaining capital in JDB).
@@ -15,6 +17,8 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 
 1. [Strategy Comparison & Validated Highlights](#1-strategy-comparison--validated-highlights)
    - [JDB Signal Tiers Explained (Tier 1 vs. Tier 2 vs. Possible Setups & Monthly Priority)](#jdb-signal-tiers-explained-tier-1-vs-tier-2-vs-possible-setups--monthly-priority)
+   - [Connors `RSI(2) + IBS` Mean-Reversion Explained (Sleeve 3 — Web App & CLI)](#connors-rsi2--ibs-mean-reversion-explained-sleeve-3--web-app--cli)
+   - [VIX Panic Curl Explained (Standalone CLI — High-IV Handover)](#vix-panic-curl-explained-standalone-cli--high-iv-handover)
 2. [JDB Execution Instrument Modes (`options` / `mes` / `both` / `jdb_original`)](#2-jdb-execution-instrument-modes)
 3. [Level 1 Signal-to-Entry Web App & Live Watcher](#3-level-1-signal-to-entry-web-app--live-watcher)
 4. [Account Profiles (`config/profiles.json`)](#4-account-profiles-configprofilesjson)
@@ -29,14 +33,14 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 
 ## 1. Strategy Comparison & Validated Highlights
 
-| Dimension | Sleeve 1: Simon Black **TimeFlies** | Sleeve 2: **JDB (`@JDB_trading`)** |
-| :--- | :--- | :--- |
-| **Role** | Weekly theta income ("pay the bills" in calm/range-bound markets) | Multi-week directional convexity & crash-tail protection |
-| **Timeframe / Cadence** | Weekly (`8/15 DTE` Thu entry → `2 DTE` Wed hard exit; auto-rolls Friday holidays like Christmas/New Year's back to Thursday per OCC/CBOE rules) | Higher-timeframe Weekly (`W`) & Monthly (`M`) closes + intraday limit fills |
-| **Core Structure** | 5-leg delta-neutral: Downside Put Diagonal + Upside Call BWB | `C1` Dominant-MA breakout · `C2` `50%` Fib retracement short (`SL @ 69.44%`, target `MA200`) · `C3` Bollinger pullback/top · `C4` RSI divergence |
-| **EU Trader Friendly?** | **Yes** — cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`), zero assignment / zero PRIIPs block | **Yes** — EU Vertical Debit Spreads and/or CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MGC`), zero short-stock borrow |
-| **Key Risk Guardrails** | Cash sleeve separated from Deployed BP (`\$3k` cash → `<= \$1k` BP on `XSP`, or `~\$1.7k` BP on `^RUT`); `+10%` TP / `-18%` SL / `2 DTE` exit; IV cap (`RVX <= 30%`, `VIX <= 25%`) | `>= 1:5` R/R gate · `Max 2/Category` sector cap · `QQQ < Weekly EMA20` macro short-regime gate · `<= 10%` total open risk · `50%` max notional cap |
-| **Validated History** | 12y (`2014–2026`, 607 cycles): `^GSPC` `PF 1.67` (`+16.4%` CAGR), `^RUT` `PF 1.46` (`+11.0%` CAGR) | 15y Weekly (50 tickers, `MaxCat=2`, `QQQ<EMA20`): Linear `+247.8%` (`PF 1.77`, `DD 23.2%`); Stressed Cake+Cherry `+184.8%` (`PF 1.88`, `DD 13.6%`) |
+| Dimension | Sleeve 1: Simon Black **TimeFlies** | Sleeve 2: **JDB (`@JDB_trading`)** | Sleeve 3: **Connors `RSI(2) + IBS`** |
+| :--- | :--- | :--- | :--- |
+| **Role** | Weekly theta income ("pay the bills" in calm/range-bound markets) | Multi-week directional convexity & crash-tail protection | Ultra-low-fee bull-dip overlay on idle cash (`~6.5%` time in market) |
+| **Timeframe / Cadence** | Weekly (`8/15 DTE` Thu entry → `2 DTE` Wed hard exit; holiday-safe) | Higher-timeframe Weekly (`W`) & Monthly (`M`) closes + intraday limit fills | Daily EOD (`2.7–3.2d` avg hold, max `7d`) + Weekly swing scan |
+| **Core Structure** | 5-leg delta-neutral: Downside Put Diagonal + Upside Call BWB | `C1` Dominant-MA breakout · `C2` `50%` Fib retracement short (`SL @ 69.44%`, target `MA200`) · `C3` Bollinger pullback/top · `C4` RSI divergence | 1-leg Long CME Micro (`MES`/`MYM`/`MGC`/`MNQ`/`M2K`) on `Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25` |
+| **EU Trader Friendly?** | **Yes** — cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`) | **Yes** — EU Vertical Debit Spreads and/or CME Micro/E-Mini Futures | **Yes** — 1-leg CME Micro Futures (zero option bid/ask drag, `\$2.50` RT fee) |
+| **Key Risk Guardrails** | Cash sleeve separated from Deployed BP (`\$3k` cash → `<= \$1k` BP on `XSP`); `+10%` TP / `-18%` SL / `2 DTE` exit; IV cap (`RVX <= 30%`, `VIX <= 25%`) & `VRP >= 0` | `>= 1:5` R/R gate · `Max 2/Category` sector cap · `QQQ < Weekly EMA20` macro short-regime gate · `<= 10%` total open risk · `50%` max notional cap | Hard `Close > SMA200` bear stand-down · `-3.0×ATR(14)` hard stop · `<= 3%` risk & `<= 30%` margin cap · `7d` time exit |
+| **Validated History** | 12y (`2014–2026`, 607 cycles): `^GSPC` `PF 1.67` (`+16.4%` CAGR), `^RUT` `PF 1.46` (`+11.0%` CAGR) | 15y Weekly (50 tickers, `MaxCat=2`, `QQQ<EMA20`): Linear `+247.8%` (`PF 1.77`, `DD 23.2%`); Stressed Cake+Cherry `+184.8%` (`PF 1.88`, `DD 13.6%`) | 15y Daily (`2011–2026`, `\$20k` net): `SPY/MES` `PF 2.39` (`76.9%` WR, `6.8%` DD), `DIA/MYM` `PF 2.29`, `GLD/MGC` `PF 1.97` (`4.2%` DD) |
 
 ### JDB Signal Tiers Explained (Tier 1 vs. Tier 2 vs. Possible Setups & Monthly Priority)
 
@@ -68,6 +72,53 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 * **4-MA Universe (`EMA20`, `SMA20`, `EMA50`, `SMA50`):** On each timeframe, the engine measures the longest contiguous close streak on one side of each MA, tolerating at most **1 isolated minor breach (`<= 3%`)** (*JDB's "1 Bad Candle Rule"*).
 * **Golden MA Rule (`20` before `50`):** `EMA20`/`SMA20` are tested first because a shorter dominant MA leaves a wider distance back to `MA200` (higher R/R). `EMA50`/`SMA50` are used only if neither 20-period MA held the trend. Ties between `EMA` and `SMA` are broken by `(longest streak, most near-touches <= 2.5%)`.
 * **Strict Monthly (`M`) Priority Over Weekly (`W`):** Whenever **both** Monthly (`M`) and Weekly (`W`) generate a JDB setup on the same `(ticker, direction)` — whether both are Tier 1, both are Possible, or `W` is Tier 1/2 while `M` is an active Dominant MA setup (e.g., `TLT`) — **Monthly (`M`) strictly outranks Weekly (`W`)**. The engine keeps the authoritative Monthly (`M`) signal, annotates Weekly (`W`) as lower-timeframe confluence, and suppresses the lower-timeframe `W` signal so you never jump early on `W` ahead of the dominant `M` structure or accidentally double-size (`2R`).
+
+---
+
+### Connors `RSI(2) + IBS` Mean-Reversion Explained (Sleeve 3 — Web App & CLI)
+
+**Core Edge:** In a confirmed bull market (`Close > SMA200`), sharp 2-day institutional washouts that close near the bottom of the daily range (`RSI(2) < 10` **and** `IBS = (Close - Low) / (High - Low) < 0.25`) overwhelmingly snap back toward the 5-day mean within **`2–4` trading days**.
+
+* **Why 1-Leg CME Micro Futures (`MES`, `MYM`, `MGC`, `MNQ`, `M2K`) Beat Options on `\$20,000`:**
+  Multi-leg option spreads on a `\$20k` account lose `40%–65%` of gross edge to bid/ask spread and per-contract IBKR fees. A single CME Micro Future costs `~\$2.50` round-trip plus 1–2 ticks of slippage (`\$233–\$714` total over **15 years**), with zero theta decay or PRIIPs restrictions for EU traders.
+* **Exact Entry, Sizing & Exit Rules:**
+  1. **Hard Bull Regime Gate:** `Close > SMA200` (Daily) or `W-Close > W-SMA50` (Weekly). Below `SMA200`, the engine outputs **`STAND_DOWN_BEAR`** and refuses to catch falling knives.
+  2. **Trigger:** `RSI(2) < 10` AND `IBS < 0.25` (Daily); `W-RSI(2) < 15` AND `W-IBS < 0.30` (Weekly).
+  3. **Protective Hard Stop:** `Entry - 3.0 × ATR(14)` placed immediately upon entry.
+  4. **Small-Account Sizing:** Capped at **`<= 3%` risk** (`\$600` on `\$20k`) and **`<= 30%` margin**. If 1 Micro's stop exceeds `1.5 × 1R`, it automatically flags **`ENTER_LONG_USE_SPREAD`** (suggesting a capped 21-DTE ATM Bull Call Spread).
+  5. **Exit (First Trigger Wins):** `Close > Previous Day's High`, `Close > SMA(5)`, `RSI(2) > 70`, hard stop touched intraday, or **`7` trading days** (`4` weeks on Weekly).
+* **15-Year Net Backtest (`2011–2026`, `\$20,000` Account, Net of IBKR Commissions & 2-Tick Slippage):**
+
+| Ticker (CME Micro) | Trades | Win Rate | **Profit Factor** | Net CAGR | Total Return | **Max DD** | Sharpe | Avg Hold | **15y Costs** |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
+| **`SPY` (`MES`)** | 91 | **76.9%** | **`2.39`** | `+2.8%` | `+47.8%` | **`6.8%`** | **`0.86`** | `2.7d` | **`\$532`** |
+| **`DIA` (`MYM`)** | 92 | **76.1%** | **`2.29`** | `+2.5%` | `+42.4%` | **`6.3%`** | **`0.86`** | `2.7d` | **`\$714`** |
+| **`GLD` (`MGC`)** | 44 | **65.9%** | **`1.97`** | `+1.0%` | `+14.7%` | **`4.2%`** | `0.46` | `3.2d` | **`\$233`** |
+| **`QQQ` (`MNQ`)** | 58 | **69.0%** | **`1.89`** | `+1.3%` | `+20.2%` | **`5.8%`** | `0.46` | `2.9d` | **`\$377`** |
+| **`IWM` (`M2K`)** | 80 | **73.8%** | **`1.74`** | `+1.1%` | `+17.4%` | **`7.4%`** | `0.47` | `3.0d` | **`\$570`** |
+
+* **Portfolio Complementarity:** Each symbol is in cash **`~93.5%`** of the year (`16%` combined across `MES + MYM + MGC`), has near-zero `SPY` monthly correlation (**`+0.12`**), and deploys idle cash sitting inside your TimeFlies + JDB account. Active in the **Web App (`Sleeve 3`)** by default on `small_20k` and standalone via `python run.py mr --account 20000`.
+
+---
+
+### VIX Panic Curl Explained (Standalone CLI — High-IV Handover)
+
+**Core Edge:** Volatility spikes violently during acute panic selloffs and mean-reverts sharply once forced liquidation exhausts itself. Rather than guessing the exact crash bottom, **VIX Panic Curl** waits for `^VIX` to spike above a panic threshold (`>= 25.0`, or strict `>= 28.0`) within the prior 5 sessions and then **curl down** off its 5-day peak — harvesting rapid post-panic IV crush and relief bounces.
+
+* **TimeFlies Handover Role:** TimeFlies is forced to stand down whenever `^VIX > 25%` (`^RVX > 30%`). Empirically (`2015–2026`), **`67.5%`** of VIX Panic Curl's active days occur specifically while TimeFlies is **OFF**, producing a **`-0.337`** annual P&L correlation to TimeFlies and near-zero active-day overlap (**`1.83%`**) with Connors `RSI(2)+IBS`.
+* **Two Execution Variants (`python run.py vix-curl --account 20000`):**
+  * **`B1` (Primary — `XSP` 10-pt `30-DTE` `25Δ` Bull Put Credit Spread):** Triggers when 5d `^VIX` peak `>= 25` and `^VIX` closes **`>= 5%` below** that peak. Snaps `~30 DTE` to an OCC holiday-safe Friday, caps BPR at `<= 20%` (recommend `10%–12%` / `1–2x` spreads alongside JDB), and exits at **`50%` credit TP**, **`2×` credit SL**, or **`10 DTE`**.
+  * **`B2` (Low-Fee Futures — `1x MES` Relief Bounce):** Triggers on a **`>= 6%` curl** off the 5-day VIX peak; places a hard `-2.5 × ATR(14)` stop and exits when `^VIX` drops **`-20%`** from entry or after **`15` trading days**.
+* **15-Year Net Backtest (`2011–2026`, `\$20,000` Account, Net of IBKR Fees & Slippage):**
+
+| Variant | Trades | Win Rate | **Profit Factor** | Net CAGR | Total Return | Max DD | Sharpe | Avg Hold | 15y Costs |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
+| **`B1`: `VIX >= 25` Curl → `XSP` 10pt Put Spread** | 107 | **81.3%** | **`1.49`** | **`+4.1%`** | **`+82.8%`** | `18.5%` | **`0.37`** | `6.1d` | `\$8,908` |
+| **`B1`: `VIX >= 28` Curl → `XSP` 10pt Put Spread** | 64 | **78.1%** | `1.25` | `+1.5%` | `+24.2%` | `18.9%` | `0.16` | `6.5d` | `\$4,372` |
+| **`B2`: `VIX >= 25` Curl → `1x MES` Relief Bounce** | 88 | `65.9%` | **`1.39`** | `+2.6%` | `+47.0%` | **`16.9%`** | `0.33` | `8.2d` | **`\$308`** |
+| **`B2`: `VIX >= 28` Curl → `1x MES` Relief Bounce** | 56 | `62.5%` | `1.16` | `+0.9%` | `+15.2%` | `18.7%` | `0.12` | `7.9d` | **`\$196`** |
+
+* **Risk Caveat & Why It Remains Standalone CLI:** Because selling post-panic puts carries positive equity beta (`+0.49` monthly corr to `SPY`), VIX Panic Curl can take drawdowns during multi-wave bear markets (`2022`, `2026`). Keep at most **1 active cycle** at a time (`1–2x XSP` spreads on `\$20k`) and treat it as a tactical high-IV complement to JDB Shorts rather than an always-on sleeve.
 
 ---
 
@@ -188,6 +239,9 @@ python run.py plan --profile jdb_mes_200k --refresh-cache      # -> reports/jdb_
 # Explicit standalone advisors
 python run.py jdb --account 100000 --risk 0.01 --instrument jdb_original --md-out reports/jdb_original_live_action_plan.md
 python run.py timeflies --profile small_20k_rut --refresh-cache
+python run.py ddo --symbol ^GSPC --account 20000               # -> reports/ddo_weekly_action_plan.md
+python run.py mr --account 20000                               # -> reports/rsi2_ibs_action_plan.md (Connors RSI(2)+IBS)
+python run.py vix-curl --account 20000                         # -> reports/vix_curl_action_plan.md (VIX Panic Curl)
 ```
 
 ### Live Position Tracking & Pre-Trade Option Quote Gate
@@ -200,7 +254,7 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit, integration & E2E test suite (46 tests)
+# Run full unit, integration & E2E test suite (58 tests)
 python run.py test
 ```
 
@@ -218,7 +272,7 @@ python run.py test
 
 ```text
 Options/
-├── run.py                                  # Single CLI entry point (app, watch, plan, barbell, jdb, timeflies, positions, options-check, profiles, test)
+├── run.py                                  # Single CLI entry point (app, watch, digest, schedule, plan, barbell, jdb, timeflies, ddo, mr, vix-curl, positions, options-check, profiles, test)
 ├── config/
 │   ├── profiles.json                       # Named presets: Barbell (<= $35k) vs. Pure JDB (> $35k)
 │   ├── macro_events.json                   # 2026-2027 FOMC / CPI / NFP blackout calendar for TimeFlies & Macro ETFs
@@ -232,10 +286,14 @@ Options/
 │   ├── positions.json                      # Personal live trade ledger (gitignored)
 │   └── signals.db                          # SQLite state store for armed setups & alert history (gitignored)
 ├── docs/
-│   ├── guides/                             # Operator guides (how_to_read_barbell / jdb / timeflies)
+│   ├── guides/                             # Operator guides (how_to_read_barbell / jdb / timeflies / ddo / mean_reversion / vix_curl)
 │   ├── jdb/                                # JDB strategy report, quant spec, 15y backtest & 5-point validation report
-│   └── timeflies/                          # TimeFlies strategy report, quant spec, 12y backtest & 5-point validation report
-├── reports/                                # Generated weekly Markdown action plans (barbell / jdb / jdb_original / timeflies)
+│   ├── timeflies/                          # TimeFlies strategy report, quant spec, 12y backtest & 5-point validation report
+│   ├── ddo/                                # DataDrivenOptions strategy review, quant spec, 12y backtest & validation report
+│   ├── mean_reversion/                     # Connors RSI(2)+IBS strategy report, quant spec, 15y backtest & validation report
+│   ├── vix_curl/                           # VIX Panic Curl strategy report, quant spec, 15y backtest & validation report
+│   └── research/                           # Cross-strategy comparative studies (small_account_20k_backtests.md)
+├── reports/                                # Generated Markdown action plans (barbell / jdb / jdb_original / timeflies / ddo / rsi2_ibs / vix_curl)
 ├── out/                                    # Generated machine-readable JSON outputs (gitignored)
 ├── src/
 │   └── options_lab/
@@ -243,9 +301,12 @@ Options/
 │       ├── core/                           # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original), profiles.py
 │       ├── strategies/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
-│       │   └── timeflies/                  # backtest.py, advisor.py
+│       │   ├── timeflies/                  # backtest.py, advisor.py
+│       │   ├── ddo/                        # backtest.py, advisor.py (standalone weekly plan)
+│       │   ├── mean_reversion/             # backtest.py, advisor.py, rsi2_ibs.py (Connors RSI(2)+IBS daily/weekly scanner & Sleeve 3)
+│       │   └── vix_curl/                   # backtest.py, advisor.py (VIX Panic Curl standalone scanner)
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 46 unit, integration & CLI E2E tests covering core, strategies, barbell, positions & Level 1 app
+└── tests/                                  # 58 unit, integration & CLI E2E tests covering core, all 5 strategies, barbell, positions & Level 1 app
 ```
 
 ---
@@ -256,21 +317,30 @@ Options/
   * [How to Read `barbell_live_action_plan.md`](docs/guides/how_to_read_barbell_action_plan.md)
   * [How to Read `jdb_live_action_plan.md`](docs/guides/how_to_read_jdb_action_plan.md)
   * [How to Read `timeflies_live_action_plan.md`](docs/guides/how_to_read_timeflies_action_plan.md)
+  * [How to Read `ddo_weekly_action_plan.md`](docs/guides/how_to_read_ddo_action_plan.md)
+  * [How to Read `rsi2_ibs_action_plan.md` (Connors RSI(2)+IBS)](docs/guides/how_to_read_mean_reversion_action_plan.md)
+  * [How to Read `vix_curl_action_plan.md` (VIX Panic Curl)](docs/guides/how_to_read_vix_curl_action_plan.md)
 * **Generated Live Action Plans (`reports/`):**
   * [Unified Small-Account Barbell Live Action Plan](reports/barbell_live_action_plan.md)
   * [Original JDB (`jdb_original`) Live Action Plan](reports/jdb_original_live_action_plan.md)
   * [JDB Live Action Plan](reports/jdb_live_action_plan.md)
   * [TimeFlies Live Action Plan](reports/timeflies_live_action_plan.md)
+  * [DataDrivenOptions Weekly Action Plan](reports/ddo_weekly_action_plan.md)
+  * [Connors RSI(2)+IBS Mean-Reversion Action Plan](reports/rsi2_ibs_action_plan.md)
+  * [VIX Panic Curl Action Plan](reports/vix_curl_action_plan.md)
 * **Research, Specs & Pre-Live Validation Reports:**
   * JDB (`docs/jdb/`): [Strategy Report](docs/jdb/strategy_report.md) · [Quant Spec](docs/jdb/quantitative_spec.md) · [Backtest Results](docs/jdb/backtest_results_and_interpretation.md) · [Validation Report](docs/jdb/validation_report.md)
   * TimeFlies (`docs/timeflies/`): [Strategy Report](docs/timeflies/strategy_report.md) · [Quant Spec](docs/timeflies/quantitative_spec.md) · [Backtest Results](docs/timeflies/backtest_results_and_interpretation.md) · [Validation Report](docs/timeflies/validation_report.md)
+  * DataDrivenOptions (`docs/ddo/`): [Strategy Review](docs/ddo/strategy_review.md) · [Quant Spec](docs/ddo/quantitative_spec.md) · [Backtest Results](docs/ddo/backtest_results.md) · [Validation Report](docs/ddo/validation_report.md)
+  * Connors RSI(2)+IBS Mean Reversion (`docs/mean_reversion/`): [Strategy Report](docs/mean_reversion/strategy_report.md) · [Quant Spec](docs/mean_reversion/quantitative_spec.md) · [Backtest Results](docs/mean_reversion/backtest_results_and_interpretation.md) · [Validation Report](docs/mean_reversion/validation_report.md)
+  * VIX Panic Curl (`docs/vix_curl/`): [Strategy Report](docs/vix_curl/strategy_report.md) · [Quant Spec](docs/vix_curl/quantitative_spec.md) · [Backtest Results](docs/vix_curl/backtest_results_and_interpretation.md) · [Validation Report](docs/vix_curl/validation_report.md)
 
 ---
 
 ## 10. Requirements, Testing & Caveats
 
 * **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **46** unit, integration, and CLI E2E tests execute offline).
+* **Testing:** Run `python run.py test` (all **58** unit, integration, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).
