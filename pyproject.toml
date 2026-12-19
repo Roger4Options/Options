@@ -1,0 +1,45 @@
+[build-system]
+requires = ["poetry-core>=1.9.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+name = "options-lab"
+version = "1.0.0"
+description = "Cross-platform, zero-dependency Python 3.12 multi-strategy quantitative research, backtesting, and Signal-to-Entry trading desk (TimeFlies, JDB, Connors RSI(2)+IBS, VIX Panic Curl, DDO)."
+authors = ["Options Lab Maintainers"]
+readme = "README.md"
+packages = [{ include = "options_lab", from = "src" }]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+# Intentionally ZERO third-party runtime dependencies — runs on pure Python 3.12 stdlib
+# across Windows, macOS, and Linux.
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.3.0"
+ruff = "^0.8.0"
+mypy = "^1.13.0"
+
+[tool.poetry.scripts]
+options-lab = "options_lab.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true

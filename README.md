@@ -272,7 +272,10 @@ python run.py test
 
 ```text
 Options/
-├── run.py                                  # Single CLI entry point (app, watch, digest, schedule, plan, barbell, jdb, timeflies, ddo, mr, vix-curl, positions, options-check, profiles, test)
+├── pyproject.toml                          # Poetry packaging, console script (`options-lab`), pytest / ruff / mypy config
+├── .editorconfig                           # Consistent UTF-8 & LF/CRLF formatting across Windows, macOS & Linux
+├── .github/workflows/ci.yml                # 3-OS GitHub Actions CI matrix (ubuntu-latest, macos-latest, windows-latest)
+├── run.py                                  # Zero-install CLI entry point (app, watch, digest, schedule, plan, barbell, jdb, timeflies, ddo, mr, vix-curl, positions, options-check, profiles, test)
 ├── config/
 │   ├── profiles.json                       # Named presets: Barbell (<= $35k) vs. Pure JDB (> $35k)
 │   ├── macro_events.json                   # 2026-2027 FOMC / CPI / NFP blackout calendar for TimeFlies & Macro ETFs
@@ -337,10 +340,27 @@ Options/
 
 ---
 
-## 10. Requirements, Testing & Caveats
+## 10. Cross-Platform Setup (Windows / macOS / Linux), Poetry & SDLC
 
-* **Runtime:** Python **3.12+** standard library only — **zero `pip install` packages required**.
-* **Testing:** Run `python run.py test` (all **58** unit, integration, and CLI E2E tests execute offline).
+* **Runtime:** Python **3.12+** standard library only — **zero third-party runtime dependencies**, tested across **Windows, macOS, and Linux** via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+* **Option A — Zero-Install Direct Run (Windows / macOS / Linux):**
+  ```bash
+  python run.py test
+  python run.py app --profile small_20k
+  ```
+* **Option B — Poetry Packaging & Dev Tooling (`pyproject.toml`):**
+  ```bash
+  poetry install                         # Installs `options-lab` CLI + dev tools (pytest, ruff, mypy)
+  poetry run options-lab profiles
+  poetry run options-lab app --profile small_20k
+  poetry run pytest                      # Or: python run.py test
+  poetry run ruff check src tests run.py # Lint check
+  ```
+* **Cross-Platform Automation & Notifications:**
+  * **Scheduler:** `python run.py schedule show --platform auto` auto-detects OS (Windows Task Scheduler `.ps1` vs. macOS/Linux `crontab`), or pass `--platform windows` / `--platform unix`.
+  * **Desktop Alerts:** `desktop_notifications_enabled: true` in `config/alerts.json` dispatches native notifications via PowerShell Balloon (Windows), `osascript` (macOS), or `notify-send` (Linux).
+  * **Headless Linux Safe:** Browser auto-open gracefully no-ops when no GUI display is attached (`--no-browser` also supported).
+* **Testing:** Run `python run.py test` (all **63** unit, integration, cross-platform, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).

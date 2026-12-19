@@ -1,10 +1,11 @@
-"""Zero-dependency multi-channel alert dispatcher (Console, Windows Desktop Notification, Telegram, Discord)."""
+"""Zero-dependency multi-channel alert dispatcher (Console, Cross-Platform Desktop Notification, Telegram, Discord)."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -16,7 +17,8 @@ from typing import Any, Optional
 @dataclasses.dataclass
 class AlertConfig:
     console_enabled: bool = True
-    windows_toast_enabled: bool = False
+    windows_toast_enabled: bool = False          # Legacy alias for desktop_notifications_enabled
+    desktop_notifications_enabled: bool = False  # Cross-platform: Windows Balloon / macOS osascript / Linux notify-send
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     discord_webhook_url: str = ""
@@ -29,6 +31,9 @@ def load_alert_config(path: Optional[Path] = None) -> AlertConfig:
             raw = json.loads(path.read_text(encoding="utf-8"))
             cfg.console_enabled = bool(raw.get("console_enabled", True))
             cfg.windows_toast_enabled = bool(raw.get("windows_toast_enabled", False))
+            cfg.desktop_notifications_enabled = bool(
+                raw.get("desktop_notifications_enabled", cfg.windows_toast_enabled)
+            )
             cfg.telegram_bot_token = str(raw.get("telegram_bot_token", "") or "")
             cfg.telegram_chat_id = str(raw.get("telegram_chat_id", "") or "")
             cfg.discord_webhook_url = str(raw.get("discord_webhook_url", "") or "")
@@ -61,8 +66,9 @@ class AlertNotifier:
         if self.cfg.discord_webhook_url:
             results["discord"] = self._send_discord(title, message, severity)
 
-        if self.cfg.windows_toast_enabled and sys.platform == "win32" and severity == "ACTION":
-            results["windows_toast"] = self._send_windows_balloon(title, message)
+        desktop_on = self.cfg.desktop_notifications_enabled or self.cfg.windows_toast_enabled
+        if desktop_on and severity == "ACTION":
+            results["desktop"] = self._send_desktop_notification(title, message)
 
         return results
 
@@ -89,6 +95,43 @@ class AlertNotifier:
             with urllib.request.urlopen(req, timeout=8) as resp:
                 return 200 <= resp.status < 300
         except (urllib.error.URLError, TimeoutError, OSError):
+            return False
+
+    def _send_desktop_notification(self, title: str, message: str) -> bool:
+        """Send a non-blocking native desktop notification on Windows, macOS, or Linux."""
+        if sys.platform == "win32":
+            return self._send_windows_balloon(title, message)
+        if sys.platform == "darwin":
+            return self._send_macos_notification(title, message)
+        return self._send_linux_notification(title, message)
+
+    def _send_macos_notification(self, title: str, message: str) -> bool:
+        if not shutil.which("osascript"):
+            return False
+        safe_title = title.replace('"', '\\"')[:64]
+        safe_msg = message.replace('"', '\\"')[:200]
+        script = f'display notification "{safe_msg}" with title "{safe_title}"'
+        try:
+            subprocess.Popen(
+                ["osascript", "-e", script],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except OSError:
+            return False
+
+    def _send_linux_notification(self, title: str, message: str) -> bool:
+        if not shutil.which("notify-send"):
+            return False
+        try:
+            subprocess.Popen(
+                ["notify-send", title[:64], message[:200]],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except OSError:
             return False
 
     def _send_windows_balloon(self, title: str, message: str) -> bool:

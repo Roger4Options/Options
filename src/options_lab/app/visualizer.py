@@ -16,22 +16,171 @@ from typing import Any
 
 from options_lab.core.data import load_or_fetch_yahoo_bars, resample_bars
 from options_lab.core.pricing import black_scholes_price, round_exchange_strike
-from options_lab.strategies.jdb.backtest import compute_bollinger, compute_ema, compute_sma
+from options_lab.strategies.jdb.backtest import compute_bollinger, compute_ema, compute_rsi, compute_sma
 from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, build_live_friday_ticket
 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES
 
 
 def build_signal_chart_payload(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -> dict[str, Any]:
-    """Return visualization payload for any armed/active JDB or TimeFlies signal."""
+    """Return visualization payload for any armed/active JDB, Mean-Reversion, or TimeFlies signal."""
     sleeve = sig.get("sleeve", "jdb")
     if sleeve == "timeflies":
         return _build_timeflies_chart(sig)
     return _build_jdb_chart(sig, cache_dir, max_bars=max_bars)
 
 
+def build_position_chart_payload(
+    pos: Any,
+    cache_dir: Path,
+    live_price: float | None = None,
+    matched_signal: dict[str, Any] | None = None,
+    max_bars: int = 80,
+) -> dict[str, Any]:
+    """Build a strategy-aware chart payload for a live open position (including entry-date marker)."""
+    ms = matched_signal or {}
+    ms_pl = dict(ms.get("payload") or {})
+    sleeve = str(pos.sleeve or "jdb").lower()
+    if sleeve == "mean_reversion":
+        default_setup = "RSI2_IBS_LONG"
+        default_tf = "D"
+    elif sleeve == "timeflies":
+        default_setup = "TIMEFLIES_5LEG"
+        default_tf = "W"
+    else:
+        default_setup = str(ms.get("setup_type") or "C2_FIB50_SHORT" if (pos.direction == "short" and pos.stop_price and pos.entry_price and pos.stop_price > pos.entry_price) else "C1_MA_BREAK_LONG")
+        default_tf = str(ms.get("timeframe") or "W")
+
+    entry_px = float(pos.entry_price or 0.0)
+    last_px = float(live_price or entry_px or 0.0)
+    ms_pl.setdefault("deployed_bp_usd", float(pos.buying_power_usd or 1000.0))
+    ms_pl.setdefault("recommended_bp_usd", float(pos.buying_power_usd or 1000.0))
+    ms_pl.setdefault("default_risk_usd", float(pos.risk_usd or 500.0))
+    ms_pl.setdefault("recommended_lots", max(1, int(pos.qty or 1)))
+    if pos.exit_by_date:
+        ms_pl.setdefault("hard_exit_date", pos.exit_by_date)
+
+    synth_sig: dict[str, Any] = {
+        "signal_key": f"POS:{pos.id}",
+        "sleeve": sleeve,
+        "symbol": pos.symbol,
+        "timeframe": default_tf,
+        "tier": "OPEN_POSITION",
+        "setup_type": str(ms.get("setup_type") or default_setup),
+        "direction": pos.direction,
+        "state": "OPEN",
+        "trigger_price": entry_px,
+        "stop_price": float(pos.stop_price or 0.0),
+        "k1_price": float(pos.k1_price or 0.0),
+        "target_price": float(pos.target_price or 0.0),
+        "last_price": last_px,
+        "distance_pct": round(((last_px / entry_px) - 1.0) * 100.0, 2) if (entry_px > 0 and last_px > 0) else 0.0,
+        "execution_summary": pos.notes or f"{pos.instrument} {pos.direction.upper()} x{pos.qty} | BP ${pos.buying_power_usd:,.0f} | Risk ${pos.risk_usd:,.0f}",
+        "wait_note": f"Open Position {pos.id} · Entered {pos.entry_date} @ {entry_px:.2f} · {pos.instrument} x{pos.qty}",
+        "payload": ms_pl,
+    }
+    chart = build_signal_chart_payload(synth_sig, cache_dir, max_bars=max_bars)
+    chart["is_open_position"] = True
+    chart["position_id"] = pos.id
+    chart["entry_date"] = pos.entry_date
+    chart["spread_suggestions"] = []  # Hide pre-trade spread narrower for already-open positions
+    return chart
+
+
+def _compute_c2_fib_overlay(sig: dict[str, Any], trig: float, stop: float) -> dict[str, Any] | None:
+    """Compute exact JDB C2 Fibonacci retracement anchor (0% Low .. 50-61.8% Golden Pocket .. 69.44% SL .. 100% High)."""
+    setup = str(sig.get("setup_type", "")).upper()
+    if "FIB50" not in setup and not setup.startswith("C2_"):
+        return None
+    pl = sig.get("payload", {})
+    anchor_h = float(pl.get("swing_high") or 0.0)
+    anchor_l = float(pl.get("post_break_low") or 0.0)
+    if anchor_h > anchor_l > 0:
+        span = anchor_h - anchor_l
+    elif stop > trig > 0:
+        # Exact algebraic recovery from JDB's 50.0% entry and 69.44% stop formulas
+        span = (stop - trig) / 0.1944
+        anchor_l = trig - 0.50 * span
+        anchor_h = anchor_l + span
+    else:
+        return None
+    if span <= 0 or anchor_l <= 0:
+        return None
+    return {
+        "anchor_high": round(anchor_h, 2),
+        "anchor_low": round(anchor_l, 2),
+        "golden_pocket_low": round(anchor_l + 0.50 * span, 2),
+        "golden_pocket_high": round(anchor_l + 0.618 * span, 2),
+        "levels": [
+            {"ratio": "0.0%", "label": "0% Low", "price": round(anchor_l, 2), "role": "anchor"},
+            {"ratio": "38.2%", "label": "38.2%", "price": round(anchor_l + 0.382 * span, 2), "role": "minor"},
+            {"ratio": "50.0%", "label": "50.0% Entry", "price": round(anchor_l + 0.50 * span, 2), "role": "golden"},
+            {"ratio": "61.8%", "label": "61.8% Pocket", "price": round(anchor_l + 0.618 * span, 2), "role": "golden"},
+            {"ratio": "69.44%", "label": "69.44% SL", "price": round(anchor_l + 0.6944 * span, 2), "role": "stop"},
+            {"ratio": "100%", "label": "100% High", "price": round(anchor_h, 2), "role": "anchor"},
+        ],
+    }
+
+
+def _strategy_overlay_profile(sleeve: str, setup_type: str) -> dict[str, Any]:
+    """Select only the indicators relevant to this specific strategy & setup so charts stay clean."""
+    st = setup_type.upper()
+    if sleeve == "mean_reversion":
+        return {
+            "show_fib": False,
+            "show_bb": False,
+            "show_ema20": False,
+            "show_ema50": False,
+            "show_sma200": True,
+            "show_sma5": True,
+            "oscillator": "rsi2",
+        }
+    if "FIB50" in st or st.startswith("C2_"):
+        return {
+            "show_fib": True,
+            "show_bb": False,
+            "show_ema20": True,
+            "show_ema50": True,
+            "show_sma200": True,
+            "show_sma5": False,
+            "oscillator": None,
+        }
+    if "BB" in st or st.startswith("C3_"):
+        return {
+            "show_fib": False,
+            "show_bb": True,
+            "show_ema20": True,
+            "show_ema50": False,
+            "show_sma200": True,
+            "show_sma5": False,
+            "oscillator": None,
+        }
+    if "RSI" in st or st.startswith("C4_"):
+        return {
+            "show_fib": False,
+            "show_bb": False,
+            "show_ema20": True,
+            "show_ema50": False,
+            "show_sma200": True,
+            "show_sma5": False,
+            "oscillator": "rsi14",
+        }
+    # Default C1 Dominant MA Breakout/Breakdown
+    return {
+        "show_fib": False,
+        "show_bb": False,
+        "show_ema20": True,
+        "show_ema50": True,
+        "show_sma200": True,
+        "show_sma5": False,
+        "oscillator": None,
+    }
+
+
 def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -> dict[str, Any]:
     sym = sig["symbol"]
-    tf = sig.get("timeframe", "W")
+    sleeve = str(sig.get("sleeve", "jdb")).lower()
+    setup_type = str(sig.get("setup_type", ""))
+    tf = sig.get("timeframe", "D" if sleeve == "mean_reversion" else "W")
     if tf not in ("W", "M", "D"):
         tf = "W"
     years = 30 if tf == "M" else 15
@@ -41,6 +190,9 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
     ema20 = compute_ema(closes, 20)
     ema50 = compute_ema(closes, 50)
     sma200 = compute_sma(closes, 200)
+    sma5 = compute_sma(closes, 5)
+    rsi2 = compute_rsi(closes, 2)
+    rsi14 = compute_rsi(closes, 14)
     bb_u, _, bb_l = compute_bollinger(closes, 20, 2.0)
 
     start_i = max(0, len(bars) - max_bars)
@@ -57,6 +209,9 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
                 "ema20": round(ema20[i], 2) if ema20[i] is not None else None,
                 "ema50": round(ema50[i], 2) if ema50[i] is not None else None,
                 "sma200": round(sma200[i], 2) if sma200[i] is not None else None,
+                "sma5": round(sma5[i], 2) if sma5[i] is not None else None,
+                "rsi2": round(float(rsi2[i]), 1) if rsi2[i] is not None else None,
+                "rsi14": round(float(rsi14[i]), 1) if rsi14[i] is not None else None,
                 "bbu": round(bb_u[i], 2) if bb_u[i] is not None else None,
                 "bbl": round(bb_l[i], 2) if bb_l[i] is not None else None,
             }
@@ -68,6 +223,8 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
     k1 = float(sig.get("k1_price") or 0.0)
     target = float(sig.get("target_price") or 0.0)
     direction = sig.get("direction", "long")
+    overlays = _strategy_overlay_profile(sleeve, setup_type)
+    fib = _compute_c2_fib_overlay(sig, trig, stop) if overlays["show_fib"] else None
 
     # Compute live R/R and trigger R/R
     def _rr(px: float) -> float:
@@ -77,17 +234,34 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
             return round((target - px) / (px - stop), 2) if px > stop and target > px else 0.0
         return round((px - target) / (stop - px), 2) if stop > px and px > target else 0.0
 
+    pl = sig.get("payload", {})
     return {
         "chart_type": "jdb_candles",
+        "sleeve": sleeve,
         "signal_key": sig["signal_key"],
         "symbol": sym,
         "timeframe": tf,
         "tier": sig.get("tier", ""),
-        "setup_type": sig.get("setup_type", ""),
+        "setup_type": setup_type,
         "direction": direction,
         "state": sig.get("state", ""),
         "execution_summary": sig.get("execution_summary", ""),
         "wait_note": sig.get("wait_note", ""),
+        "overlays": overlays,
+        "fib": fib,
+        "mr_metrics": (
+            {
+                "micro": pl.get("micro"),
+                "rsi2": pl.get("rsi2"),
+                "ibs": pl.get("ibs"),
+                "trend_ma": pl.get("trend_ma"),
+                "above_trend": pl.get("above_trend"),
+                "sma5": pl.get("sma5"),
+                "prev_high": pl.get("prev_high"),
+            }
+            if sleeve == "mean_reversion"
+            else None
+        ),
         "levels": {
             "live": round(live_px, 2),
             "trigger": round(trig, 2),
@@ -101,12 +275,16 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
             "distance_pct": float(sig.get("distance_pct", 0.0)),
             "stop_dist_pct": round(abs(live_px - stop) / live_px * 100.0, 2) if live_px > 0 and stop > 0 else 0.0,
         },
-        "spread_suggestions": suggest_narrowed_spreads(
-            direction=direction,
-            ref_price=trig if (sig.get("tier") == "TIER2" and trig > 0) else live_px,
-            target_price=target,
-            rvol=0.28,
-            risk_usd=float(sig.get("payload", {}).get("default_risk_usd", 500.0)),
+        "spread_suggestions": (
+            []
+            if sleeve == "mean_reversion"
+            else suggest_narrowed_spreads(
+                direction=direction,
+                ref_price=trig if (sig.get("tier") == "TIER2" and trig > 0) else live_px,
+                target_price=target,
+                rvol=0.28,
+                risk_usd=float(pl.get("default_risk_usd", 500.0)),
+            )
         ),
         "bars": series,
     }

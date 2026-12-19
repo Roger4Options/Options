@@ -872,6 +872,62 @@ class TestSignalApp(unittest.TestCase):
             alerts = db.list_alerts(limit=10)
             self.assertTrue(any(a["event_type"] == "EXIT_SL" and a["symbol"] == "SPY" for a in alerts))
 
+    def test_visualizer_fib_retracement_and_strategy_aware_overlays(self) -> None:
+        from options_lab.app.visualizer import _compute_c2_fib_overlay, _strategy_overlay_profile
+
+        # 1. Exact algebraic Fib recovery from C2 50% entry (150.0) & 69.44% stop (169.44) -> Low=100, High=200
+        fib = _compute_c2_fib_overlay(
+            {"setup_type": "C2_FIB50_SHORT", "payload": {}},
+            trig=150.0,
+            stop=169.44,
+        )
+        self.assertIsNotNone(fib)
+        self.assertAlmostEqual(fib["anchor_low"], 100.0, places=1)
+        self.assertAlmostEqual(fib["anchor_high"], 200.0, places=1)
+        self.assertAlmostEqual(fib["golden_pocket_low"], 150.0, places=1)
+        self.assertAlmostEqual(fib["golden_pocket_high"], 161.8, places=1)
+        self.assertEqual(len(fib["levels"]), 6)
+
+        # 2. Non-C2 setups should not emit Fibonacci retracement
+        self.assertIsNone(_compute_c2_fib_overlay({"setup_type": "C3_BB_BULL_LONG", "payload": {}}, 100.0, 95.0))
+
+        # 3. Strategy-aware overlay profiles suppress irrelevant clutter
+        ov_c2 = _strategy_overlay_profile("jdb", "C2_FIB50_SHORT")
+        self.assertTrue(ov_c2["show_fib"])
+        self.assertFalse(ov_c2["show_bb"])
+
+        ov_c3 = _strategy_overlay_profile("jdb", "C3_BB_BULL_LONG")
+        self.assertTrue(ov_c3["show_bb"])
+        self.assertFalse(ov_c3["show_fib"])
+
+        ov_c4 = _strategy_overlay_profile("jdb", "C4_RSI_DIV_SHORT")
+        self.assertEqual(ov_c4["oscillator"], "rsi14")
+
+        ov_mr = _strategy_overlay_profile("mean_reversion", "RSI2_IBS_LONG")
+        self.assertTrue(ov_mr["show_sma5"])
+        self.assertTrue(ov_mr["show_sma200"])
+        self.assertFalse(ov_mr["show_bb"])
+        self.assertEqual(ov_mr["oscillator"], "rsi2")
+
+        # 4. Open-position chart payload & SignalAppController.get_position_chart work cleanly
+        from options_lab.app.web import SignalAppController
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "p.json"
+            pos = add_position(
+                pfile, sleeve="timeflies", symbol="IWM", category="TimeFlies",
+                instrument="option_5leg", direction="neutral", qty=1,
+                buying_power_usd=950.0, risk_usd=171.0, entry_price=259.0,
+                entry_date="2026-12-17", exit_by_date="2026-12-23",
+            )
+            ctrl = SignalAppController(ROOT, db_path=Path(tmp) / "s.db", positions_path=pfile)
+            ctrl.db.set_meta("last_live_quotes_json", json.dumps({"IWM": {"price": 260.5}}))
+            chart = ctrl.get_position_chart(pos.id)
+            self.assertTrue(chart["is_open_position"])
+            self.assertEqual(chart["position_id"], pos.id)
+            self.assertEqual(chart["entry_date"], "2026-12-17")
+            self.assertEqual(chart["chart_type"], "timeflies_payoff")
+            self.assertEqual(chart["spot"], 260.5)
+
 
 if __name__ == "__main__":
     unittest.main()

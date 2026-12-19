@@ -262,6 +262,7 @@ def build_windows_scheduler_spec(
                 f'/TR "\\"{py}\\" \\"{run_py}\\" watch --profile {profile} --once"'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_IntradayWatch"',
+            "cron_expr": "*/5 15-22 * * 1-5",
         },
         {
             "name": "OptionsLab_ThuTimeFliesDigest",
@@ -274,6 +275,7 @@ def build_windows_scheduler_spec(
                 f'/TR "\\"{py}\\" \\"{run_py}\\" digest --profile {profile} --type thursday_timeflies --send"'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_ThuTimeFliesDigest"',
+            "cron_expr": "30 19 * * 4",
         },
         {
             "name": "OptionsLab_FriJDBSyncDigest",
@@ -286,6 +288,7 @@ def build_windows_scheduler_spec(
                 f'/TR "\\"{py}\\" \\"{run_py}\\" digest --profile {profile} --type friday_jdb --sync --send"'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_FriJDBSyncDigest"',
+            "cron_expr": "15 22 * * 5",
         },
     ]
     return {"profile": profile, "repo_root": str(repo_root.resolve()), "tasks": tasks}
@@ -304,5 +307,20 @@ def render_windows_tasks_ps1(spec: dict[str, Any], uninstall: bool = False) -> s
         lines.append(f"# {t['name']}: {t['description']} ({t['schedule_summary']})")
         cmd = t["schtasks_delete"] if uninstall else t["schtasks_create"]
         lines.append(cmd)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def render_unix_crontab(spec: dict[str, Any]) -> str:
+    """Render portable cron entries for macOS and Linux (`crontab -e`)."""
+    lines = [
+        "# Options Lab — macOS / Linux Crontab Entries",
+        f"# Profile: {spec['profile']} | Repo: {spec['repo_root']}",
+        "# Install via: crontab -e  (paste lines below)",
+        "",
+    ]
+    for t in spec["tasks"]:
+        lines.append(f"# {t['name']}: {t['description']} ({t['schedule_summary']})")
+        lines.append(f"{t['cron_expr']} {t['command']}")
         lines.append("")
     return "\n".join(lines)

@@ -74,18 +74,25 @@ class TestIntegrationAndE2E(unittest.TestCase):
                     urllib.request.urlopen(bad_req, timeout=5)
                 self.assertEqual(err.exception.code, 403)
 
-                # 3. Custom strategy switch -> TimeFlies Only (fast offline sync from local cache if present)
-                if (ROOT / "data" / "cache" / "IDX_GSPC_12y_1d.csv").exists():
+                # 3. Custom strategy switch -> TimeFlies Only (100% offline deterministic synthetic series)
+                from unittest import mock
+                from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars
+
+                synth_bars, synth_vol = generate_synthetic_rut_daily_bars(n_days=120)
+                with mock.patch(
+                    "options_lab.app.signal_engine.load_symbol_and_vol_series",
+                    return_value=(synth_bars, synth_vol, SYMBOL_PROFILES["XSP"]),
+                ):
                     code_tf, res_tf = _http_json(
                         f"{base}/api/custom-sync",
                         method="POST",
                         body={"strategy": "timeflies", "account": 3000, "timeflies_bp": 1000, "refresh_cache": False},
                     )
-                    self.assertEqual(code_tf, 200)
-                    self.assertTrue(res_tf["ok"])
-                    self.assertEqual(res_tf["state"]["capital"]["strategy_mode"], "timeflies_only")
-                    self.assertGreaterEqual(len(res_tf["state"]["signals"]), 1)
-                    self.assertTrue(all(s["sleeve"] == "timeflies" for s in res_tf["state"]["signals"]))
+                self.assertEqual(code_tf, 200)
+                self.assertTrue(res_tf["ok"])
+                self.assertEqual(res_tf["state"]["capital"]["strategy_mode"], "timeflies_only")
+                self.assertGreaterEqual(len(res_tf["state"]["signals"]), 1)
+                self.assertTrue(all(s["sleeve"] == "timeflies" for s in res_tf["state"]["signals"]))
 
                 # 4. Seed an armed JDB C2 setup under active profile, trigger ENTRY_SIGNAL, then Fill via HTTP
                 prof = ctrl.active_profile

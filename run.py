@@ -49,6 +49,7 @@ if str(SRC_DIR) not in sys.path:
 from options_lab.app.scheduler import (  # noqa: E402
     build_weekly_digest,
     build_windows_scheduler_spec,
+    render_unix_crontab,
     render_windows_tasks_ps1,
     send_weekly_digest,
 )
@@ -391,22 +392,32 @@ def _cmd_digest(argv: list[str]) -> int:
 
 
 def _cmd_schedule(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="run.py schedule", description="Windows Task Scheduler helper for automated Options Lab runs")
-    p.add_argument("action", nargs="?", choices=["show", "export-ps1"], default="show")
+    p = argparse.ArgumentParser(prog="run.py schedule", description="Cross-platform scheduler helper (Windows Task Scheduler / macOS & Linux cron)")
+    p.add_argument("action", nargs="?", choices=["show", "export", "export-ps1", "export-cron"], default="show")
     p.add_argument("--profile", type=str, default="small_20k", help="Profile to schedule (default: small_20k)")
-    p.add_argument("--out", type=str, default=None, help="Output .ps1 file path for export-ps1")
-    p.add_argument("--uninstall", action="store_true", help="Generate uninstall/delete commands instead of install")
+    p.add_argument("--platform", choices=["auto", "windows", "unix"], default="auto", help="Target OS scheduler format (default: auto)")
+    p.add_argument("--out", type=str, default=None, help="Output file path for export")
+    p.add_argument("--uninstall", action="store_true", help="Generate uninstall/delete commands (Windows only)")
     args = p.parse_args(argv)
     spec = build_windows_scheduler_spec(ROOT, python_exe=sys.executable, profile=args.profile)
-    ps1 = render_windows_tasks_ps1(spec, uninstall=args.uninstall)
+    target_os = ("windows" if sys.platform == "win32" else "unix") if args.platform == "auto" else args.platform
     if args.action == "export-ps1":
-        default_name = "uninstall_options_lab_tasks.ps1" if args.uninstall else "install_options_lab_tasks.ps1"
+        target_os = "windows"
+    elif args.action == "export-cron":
+        target_os = "unix"
+
+    content = render_windows_tasks_ps1(spec, uninstall=args.uninstall) if target_os == "windows" else render_unix_crontab(spec)
+    if args.action in ("export", "export-ps1", "export-cron"):
+        if target_os == "windows":
+            default_name = "uninstall_options_lab_tasks.ps1" if args.uninstall else "install_options_lab_tasks.ps1"
+        else:
+            default_name = "options_lab.crontab"
         out_path = Path(args.out) if args.out else (ROOT / "out" / default_name)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(ps1, encoding="utf-8")
-        print(f"[Schedule] Wrote PowerShell Task Scheduler script to: {out_path}")
+        out_path.write_text(content, encoding="utf-8")
+        print(f"[Schedule] Wrote {target_os} scheduler script to: {out_path}")
         return 0
-    print(ps1)
+    print(content)
     return 0
 
 

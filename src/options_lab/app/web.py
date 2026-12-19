@@ -22,7 +22,11 @@ from options_lab.app.signal_engine import (
     poll_live_and_evaluate,
     sync_armed_setups,
 )
-from options_lab.app.visualizer import build_signal_chart_payload, evaluate_custom_broker_spread
+from options_lab.app.visualizer import (
+    build_position_chart_payload,
+    build_signal_chart_payload,
+    evaluate_custom_broker_spread,
+)
 from options_lab.portfolio.positions import add_position, close_position, load_positions
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -131,6 +135,28 @@ class SignalAppController:
         if sig is None:
             raise KeyError(f"Signal not found: {signal_key}")
         return build_signal_chart_payload(sig, self.cache_dir)
+
+    def get_position_chart(self, pos_id: str) -> dict[str, Any]:
+        positions = load_positions(self.positions_path)
+        pos = next((p for p in positions if p.id == pos_id), None)
+        if pos is None:
+            raise KeyError(f"Position not found: {pos_id}")
+        raw_q = self.db.get_meta("last_live_quotes_json") or "{}"
+        try:
+            quotes = json.loads(raw_q)
+        except Exception:
+            quotes = {}
+        q = quotes.get(pos.symbol)
+        live_px = float(q["price"]) if isinstance(q, dict) and q.get("price") is not None else None
+        matched = next(
+            (
+                s
+                for s in self.db.list_signals(self.active_profile)
+                if s["symbol"] == pos.symbol and s["sleeve"] == pos.sleeve
+            ),
+            None,
+        )
+        return build_position_chart_payload(pos, self.cache_dir, live_price=live_px, matched_signal=matched)
 
     def get_state(self) -> dict[str, Any]:
         return build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
@@ -297,6 +323,19 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 except Exception as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
+            if path == "/api/positions/chart":
+                qs = urllib.parse.parse_qs(parsed.query)
+                pid = (qs.get("id") or [""])[0]
+                if not pid:
+                    self._send_json({"ok": False, "error": "Missing 'id' query parameter"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    self._send_json({"ok": True, "chart": ctrl.get_position_chart(pid)})
+                except KeyError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def _check_csrf(self) -> bool:
@@ -419,7 +458,12 @@ def run_web_app(
     print(f"\n=== Options Lab Signal-to-Entry App running at {url} ===", flush=True)
     print(f"Profile: {ctrl.active_profile} | Fast Poll: every {poll_interval_sec}s | Press Ctrl+C to stop.\n", flush=True)
     if open_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        def _safe_open() -> None:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        threading.Timer(0.6, _safe_open).start()
 
     try:
         server.serve_forever()
