@@ -951,12 +951,15 @@ def evaluate_fast_tick(
         next_notified = notified
         if new_state == "ENTRY_SIGNAL" and notified != "ENTRY_SIGNAL":
             close_caveat = " [Confirm at W/M candle close]" if payload.get("requires_candle_close") else ""
+            setup_lbl = str(s["setup_type"])
+            dir_u = str(s["direction"]).upper()
+            title_setup = setup_lbl if setup_lbl.upper().endswith(dir_u) else f"{setup_lbl} {dir_u}"
             _emit(
                 "ACTION",
                 s["signal_key"],
                 sym,
                 "ENTRY_SIGNAL",
-                f"ENTRY SIGNAL: {sym} ({s['setup_type']} {s['direction'].upper()}){close_caveat}",
+                f"ENTRY SIGNAL: {sym} ({title_setup}){close_caveat}",
                 f"Live {px:.2f} (Trigger {trig:.2f}, SL {stop:.2f}, Target {target:.2f}) | {s['execution_summary']}",
             )
             next_notified = "ENTRY_SIGNAL"
@@ -1227,7 +1230,19 @@ def build_dashboard_snapshot(
         else:
             s["correlation_risk"] = {"would_breach": False, "badge": None, "warning": None}
 
-    alerts = db.list_alerts(limit=40)
+    raw_alerts = db.list_alerts(limit=80)
+    # Scope alerts to active profile + global portfolio/digest/JDB-X alerts (prevents old $1M test alerts leaking into $20k)
+    global_prefixes = ("DIGEST:", "JDB_X:", "POS:", "EXIT:", "JDB-", "TF-", "MR-")
+    alerts = [
+        a
+        for a in raw_alerts
+        if (
+            not a.get("signal_key")
+            or str(a["signal_key"]).startswith(f"{active_profile}:")
+            or str(a["signal_key"]).startswith(global_prefixes)
+            or ":" not in str(a["signal_key"])
+        )
+    ][:40]
     return {
         "active_profile": active_profile,
         "profiles": profiles_list,

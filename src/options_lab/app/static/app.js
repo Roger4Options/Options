@@ -1,4 +1,5 @@
   let appState = null;
+  let lastStateSig = "";
   let activeFilter = "ALL";
   let radarQuery = "";
   let lastSeenAlertId = 0;
@@ -51,9 +52,36 @@
   const tip = (key, align = "") => {
     const text = GLOSSARY_TIPS[key];
     if (!text) return "";
-    const cls = align ? ` tip-${align}` : "";
+    const cls = align ? " " + align.split(/\s+/).filter(Boolean).map(c => c.startsWith("tip-") ? c : `tip-${c}`).join(" ") : "";
     return `<span class="tip-icon${cls}" tabindex="0" data-tip="${esc(text)}" aria-label="${esc(text)}">?</span>`;
   };
+  const humanCategory = (cat) => String(cat || "General").replace(/_/g, " ");
+  const humanInstMode = (m) => ({
+    both: "Spreads & Futures",
+    auto: "Auto Best Vehicle",
+    options: "EU Option Spreads",
+    mes: "CME Micros",
+    emini: "CME E-Minis",
+    jdb_original: "JDB Cake+Cherry",
+  }[String(m || "").toLowerCase()] || String(m || "").toUpperCase());
+  const isBlockedSignal = (s) => {
+    if (!s) return false;
+    const st = String(s.state || "");
+    const pl = s.payload || {};
+    if (st.startsWith("BLOCKED_") || st === "INVALIDATED") return true;
+    if (s.sleeve === "timeflies" && pl.vrp_pts != null && Number(pl.vrp_pts) < 0) return true;
+    return false;
+  };
+  const cleanCopy = (txt) => String(txt || "")
+    .replace(/\(\(max loss ([^)]+)\)\)/gi, "(max loss $1)")
+    .replace(/\b1x contracts\b/gi, "1 contract")
+    .replace(/\bAPPROACHING_C1_LONG:\s*/g, "Approaching Trend Breakout: ")
+    .replace(/\bAPPROACHING_C1_SHORT:\s*/g, "Approaching Trend Breakdown: ")
+    .replace(/\bNEAR_FLAT_UPPER_BB_SHORT:\s*/g, "Near Upper Band Rejection: ")
+    .replace(/\bNEAR_FLAT_LOWER_BB_LONG:\s*/g, "Near Lower Band Pullback: ")
+    .replace(/\bNEAR_RR_ARMED_C2:\s*/g, "Near 50% Fib Retracement: ")
+    .replace(/\bpointed_roof_blowoff\b/g, "blow-off peak")
+    .replace(/\bSTAND_DOWN_NEG_VRP\b/g, "Stand Down (Negative VRP)");
 
   const fmtUsd = (n) => {
     const v = Number(n || 0);
@@ -77,6 +105,7 @@
     C2_FIB50_SHORT: "50% Fib Bounce Short",
     C3_BB_BULL_LONG: "Lower Band Pullback",
     C3_BB_BEAR_SHORT: "Upper Band Rejection",
+    C3_C4_TOP_SHORT: "Upper Band + RSI Divergence",
     C4_RSI_DIV_SHORT: "Momentum Divergence",
     TIMEFLIES_5LEG: "Weekly Income Tent",
     RSI2_IBS_LONG: "2-Day Dip Buy (RSI2+IBS)",
@@ -458,9 +487,10 @@
 
       return `
         <div class="q-row ${isEntry ? 'entry' : 'approaching'} ${isSel ? 'selected' : ''}"
-             role="option" aria-selected="${isSel ? 'true' : 'false'}"
+             role="option" tabindex="0" aria-selected="${isSel ? 'true' : 'false'}"
              data-key="${encKey}"
-             onclick="selectActionSignal('${encKey}')">
+             onclick="selectActionSignal('${encKey}')"
+             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectActionSignal('${encKey}');}">
           <div class="q-left">
             <div class="q-top">
               <span class="q-pill ${pillCls}">${pillTxt}</span>
@@ -510,6 +540,14 @@
     const distCol = s.distance_pct <= 0 ? "var(--green)" : "var(--amber)";
 
     const inspStateTxt = humanState(s.state, s);
+    const blocked = isBlockedSignal(s);
+    const pl = s.payload || {};
+    const bestMatchesActive = hasBest && (!pl.recommended_instrument || pl.best_instrument === pl.recommended_instrument);
+    const showTfGuardCard = s.sleeve === "timeflies" && !hasBest;
+    const hlSingle = (hasMr && !hasBest && !showTfGuardCard) || (!hasMr && hasBest);
+    const fillBtnCls = blocked ? "warn-override sm" : "success sm";
+    const fillBtnLbl = blocked ? "Override &amp; Fill &#9888;" : "Mark Filled &rarr; Log Trade";
+    const fillBtnTip = blocked ? "This trade is currently blocked by a risk/VRP guardrail. Only override intentionally." : "Log this trade in your live portfolio";
 
     inspEl.className = `inspector-pane ${isEntry ? "entry" : "approaching"}`;
     inspEl.innerHTML = `
@@ -527,13 +565,13 @@
       <div class="levels mono">
         ${s.sleeve === "timeflies" ? `
           <div><span>Spot</span><b>${s.last_price}</b></div>
-          <div><span>ATM IV / Cap</span><b>${(s.payload || {}).atm_iv_pct ?? '—'}% / &le;${(s.payload || {}).max_iv_cap_pct ?? '—'}%</b></div>
-          <div><span>VRP ${tip("vrp")}</span><b style="color:${((s.payload || {}).vrp_pts ?? 0) < 0 ? 'var(--red)' : 'var(--green)'};">${(s.payload || {}).vrp_pts != null ? (Number(s.payload.vrp_pts) >= 0 ? '+' : '') + s.payload.vrp_pts + ' pts' : '—'}</b></div>
+          <div><span>ATM IV / Cap</span><b>${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b></div>
+          <div><span>VRP ${tip("vrp")}</span><b style="color:${(pl.vrp_pts ?? 0) < 0 ? 'var(--red)' : 'var(--green)'};">${pl.vrp_pts != null ? (Number(pl.vrp_pts) >= 0 ? '+' : '') + pl.vrp_pts + ' pts' : '—'}</b></div>
           <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b style="color:#4ade80;">${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
         ` : (s.sleeve === "mean_reversion" ? `
-          <div><span>Live / Micro</span><b>${s.last_price} <span class="muted">(${(s.payload || {}).micro || 'Micro'})</span></b></div>
-          <div><span>RSI(2) ${tip("rsi2")} / IBS ${tip("ibs")}</span><b style="color:${Number((s.payload || {}).rsi2) < 10 && Number((s.payload || {}).ibs) < 0.25 ? 'var(--green)' : 'var(--amber)'};">${(s.payload || {}).rsi2 ?? '—'} / ${(s.payload || {}).ibs ?? '—'}</b></div>
-          <div><span>Trend Filter</span><b style="color:${(s.payload || {}).above_trend ? 'var(--green)' : 'var(--red)'};">${(s.payload || {}).above_trend ? 'Bullish (> SMA200)' : 'Bearish (< SMA200)'}</b></div>
+          <div><span>Live / Micro</span><b>${s.last_price} <span class="muted">(${pl.micro || 'Micro'})</span></b></div>
+          <div><span>RSI(2) ${tip("rsi2")} / IBS ${tip("ibs")}</span><b style="color:${Number(pl.rsi2) < 10 && Number(pl.ibs) < 0.25 ? 'var(--green)' : 'var(--amber)'};">${pl.rsi2 ?? '—'} / ${pl.ibs ?? '—'}</b></div>
+          <div><span>Trend Filter</span><b style="color:${pl.above_trend ? 'var(--green)' : 'var(--red)'};">${pl.above_trend ? 'Bullish (> SMA200)' : 'Bearish (< SMA200)'}</b></div>
           <div><span>Hard Stop / Exit</span><b style="color:#f87171;">${s.stop_price || '—'}</b> <span style="display:inline;color:#4ade80;">/ ${s.target_price || '—'}</span></div>
         ` : `
           <div><span>Live Price</span><b>${s.last_price}</b></div>
@@ -543,8 +581,8 @@
         `)}
       </div>
 
-      ${(hasMr || hasBest) ? `
-      <div class="highlight-row">
+      ${(hasMr || hasBest || showTfGuardCard) ? `
+      <div class="highlight-row${hlSingle ? ' single' : ''}">
         ${hasMr ? `
         <div class="hl-pill return">
           <span class="hl-k">Max Possible Return ${tip("bp", "right")}</span>
@@ -553,9 +591,15 @@
         </div>` : ''}
         ${hasBest ? `
         <div class="hl-pill vehicle">
-          <span class="hl-k" style="color:var(--amber);">&#9733; Best Instrument</span>
-          <div><b>${s.payload.best_label}</b></div>
-          <div class="muted">${s.payload.best_reason || ''}</div>
+          <span class="hl-k" style="color:${bestMatchesActive ? 'var(--amber)' : 'var(--muted)'};">${bestMatchesActive ? '&#9733; Best Instrument' : 'Alt. Vehicle (Auto Mode)'}</span>
+          <div><b>${esc(pl.best_label)}</b></div>
+          <div class="muted">${esc(bestMatchesActive ? (pl.best_reason || '') : `${pl.best_reason || ''} · Ticket below uses your active profile mode.`)}</div>
+        </div>` : ''}
+        ${showTfGuardCard ? `
+        <div class="hl-pill vehicle" style="${blocked ? 'border-color:var(--red-border);background:var(--red-bg);' : ''}">
+          <span class="hl-k" style="color:${blocked ? 'var(--red)' : 'var(--amber)'};">${blocked ? '&#9888; Entry Guard Active' : 'Weekly Entry Window'}</span>
+          <div><b>${blocked ? 'Do Not Enter This Cycle' : 'Thu 19:30–22:00 CET'}</b></div>
+          <div class="muted">${esc(pl.front_expiry ? `Front ${pl.front_expiry} / Back ${pl.back_expiry || '—'} · Exit ${pl.hard_exit_date || '2 DTE'}` : 'Exit unconditionally at 2 DTE (Wed)')}</div>
         </div>` : ''}
       </div>` : ''}
 
@@ -566,13 +610,13 @@
           <span class="ticket-label">Order Ticket</span>
           <button class="ghost sm" onclick="copyInspectorTicket(this)" title="Copy order ticket to clipboard">Copy</button>
         </div>
-        <div class="ticket">${formatTicketHtml(s.execution_summary)}</div>
-        ${s.wait_note ? `<div class="card-wait">${esc(s.wait_note)}</div>` : ''}
+        <div class="ticket">${formatTicketHtml(cleanCopy(s.execution_summary))}</div>
+        ${s.wait_note ? `<div class="card-wait">${esc(cleanCopy(s.wait_note))}</div>` : ''}
       </div>
 
       <div class="insp-actions">
         <button class="primary sm" onclick="openVizModal('${encKey}')">Chart &amp; Quote Audit</button>
-        <button class="success sm" onclick="openFillModal('${encKey}')">Mark Filled &rarr; Log Trade</button>
+        <button class="${fillBtnCls}" title="${esc(fillBtnTip)}" onclick="openFillModal('${encKey}')">${fillBtnLbl}</button>
         <button class="danger sm" onclick="dismissSig('${encKey}')">Dismiss</button>
       </div>
     `;
@@ -618,6 +662,12 @@
       const mrCell = (mr.max_return_usd > 0)
         ? `<b style="color:var(--green);">+${mr.return_on_bp_pct}% on BP</b><div class="muted">+${fmtUsd(mr.max_return_usd)} · +${mr.max_r}R${acctTag}</div>`
         : `<span class="muted">—</span>`;
+      const blockedRow = isBlockedSignal(s);
+      const fillAction = s.state !== "FILLED"
+        ? (blockedRow
+          ? `<button class="warn-override sm" title="Blocked by risk/VRP guard — click only to override intentionally" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Override</button>`
+          : `<button class="success sm" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>`)
+        : "";
       return `
       <tr>
         <td><span class="badge ${badgeClass(s.state)}">${esc(radarStateTxt)}</span></td>
@@ -627,29 +677,32 @@
             ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>` : ''}
             ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>` : ''}
           </div>
-          <div class="muted">${s.category}</div>
+          <div class="muted">${esc(humanCategory(s.category))}</div>
         </td>
         <td>
           <div><b>${esc(humanSetup(s.setup_type))}</b> <span class="muted">(${humanTf(s.timeframe)})</span></div>
           <div class="muted">${esc(humanTier(s.tier))} · ${s.direction.toUpperCase()}</div>
         </td>
-        <td class="mono right"><b>${s.last_price}</b></td>
-        <td class="mono right">${trigCell}</td>
-        <td class="mono right">${levelsCell}</td>
-        <td class="mono right">${mrCell}</td>
+        <td class="mono right nowrap"><b>${s.last_price}</b></td>
+        <td class="mono right nowrap">${trigCell}</td>
+        <td class="mono right nowrap">${levelsCell}</td>
+        <td class="mono right nowrap">${mrCell}</td>
         <td class="mono" style="max-width:340px;font-size:11.5px;">
-          <div>${esc(s.execution_summary)}</div>
-          <div class="muted" style="font-family:inherit;margin-top:2px;">${esc(s.wait_note)}</div>
+          <div>${esc(cleanCopy(s.execution_summary))}</div>
+          <div class="muted" style="font-family:inherit;margin-top:2px;">${esc(cleanCopy(s.wait_note))}</div>
         </td>
         <td class="right" style="white-space:nowrap;">
           <button class="primary sm" style="margin-right:4px;" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Chart</button>
-          ${s.state !== 'FILLED' ? `<button class="success sm" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>` : ''}
+          ${fillAction}
         </td>
       </tr>`;
     }).join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:28px;">No signals match this filter${q ? ` and search "${radarQuery}"` : ""}.</td></tr>`;
   }
 
-  function renderAll(state) {
+  function renderAll(state, force = false) {
+    const stateSig = JSON.stringify(state);
+    if (!force && stateSig === lastStateSig) return;
+    lastStateSig = stateSig;
     appState = state;
     const cap = state.capital || {};
     const macro = state.macro || {};
@@ -747,7 +800,7 @@
       <div class="kpi" style="--accent: var(--border-strong);">
         <div class="label">Account &amp; Strategy</div>
         <div class="value">${fmtUsd(cap.total_account_usd)}</div>
-        <div class="sub">${shortMode} · <b>${(cap.jdb_instrument_mode || "").toUpperCase()}</b></div>
+        <div class="sub">${shortMode} · <b>${esc(humanInstMode(cap.jdb_instrument_mode))}</b></div>
       </div>
       <div class="kpi" style="--accent: ${entries.length ? 'var(--green)' : (queue.length ? 'var(--amber)' : 'var(--border-strong)')};">
         <div class="label">Needs Attention Today</div>
@@ -755,15 +808,15 @@
         <div class="sub">Income: <b>${tfKpiTag}</b> · Swings: <b>${jdbQueued.length}</b> (${jdbEntryCnt} ready / ${jdbApprCnt} near)${mrSubTag}</div>
       </div>
       <div class="kpi" style="--accent: ${totUnrl == null ? 'var(--border-strong)' : (totUnrl >= 0 ? 'var(--green)' : 'var(--red)')};">
-        <div class="label">Open Return on BP ${tip("bp")}</div>
+        <div class="label">Open Return on BP ${tip("bp", "tip-down")}</div>
         <div class="value" style="color:${unrlCol};">${unrlPrimary} <span style="font-size:13px;font-weight:600;color:${unrlCol};opacity:0.88;">${totUnrl != null ? `(${totUnrl >= 0 ? '+' : ''}${fmtUsd(totUnrl)})` : ''}</span></div>
         <div class="sub">${openPos.length} open · ${jrn.has_estimated_marks ? 'Includes option est.' : 'Live mark-to-market'}</div>
       </div>
       <div class="kpi" style="--accent: ${jdbUsedPct >= 90 ? 'var(--red)' : (jdbUsedPct >= 65 ? 'var(--amber)' : 'var(--border-strong)')};">
-        <div class="label">Available Risk Budget ${tip("r1", "left")}</div>
+        <div class="label">Available Risk Budget ${tip("r1", "tip-down tip-left")}</div>
         <div class="value">${fmtUsd(jdbRem)}</div>
         <div class="mini-bar"><div class="mini-bar-fill" style="width:${jdbUsedPct}%;background:${jdbBarCol};"></div></div>
-        <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${pos.jdb_capacity_status || "OK"})</div>
+        <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${pos.jdb_capacity_status === "OVER_CAP" ? "At Cap" : (pos.jdb_capacity_status || "OK")})</div>
       </div>
     `;
 
@@ -777,10 +830,10 @@
       : "";
     document.getElementById("macroBanner").innerHTML = `
       <div class="macro-chips">
-        <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${macro.jdb_macro_verdict || "—"}</span></div>
-        <div class="macro-chip"><span class="k">Breadth ${tip("breadth")}</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
-        <div class="macro-chip"><span class="k">TimeFlies Vol / VRP ${tip("vrp")}</span><span class="v">${String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")}</span></div>
-        ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">2-Day Dips</span><span class="v">${macro.mr_verdict}</span></div>` : ""}
+        <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${esc(cleanCopy(macro.jdb_macro_verdict || "—"))}</span></div>
+        <div class="macro-chip"><span class="k">Breadth ${tip("breadth", "tip-down")}</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
+        <div class="macro-chip"><span class="k">TimeFlies Vol / VRP ${tip("vrp", "tip-down")}</span><span class="v">${esc(cleanCopy(String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")))}</span></div>
+        ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">2-Day Dips</span><span class="v">${esc(macro.mr_verdict)}</span></div>` : ""}
       </div>
       ${macWarnHtml}
     `;
@@ -804,6 +857,11 @@
       bellBadge.style.display = unackAlerts > 0 ? "inline-flex" : "none";
     }
     document.getElementById("unackCountBadge").textContent = `${unackAlerts} unread`;
+    const ackBtn = document.getElementById("btnAckAll");
+    if (ackBtn) {
+      ackBtn.disabled = unackAlerts === 0;
+      ackBtn.className = unackAlerts > 0 ? "primary sm" : "ghost sm";
+    }
 
     // TAB 1: Dedicated TimeFlies Weekly Sleeve Status Panel
     const tfHost = document.getElementById("tfStatusHost");
@@ -948,7 +1006,7 @@
     const hdrEl = document.getElementById("posUnrlHeader");
     if (hdrEl) {
       hdrEl.style.color = unrlCol;
-      hdrEl.textContent = totUnrl != null ? `· Current Unrl: ${unrlValStr}` : "";
+      hdrEl.textContent = totUnrl != null ? `· Unrealized: ${unrlValStr}` : "";
     }
     document.getElementById("posBody").innerHTML = openPos.map(p => {
       const mk = marks[p.id] || {};
@@ -986,12 +1044,12 @@
       return `
       <tr style="${qtp.triggered ? 'background:rgba(34,197,94,0.06);' : ''}">
         <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(p.sleeve.toUpperCase())} · ${esc(p.entry_date)}</div></td>
-        <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(p.category)}</div></td>
-        <td>${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(p.direction.toUpperCase())} x${p.qty}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${esc(mk.dte_label)}</span>` : ''}</td>
-        <td class="mono right">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
-        <td class="mono right">${markHtml}</td>
+        <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(humanCategory(p.category))}</div></td>
+        <td class="nowrap">${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(p.direction.toUpperCase())} x${p.qty}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${esc(mk.dte_label)}</span>` : ''}</td>
+        <td class="mono right nowrap">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
+        <td class="mono right nowrap">${markHtml}</td>
         <td class="mono right">${maxPotHtml}</td>
-        <td class="mono right">${p.stop_price ?? '—'} / ${p.k1_price ?? '—'} / ${p.target_price ?? (esc(p.exit_by_date) || '—')}</td>
+        <td class="mono right nowrap">${p.stop_price ?? '—'} / ${p.k1_price ?? '—'} / ${p.target_price ?? (esc(p.exit_by_date) || '—')}</td>
         <td class="right" style="white-space:nowrap;">
           <button class="primary sm" style="margin-right:4px;" onclick="openPositionVizModal(decodeURIComponent('${encPid}'))">Chart</button>${closeBtn}
         </td>
@@ -1004,23 +1062,26 @@
     const mrStat = (jrn.by_sleeve || {}).mean_reversion || { trades: 0, pnl: 0 };
     const mrTot = (mrStat.pnl || 0) + (mrStat.unrealized_pnl_usd || 0);
     const showMrAttr = cap.enable_mean_reversion || (mrStat.open_count || 0) > 0 || (mrStat.trades || 0) > 0;
-    const rCol = (jrn.total_realized_pnl_usd || 0) >= 0 ? "var(--green)" : "var(--red)";
+    const closedCnt = jrn.closed_count || 0;
+    const realUsd = jrn.total_realized_pnl_usd || 0;
+    const rCol = closedCnt === 0 ? "var(--text)" : (realUsd >= 0 ? "var(--green)" : "var(--red)");
+    const rAccent = closedCnt === 0 ? "var(--border-strong)" : rCol;
     const rPct = jrn.total_realized_return_pct || 0;
     document.getElementById("journalKpis").innerHTML = `
-      <div class="kpi" style="--accent: ${rCol};">
+      <div class="kpi" style="--accent: ${rAccent};">
         <div class="label">Total Realized Return</div>
-        <div class="value" style="color:${rCol}">${rPct >= 0 ? '+' : ''}${rPct}% <span style="font-size:13.5px;font-weight:600;">(${(jrn.total_realized_pnl_usd || 0) >= 0 ? '+' : ''}${fmtUsd(jrn.total_realized_pnl_usd)})</span></div>
-        <div class="sub">${jrn.closed_count || 0} closed (${jrn.wins || 0}W / ${jrn.losses || 0}L)</div>
+        <div class="value" style="color:${rCol}">${closedCnt === 0 ? '—' : `${rPct >= 0 ? '+' : ''}${rPct}% <span style="font-size:13.5px;font-weight:600;">(${realUsd >= 0 ? '+' : ''}${fmtUsd(realUsd)})</span>`}</div>
+        <div class="sub">${closedCnt === 0 ? 'No closed trades yet' : `${closedCnt} closed (${jrn.wins || 0}W / ${jrn.losses || 0}L)`}</div>
       </div>
       <div class="kpi" style="--accent: var(--border-strong);">
         <div class="label">Win Rate &amp; Profit Factor ${tip("pf")}</div>
-        <div class="value">${jrn.win_rate_pct || 0}% · PF ${jrn.profit_factor || 0}</div>
-        <div class="sub">Avg R: ${(jrn.avg_r || 0) >= 0 ? '+' : ''}${jrn.avg_r || 0}R · Max DD: ${fmtUsd(jrn.max_drawdown_usd)}</div>
+        <div class="value">${closedCnt === 0 ? '—' : `${jrn.win_rate_pct || 0}% · PF ${jrn.profit_factor || 0}`}</div>
+        <div class="sub">${closedCnt === 0 ? 'Closes after your first completed trade' : `Avg R: ${(jrn.avg_r || 0) >= 0 ? '+' : ''}${jrn.avg_r || 0}R · Max DD: ${fmtUsd(jrn.max_drawdown_usd)}`}</div>
       </div>
       <div class="kpi" style="--accent: var(--border-strong);">
         <div class="label">Sleeve Attribution (Realized + Open)</div>
         <div class="value" style="font-size:14.5px;">TF ${((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0)) >= 0 ? '+' : ''}${fmtUsd((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0))} · JDB ${((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0)) >= 0 ? '+' : ''}${fmtUsd((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0))}${showMrAttr ? ` · MR ${mrTot >= 0 ? '+' : ''}${fmtUsd(mrTot)}` : ''}</div>
-        <div class="sub">TF: ${tfStat.open_count || 0}o/${tfStat.trades || 0}c · JDB: ${jdbStat.open_count || 0}o/${jdbStat.trades || 0}c${showMrAttr ? ` · MR: ${mrStat.open_count || 0}o/${mrStat.trades || 0}c` : ''}</div>
+        <div class="sub">TF: ${tfStat.open_count || 0} open · JDB: ${jdbStat.open_count || 0} open${showMrAttr ? ` · MR: ${mrStat.open_count || 0} open` : ''}</div>
       </div>
       <div class="kpi" style="--accent: ${unrlCol};">
         <div class="label">Current Unrealized (All Open)</div>
@@ -1092,7 +1153,12 @@
     const key = decodeURIComponent(encKey);
     vizSignalKey = key;
     vizChartContext = null;
-    document.getElementById("btnVizFill").style.display = "inline-flex";
+    const fillBtn = document.getElementById("btnVizFill");
+    const sigObj = appState && (appState.signals || []).find(x => x.signal_key === key);
+    const blocked = isBlockedSignal(sigObj);
+    fillBtn.style.display = "inline-flex";
+    fillBtn.className = blocked ? "warn-override" : "success";
+    fillBtn.innerHTML = blocked ? "Override &amp; Fill &#9888;" : "Mark Filled &rarr; Log Trade";
     document.getElementById("spreadAuditPanel").style.display = "none";
     document.getElementById("spreadAuditResult").textContent = "";
     document.getElementById("vizTitle").textContent = "Loading Entry Visualization...";
@@ -1157,9 +1223,17 @@
       applySpreadPreset(suggs.findIndex(x => x.fits_1r) >= 0 ? suggs.findIndex(x => x.fits_1r) : 0);
     }
 
-    document.getElementById("vizTitle").textContent = `${c.symbol} (${c.timeframe}) — ${humanSetup(c.setup_type)} (${c.direction.toUpperCase()}) [${c.state}]`;
-    document.getElementById("vizSubtitle").textContent = c.wait_note || "";
-    document.getElementById("vizTicket").textContent = c.execution_summary || "";
+    document.getElementById("vizTitle").textContent = `${c.symbol} (${humanTf(c.timeframe)}) — ${humanSetup(c.setup_type)} (${c.direction.toUpperCase()}) · ${humanState(c.state)}`;
+    document.getElementById("vizSubtitle").textContent = cleanCopy(String(c.wait_note || "").replace(/\boption_spread\b/g, "EU Option Spread").replace(/\bcme_micro_future\b/g, "CME Micro").replace(/\bcme_emini_future\b/g, "CME E-Mini").replace(/\boption_5leg\b/g, "TimeFlies 5-Leg"));
+    document.getElementById("vizTicket").textContent = cleanCopy(c.execution_summary || "");
+
+    const fmtPx = (v) => (v != null && Number(v) > 0) ? String(v) : "—";
+    const fmtStop = (v, pct) => (v != null && Number(v) > 0) ? `${v}${pct ? ` (${pct}%)` : ""}` : "—";
+    const fmtRrPair = (lr, tr) => {
+      const a = (lr != null && Number(lr) > 0) ? `${lr}x` : "—";
+      const b = (tr != null && Number(tr) > 0) ? `${tr}x` : "—";
+      return (a === "—" && b === "—") ? "Defined-Risk Spread" : `${a} / ${b}`;
+    };
 
     if (isMr) {
       document.getElementById("vizMetrics").innerHTML = `
@@ -1168,25 +1242,27 @@
         <div class="viz-stat"><span>IBS (&lt;0.25 Entry)</span><b class="mono" style="color:${Number(mrm.ibs) < 0.25 ? 'var(--green)' : 'var(--amber)'}">${mrm.ibs ?? '—'}</b></div>
         <div class="viz-stat"><span>SMA200 Regime</span><b class="mono" style="color:${mrm.above_trend ? 'var(--green)' : 'var(--red)'}">${mrm.above_trend ? 'ABOVE' : 'BELOW'} (${mrm.trend_ma ?? '—'})</b></div>
         <div class="viz-stat"><span>SMA5 / Prev High Exit</span><b class="mono" style="color:var(--green)">${mrm.sma5 ?? '—'} / ${mrm.prev_high ?? '—'}</b></div>
-        <div class="viz-stat"><span>Hard Stop (-3&times;ATR)</span><b class="mono" style="color:var(--red)">${lv.stop} (${mt.stop_dist_pct}%)</b></div>
+        <div class="viz-stat"><span>Hard Stop (-3&times;ATR)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
       `;
     } else if (fib) {
       document.getElementById("vizMetrics").innerHTML = `
         <div class="viz-stat"><span>Live Price</span><b class="mono">${lv.live}</b></div>
         <div class="viz-stat"><span>Golden Pocket (50–61.8%)</span><b class="mono" style="color:var(--amber)">${fib.golden_pocket_low} – ${fib.golden_pocket_high}</b></div>
-        <div class="viz-stat"><span>Fib Hard Stop (69.44%)</span><b class="mono" style="color:var(--red)">${lv.stop} (${mt.stop_dist_pct}%)</b></div>
+        <div class="viz-stat"><span>Fib Hard Stop (69.44%)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
         <div class="viz-stat"><span>Fib Anchor (0% / 100%)</span><b class="mono">${fib.anchor_low} / ${fib.anchor_high}</b></div>
-        <div class="viz-stat"><span>Primary Target (MA200)</span><b class="mono" style="color:var(--green)">${lv.target}</b></div>
-        <div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${mt.live_rr}x / ${mt.trigger_rr}x</b></div>
+        <div class="viz-stat"><span>Primary Target (MA200)</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
+        <div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>
       `;
     } else {
+      const trigLbl = c.is_open_position ? "Entry Fill" : "Entry Trigger";
+      const trigSub = (!c.is_open_position && mt.distance_pct != null) ? ` (${mt.distance_pct >= 0 ? '+' : ''}${mt.distance_pct}%)` : "";
       document.getElementById("vizMetrics").innerHTML = `
         <div class="viz-stat"><span>Live Price</span><b class="mono">${lv.live}</b></div>
-        <div class="viz-stat"><span>Entry Trigger</span><b class="mono" style="color:var(--amber)">${lv.trigger} (${mt.distance_pct >= 0 ? '+' : ''}${mt.distance_pct}%)</b></div>
-        <div class="viz-stat"><span>Hard Stop (SL)</span><b class="mono" style="color:var(--red)">${lv.stop} (${mt.stop_dist_pct}%)</b></div>
-        <div class="viz-stat"><span>K1 Cake Handoff</span><b class="mono" style="color:var(--text)">${lv.k1 || '—'}</b></div>
-        <div class="viz-stat"><span>Primary Target</span><b class="mono" style="color:var(--green)">${lv.target}</b></div>
-        <div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${mt.live_rr}x / ${mt.trigger_rr}x</b></div>
+        <div class="viz-stat"><span>${trigLbl}</span><b class="mono" style="color:var(--amber)">${fmtPx(lv.trigger)}${trigSub}</b></div>
+        <div class="viz-stat"><span>Hard Stop (SL)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
+        <div class="viz-stat"><span>K1 Cake Handoff</span><b class="mono" style="color:var(--text)">${fmtPx(lv.k1)}</b></div>
+        <div class="viz-stat"><span>Primary Target</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
+        <div class="viz-stat"><span>${c.is_open_position ? 'Live R/R' : 'Live / Trigger R/R'}</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>
       `;
     }
 
@@ -1285,13 +1361,6 @@
       svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(1.5, yBot - yTop).toFixed(1)}" fill="${col}" data-idx="${i}" class="candle-hit"/>`;
     });
 
-    const drawLevel = (val, label, color, dash = "5,4") => {
-      if (!val || val <= 0) return;
-      const y = yOf(val);
-      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${color}" stroke-width="1.4" stroke-dasharray="${dash}"/>`;
-      svg += `<rect x="${W - padR + 2}" y="${y - 8}" width="84" height="16" rx="3" fill="${color}"/>`;
-      svg += `<text x="${W - padR + 6}" y="${y + 3.5}" fill="#0c0d0f" font-size="9.5" font-weight="700" font-family="monospace">${label} ${val}</text>`;
-    };
     // Vertical Entry Date marker for Open Positions
     if (c.is_open_position && c.entry_date) {
       let entIdx = bars.findIndex(b => b.d >= c.entry_date);
@@ -1301,11 +1370,48 @@
       svg += `<text x="${Math.min(W - padR - 96, ex + 4)}" y="${padT + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">ENTRY ${c.entry_date}</text>`;
     }
 
-    drawLevel(lv.target, isMr ? "EXIT" : "TGT", "#22c55e");
-    if (!isMr) drawLevel(lv.k1, "K1", "#d1d5db", "2,3");
-    drawLevel(lv.stop, fib ? "69% SL" : "SL", "#ef4444");
-    if (!isMr || c.is_open_position) drawLevel(lv.trigger, c.is_open_position ? "FILLED" : (fib ? "50% ENT" : "ENT"), "#f59e0b");
-    drawLevel(lv.live, "NOW", "#f3f4f6", "1,0");
+    // Collect horizontal levels and run a vertical label-repulsion pass so right-axis pills NEVER overlap
+    const levelDefs = [];
+    const queueLevel = (val, label, color, dash = "5,4") => {
+      if (!val || val <= 0) return;
+      levelDefs.push({ val, label, color, dash, rawY: yOf(val), pillY: yOf(val) });
+    };
+    queueLevel(lv.target, isMr ? "EXIT" : "TGT", "#22c55e");
+    if (!isMr) queueLevel(lv.k1, "K1", "#d1d5db", "2,3");
+    queueLevel(lv.stop, fib ? "69% SL" : "SL", "#ef4444");
+    if (!isMr || c.is_open_position) queueLevel(lv.trigger, c.is_open_position ? "FILLED" : (fib ? "50% ENT" : "ENT"), "#f59e0b");
+    queueLevel(lv.live, "NOW", "#f3f4f6", "1,0");
+
+    // Draw horizontal level lines at exact price Y
+    levelDefs.forEach(d => {
+      svg += `<line x1="${padL}" y1="${d.rawY.toFixed(1)}" x2="${W - padR}" y2="${d.rawY.toFixed(1)}" stroke="${d.color}" stroke-width="1.4" stroke-dasharray="${d.dash}"/>`;
+    });
+
+    // Enforce >= 18px vertical separation between right-side price pills
+    const minGap = 18;
+    const minY = padT + 9, maxY = padT + plotH - 9;
+    levelDefs.sort((a, b) => a.rawY - b.rawY);
+    for (let i = 0; i < levelDefs.length; i++) {
+      levelDefs[i].pillY = Math.max(minY, Math.min(maxY, levelDefs[i].rawY));
+      if (i > 0 && levelDefs[i].pillY - levelDefs[i - 1].pillY < minGap) {
+        levelDefs[i].pillY = levelDefs[i - 1].pillY + minGap;
+      }
+    }
+    if (levelDefs.length && levelDefs[levelDefs.length - 1].pillY > maxY) {
+      levelDefs[levelDefs.length - 1].pillY = maxY;
+      for (let i = levelDefs.length - 2; i >= 0; i--) {
+        if (levelDefs[i + 1].pillY - levelDefs[i].pillY < minGap) {
+          levelDefs[i].pillY = Math.max(minY, levelDefs[i + 1].pillY - minGap);
+        }
+      }
+    }
+    levelDefs.forEach(d => {
+      if (Math.abs(d.pillY - d.rawY) > 1.5) {
+        svg += `<line x1="${W - padR}" y1="${d.rawY.toFixed(1)}" x2="${W - padR + 4}" y2="${d.pillY.toFixed(1)}" stroke="${d.color}" stroke-width="1.1"/>`;
+      }
+      svg += `<rect x="${W - padR + 3}" y="${(d.pillY - 8).toFixed(1)}" width="83" height="16" rx="3" fill="${d.color}"/>`;
+      svg += `<text x="${W - padR + 7}" y="${(d.pillY + 3.5).toFixed(1)}" fill="#0c0d0f" font-size="9.5" font-weight="700" font-family="monospace">${d.label} ${d.val}</text>`;
+    });
 
     // Date ticks
     const tickCount = 6;
@@ -1353,13 +1459,13 @@
   function renderTimefliesChart(c) {
     const vm = c.vol_metrics, pts = c.points || [], be = c.breakevens || {};
     const vrpColor = vm.vrp_pass ? "var(--green)" : "var(--red)";
-    document.getElementById("vizTitle").textContent = `${c.symbol} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) [${c.state}]`;
+    document.getElementById("vizTitle").textContent = `${c.symbol} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) · ${humanState(c.state)}`;
     document.getElementById("vizSubtitle").textContent = `Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}`;
     document.getElementById("vizTicket").textContent = `Combo A: ${c.combo_a}   ||   Combo B: ${c.combo_b}`;
     document.getElementById("vizMetrics").innerHTML = `
       <div class="viz-stat"><span>Current Spot</span><b class="mono">${c.spot}</b></div>
       <div class="viz-stat"><span>Deployed BP</span><b class="mono">${fmtUsd(c.deployed_bp_usd)}</b></div>
-      <div class="viz-stat"><span>TP / SL (+10% / -18%)</span><b class="mono"><span style="color:var(--green)">+${fmtUsd(c.tp_usd)}</span> / <span style="color:var(--red)">${fmtUsd(c.sl_usd)}</span></b></div>
+      <div class="viz-stat"><span>TP / SL (+10% / -18%)</span><b class="mono nowrap"><span style="color:var(--green)">+${fmtUsd(c.tp_usd)}</span> / <span style="color:var(--red)">${fmtUsd(c.sl_usd)}</span></b></div>
       <div class="viz-stat"><span>2-DTE Breakevens</span><b class="mono">${be.downside ?? '—'} (${be.downside_pct ?? '—'}%) to ${be.upside ?? '—'} (+${be.upside_pct ?? '—'}%)</b></div>
       <div class="viz-stat"><span>IV vs Cap (${vm.vol_symbol})</span><b class="mono">${vm.atm_iv_pct}% / &le;${vm.max_iv_cap_pct}%</b></div>
       <div class="viz-stat" style="border-color:${vrpColor}"><span>VRP Hard Guard (IV - RV)</span><b class="mono" style="color:${vrpColor}">${vm.vrp_pts >= 0 ? '+' : ''}${vm.vrp_pts} pts (${vm.vrp_pass ? 'PASS' : 'NO ENTRY'})</b></div>
@@ -1385,7 +1491,7 @@
     for (let k = 0; k <= 5; k++) {
       const v = yMin + (yMax - yMin) * (k / 5), y = yOf(v);
       svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#23262d" stroke-width="1"/>`;
-      svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10.5" font-family="monospace">$${Math.round(v)}</text>`;
+      svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10.5" font-family="monospace">${fmtUsd(Math.round(v))}</text>`;
     }
 
     svg += `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#525866" stroke-width="1.3"/>`;
@@ -1532,6 +1638,21 @@
     document.getElementById("rowEnableMr").style.display = st === "mean_reversion" ? "none" : "block";
   }
   function openSettingsModal() {
+    const cap = (appState && appState.capital) || {};
+    if (cap.total_account_usd) document.getElementById("cAccount").value = Math.round(cap.total_account_usd);
+    if (cap.timeflies_cash_sleeve_usd) document.getElementById("cTfCap").value = Math.round(cap.timeflies_cash_sleeve_usd);
+    if (cap.timeflies_target_bp_usd) document.getElementById("cTfBp").value = Math.round(cap.timeflies_target_bp_usd);
+    if (cap.jdb_risk_pct != null && Number(cap.jdb_risk_pct) > 0) {
+      document.getElementById("cJdbRisk").value = Number(cap.jdb_risk_pct).toFixed(1);
+    } else if (cap.jdb_1r_usd && cap.jdb_sleeve_usd) {
+      document.getElementById("cJdbRisk").value = ((cap.jdb_1r_usd / cap.jdb_sleeve_usd) * 100).toFixed(1);
+    }
+    if (cap.jdb_instrument_mode) document.getElementById("cJdbInst").value = cap.jdb_instrument_mode;
+    if (cap.strategy_mode) {
+      const sm = cap.strategy_mode === "barbell" ? "both" : (cap.strategy_mode === "jdb_only" ? "jdb" : (cap.strategy_mode === "timeflies_only" ? "timeflies" : "mean_reversion"));
+      document.getElementById("cStrategy").value = sm;
+    }
+    if (cap.enable_mean_reversion != null) document.getElementById("cEnableMr").checked = Boolean(cap.enable_mean_reversion);
     updateCustomVisibility();
     document.getElementById("settingsModal").classList.add("open");
   }
@@ -1784,7 +1905,11 @@
       const rep = res.report;
       const opps = rep.opportunities || [];
       const bSubD = document.getElementById("subBadgeDiscovery");
-      if (bSubD) bSubD.textContent = String(rep.counts.opportunities || opps.length);
+      if (bSubD) {
+        const cnt = rep.counts.opportunities || opps.length;
+        bSubD.textContent = String(cnt);
+        bSubD.style.display = cnt > 0 ? "inline-flex" : "none";
+      }
       hint.textContent = `Scanned ${rep.scanned_count}/${rep.total_candidates} · ${rep.counts.secular_leaders} Multi-Year Leaders · ${rep.counts.jdb_setups} JDB · ${rep.counts.rsi2_ibs_entries} 2-Day Dips`;
       document.getElementById("discBody").innerHTML = opps.map(r => {
         const enc = encodeURIComponent(r.symbol);
@@ -1857,7 +1982,10 @@
     const summary = feed.ticker_summary || [];
 
     const badge = document.getElementById("subBadgeJdbFeed");
-    if (badge) badge.textContent = String(posts.length);
+    if (badge) {
+      badge.textContent = String(posts.length);
+      badge.style.display = posts.length > 0 ? "inline-flex" : "none";
+    }
 
     const sentBadge = document.getElementById("jdbOverallSentBadge");
     if (sentBadge) {

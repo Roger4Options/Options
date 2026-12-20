@@ -465,34 +465,64 @@ def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
     )
     ticket = build_live_friday_ticket(sym, dt.date.today(), spot, atm_iv, profile, acfg)
     lots = max(1, int(pl.get("recommended_lots", ticket["recommended_lots"])))
+    deployed_bp = round(float(pl.get("deployed_bp_usd", pl.get("recommended_bp_usd", ticket["deployed_buying_power_usd"]))), 2)
+    tp_usd = round(deployed_bp * 0.10, 2)
+    sl_usd = round(-deployed_bp * 0.18, 2)
+
+    # Scale payoff curve consistently to the exact stored deployed BP
+    raw_curve_bp = max(1.0, float(ticket["deployed_buying_power_usd"]))
+    bp_scale = deployed_bp / raw_curve_bp if raw_curve_bp > 0 else 1.0
     points = [
         {
             "move_pct": row["move_pct"],
             "spot": row["spot_at_2dte"],
-            "pnl": round(row["est_pnl_per_lot_usd"] * lots, 2),
+            "pnl": round(row["est_pnl_per_lot_usd"] * ticket["recommended_lots"] * bp_scale, 2),
             "roc": row["est_roc_pct"],
             "iv": row["assumed_iv_pct"],
         }
         for row in ticket["payoff_curve_2dte"]
     ]
+
+    # Prefer the exact stored Combo A / Combo B legs & breakevens from the signal so modal == Inspector 100%
+    exec_sum = str(sig.get("execution_summary", "") or "")
+    combo_a = ticket["combo_a_put_diagonal"]["legs"]
+    combo_b = ticket["combo_b_call_bwb"]["legs"]
+    if "Combo A:" in exec_sum and "Combo B:" in exec_sum:
+        try:
+            after_a = exec_sum.split("Combo A:", 1)[1]
+            part_a, part_b = after_a.split("Combo B:", 1)
+            combo_a = part_a.strip().rstrip("|").strip()
+            combo_b = part_b.strip()
+        except ValueError:
+            pass
+
+    be = dict(ticket["est_2dte_breakevens"])
+    sig_lo = float(sig.get("stop_price") or 0.0)
+    sig_hi = float(sig.get("target_price") or 0.0)
+    if sig_lo > 0 and sig_hi > sig_lo and spot > 0:
+        be["downside"] = round(sig_lo, 2)
+        be["upside"] = round(sig_hi, 2)
+        be["downside_pct"] = round(((sig_lo / spot) - 1.0) * 100.0, 2)
+        be["upside_pct"] = round(((sig_hi / spot) - 1.0) * 100.0, 2)
+
     return {
         "chart_type": "timeflies_payoff",
         "signal_key": sig["signal_key"],
         "symbol": sym,
         "state": sig.get("state", ""),
-        "execution_summary": sig.get("execution_summary", ""),
+        "execution_summary": exec_sum,
         "wait_note": sig.get("wait_note", ""),
         "spot": round(spot, 2),
         "lots": lots,
-        "deployed_bp_usd": round(float(pl.get("deployed_bp_usd", ticket["deployed_buying_power_usd"])), 2),
-        "tp_usd": round(ticket["profit_target_usd"], 2),
-        "sl_usd": round(ticket["stop_loss_usd"], 2),
-        "breakevens": ticket["est_2dte_breakevens"],
+        "deployed_bp_usd": deployed_bp,
+        "tp_usd": tp_usd,
+        "sl_usd": sl_usd,
+        "breakevens": be,
         "front_expiry": pl.get("front_expiry", ticket["front_expiry"]),
         "back_expiry": pl.get("back_expiry", ticket["back_expiry"]),
         "hard_exit_date": pl.get("hard_exit_date", ticket["hard_exit_date"]),
-        "combo_a": ticket["combo_a_put_diagonal"]["legs"],
-        "combo_b": ticket["combo_b_call_bwb"]["legs"],
+        "combo_a": combo_a,
+        "combo_b": combo_b,
         "greeks": ticket["initial_greeks_per_lot"],
         "vol_metrics": {
             "vol_symbol": pl.get("vol_symbol", profile["vol_symbol"]),

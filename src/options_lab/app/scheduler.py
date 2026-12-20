@@ -147,16 +147,17 @@ def build_weekly_digest(
     eq_pct = float(exposure.get("equity_dominant_pct", 0.0))
     cap_pct = float(exposure.get("cap_pct", 6.0))
     unrl = journal.get("total_unrealized_pnl_usd")
-    unrl_str = f"${unrl:+,.0f}" if unrl is not None else "n/a"
+    unrl_str = (f"-${abs(unrl):,.0f}" if unrl < 0 else f"+${unrl:,.0f}") if unrl is not None else "n/a"
     real_pnl = float(journal.get("total_realized_pnl_usd", 0.0))
+    real_str = f"-${abs(real_pnl):,.0f}" if real_pnl < 0 else f"+${real_pnl:,.0f}"
 
     lines.append(
         f"Portfolio: {open_cnt} open | Net Beta: {net_dir} (L ${long_r:,.0f} / S ${short_r:,.0f}, "
-        f"CorrEq {eq_pct:.1f}%/{cap_pct:.0f}% cap) | Unrl: {unrl_str} | Realized: ${real_pnl:+,.0f}"
+        f"CorrEq {eq_pct:.1f}%/{cap_pct:.0f}% cap) | Unrealized: {unrl_str} | Realized: {real_str}"
     )
     md_lines.append(
         f"\n## Portfolio & Exposure\n"
-        f"- **Open Positions:** {open_cnt} | **Unrealized PnL:** `{unrl_str}` | **Realized PnL:** `${real_pnl:+,.0f}`\n"
+        f"- **Open Positions:** {open_cnt} | **Unrealized PnL:** `{unrl_str}` | **Realized PnL:** `{real_str}`\n"
         f"- **Directional Risk:** Long `${long_r:,.0f}` vs Short `${short_r:,.0f}` (`{net_dir}`) | "
         f"Correlated Equity `{eq_pct:.1f}%` (cap `{cap_pct:.1f}%`)"
     )
