@@ -1,0 +1,8 @@
+{
+  "handle": "JDB_trading",
+  "rss_feed_url": "",
+  "x_bearer_token": "",
+  "auto_add_to_watchlist": false,
+  "max_posts": 60,
+  "notes": "Copy this file to config/social.json (gitignored). Set x_bearer_token (or env X_BEARER_TOKEN) for official X API v2, OR set an https:// RSS/Atom feed URL (e.g., RSS.app / RSSHub). You can also paste any @JDB_trading post directly in the Web UI or CLI with zero API keys."
+}

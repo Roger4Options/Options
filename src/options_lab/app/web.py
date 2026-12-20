@@ -25,6 +25,13 @@ from options_lab.app.discovery import (
     search_yahoo_tickers,
     validate_symbol,
 )
+from options_lab.app.jdb_feed import (
+    build_jdb_feed_payload,
+    delete_jdb_post,
+    ingest_jdb_post,
+    save_social_config,
+    sync_remote_jdb_feed,
+)
 from options_lab.app.journal import export_positions_csv
 from options_lab.app.market_feed import is_us_market_hours
 from options_lab.app.notifier import AlertNotifier, load_alert_config
@@ -224,7 +231,71 @@ class SignalAppController:
         snap = build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
         snap["discovery_universes"] = list_universe_packs(self.root_dir)
         snap["custom_tickers"] = load_custom_tickers(self.custom_tickers_path)
+        snap["jdb_feed"] = build_jdb_feed_payload(self.root_dir)
         return snap
+
+    def _active_account_usd(self) -> float:
+        cap_raw = self.db.get_meta("capital_summary_json") or "{}"
+        try:
+            cap = json.loads(cap_raw)
+        except Exception:
+            cap = {}
+        return float(cap.get("total_account_usd") or 20_000.0)
+
+    def jdb_feed_ingest(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self._op_lock:
+            active_sigs = self.db.list_signals(self.active_profile)
+            rec = ingest_jdb_post(
+                self.root_dir,
+                str(body.get("text", "")),
+                url=str(body.get("url", "") or ""),
+                posted_at=str(body.get("posted_at", "") or ""),
+                account_usd=self._active_account_usd(),
+                active_signals=active_sigs,
+                auto_add_watchlist=bool(body.get("auto_add", False)),
+                refresh_cache=bool(body.get("refresh_cache", False)),
+            )
+            for cmp_row in (rec.get("comparisons") or []):
+                if cmp_row["change_type"] in ("NEW_TICKER", "DIRECTION_FLIP", "EXIT_OR_TRIM"):
+                    sev = "ACTION" if cmp_row["verdict"] == "ALIGNED" else "WARN"
+                    self.db.add_alert(
+                        sev,
+                        f"JDB_X:{rec['post_id']}:{cmp_row['symbol']}",
+                        cmp_row["symbol"],
+                        cmp_row["change_type"],
+                        f"@JDB_trading {cmp_row['change_type']}: {cmp_row['symbol']} ({cmp_row['verdict']})",
+                        f"JDB {cmp_row['jdb_direction']} ({rec['sentiment']}) vs Engine {cmp_row['engine_primary']} | {cmp_row['verdict_note']}",
+                    )
+            return rec
+
+    def jdb_feed_sync(self) -> dict[str, Any]:
+        with self._op_lock:
+            active_sigs = self.db.list_signals(self.active_profile)
+            res = sync_remote_jdb_feed(
+                self.root_dir,
+                account_usd=self._active_account_usd(),
+                active_signals=active_sigs,
+            )
+            for rec in (res.get("new_posts") or []):
+                for cmp_row in (rec.get("comparisons") or []):
+                    sev = "ACTION" if cmp_row["verdict"] == "ALIGNED" else "INFO"
+                    self.db.add_alert(
+                        sev,
+                        f"JDB_X:{rec['post_id']}:{cmp_row['symbol']}",
+                        cmp_row["symbol"],
+                        cmp_row["change_type"],
+                        f"@JDB_trading posted {cmp_row['symbol']} ({cmp_row['verdict']})",
+                        f"{cmp_row['change_note']} | {cmp_row['verdict_note']}",
+                    )
+            return res
+
+    def jdb_feed_config(self, body: dict[str, Any]) -> dict[str, Any]:
+        with self._op_lock:
+            return save_social_config(self.root_dir, body)
+
+    def jdb_feed_delete(self, post_id: str) -> dict[str, Any]:
+        with self._op_lock:
+            return delete_jdb_post(self.root_dir, post_id)
 
     def discovery_search(self, query: str) -> list[dict[str, Any]]:
         return search_yahoo_tickers(query, max_results=10)
@@ -545,6 +616,9 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             if path == "/api/discovery/watchlist":
                 self._send_json({"ok": True, "tickers": load_custom_tickers(ctrl.custom_tickers_path)})
                 return
+            if path == "/api/jdb-feed":
+                self._send_json({"ok": True, "feed": build_jdb_feed_payload(ctrl.root_dir)})
+                return
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def _check_csrf(self) -> bool:
@@ -632,6 +706,23 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                         notes=str(body.get("notes", "")),
                     )
                     self._send_json({"ok": True, "tickers": tickers, "state": ctrl.get_state()})
+                    return
+                if path == "/api/jdb-feed/ingest":
+                    rec = ctrl.jdb_feed_ingest(body)
+                    self._send_json({"ok": True, "post": rec, "state": ctrl.get_state()})
+                    return
+                if path == "/api/jdb-feed/sync":
+                    res = ctrl.jdb_feed_sync()
+                    self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
+                    return
+                if path == "/api/jdb-feed/config":
+                    cfg = ctrl.jdb_feed_config(body)
+                    self._send_json({"ok": True, "config": cfg, "state": ctrl.get_state()})
+                    return
+                if path == "/api/jdb-feed/delete":
+                    pid = str(body.get("post_id", "")).strip()
+                    ctrl.jdb_feed_delete(pid)
+                    self._send_json({"ok": True, "state": ctrl.get_state()})
                     return
                 if path == "/api/alerts/ack":
                     aid = body.get("id")

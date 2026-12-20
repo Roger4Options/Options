@@ -186,6 +186,9 @@
           <button class="seg-btn" data-sub="discovery" role="tab" aria-selected="false">
             Global Discovery <span class="tab-pill" id="subBadgeDiscovery">0</span>
           </button>
+          <button class="seg-btn" data-sub="jdbfeed" role="tab" aria-selected="false">
+            @JDB Feed <span class="tab-pill" id="subBadgeJdbFeed">0</span>
+          </button>
         </div>
         <span class="muted" id="exploreModeHint">Watching armed setups from your active universe + tracked global stocks</span>
       </div>
@@ -290,6 +293,90 @@
           </div>
           <div id="customWlChips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
         </div>
+      </div>
+
+      <!-- SUB-VIEW C: @JDB_TRADING X/TWITTER MONITOR & ENGINE COMPARISON -->
+      <div class="explore-subpanel" id="explore-jdbfeed">
+        <div class="quick-risk-card" style="margin-bottom:16px;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <strong style="font-size:14.5px;">@JDB_trading Post Monitor &amp; Sentiment</strong>
+              <span class="badge b-neutral" id="jdbOverallSentBadge">No posts yet</span>
+              <span class="badge b-armed" id="jdbFeedSourceBadge">Manual Paste</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button id="btnJdbFeedSync" class="ghost sm" title="Pull latest posts from configured X API v2 or RSS feed">Sync X / RSS</button>
+              <button id="btnJdbFeedCfgToggle" class="ghost sm">Feed Source</button>
+            </div>
+          </div>
+
+          <div id="jdbFeedCfgBox" style="display:none;background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px;">
+            <div class="form-grid">
+              <div class="form-row">
+                <label for="jdbCfgHandle">X / Twitter Handle</label>
+                <input id="jdbCfgHandle" type="text" value="JDB_trading" />
+              </div>
+              <div class="form-row">
+                <label for="jdbCfgRss">Optional https:// RSS / Atom Feed URL (RSS.app / RSSHub)</label>
+                <input id="jdbCfgRss" type="text" placeholder="https://rss.app/feeds/..." />
+              </div>
+              <div class="form-row" style="grid-column:1 / -1;">
+                <label for="jdbCfgToken">Optional Official X API v2 Bearer Token (stored locally in gitignored config/social.json)</label>
+                <input id="jdbCfgToken" type="text" placeholder="Leave blank to keep existing token or use Manual Paste / RSS" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                <input id="jdbCfgAutoAdd" type="checkbox" style="width:auto;" />
+                Auto-add new tickers mentioned by JDB into Watchlist
+              </label>
+              <button id="btnJdbCfgSave" class="primary sm">Save Feed Settings</button>
+            </div>
+          </div>
+
+          <div class="form-row" style="margin-bottom:8px;">
+            <label for="jdbPostInput">Paste a @JDB_trading post or thread to parse tickers, sentiment, changes &amp; compare against our Engine</label>
+            <textarea id="jdbPostInput" rows="3" class="jdb-textarea" placeholder="Example: $PLTR broke W-EMA20 after parabolic run. Watching 50% fib bounce @ 165, SL 180, target MA200 110. Bear put spread 5x+ R/R."></textarea>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;flex:1;">
+              <input id="jdbPostUrl" type="text" placeholder="Optional post link (https://x.com/JDB_trading/status/...)" style="flex:1;min-width:220px;" />
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                <input id="jdbPostAutoAdd" type="checkbox" checked style="width:auto;" />
+                Auto-add tickers to Watchlist
+              </label>
+            </div>
+            <button id="btnJdbIngest" class="primary sm">Analyze &amp; Compare vs Engine</button>
+          </div>
+          <div class="muted" id="jdbFeedStatusMsg" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="sec-head" style="margin-top:6px;">
+          <h2 class="sec-title">JDB Proposal vs. Options Lab Engine</h2>
+          <span class="muted">Side-by-side comparison for every ticker mentioned by @JDB_trading</span>
+        </div>
+
+        <div class="table-wrap scrollable" style="margin-bottom:18px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticker &amp; Change</th>
+                <th>@JDB_trading Proposal</th>
+                <th>Options Lab Engine</th>
+                <th>Verdict</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="jdbCompareBody">
+              <tr><td colspan="5" class="muted" style="text-align:center;padding:24px;">Paste a @JDB_trading post above (or configure X/RSS sync) to compare JDB's proposal against your Engine side-by-side.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sec-head">
+          <h2 class="sec-title">Tracked @JDB_trading Posts &amp; Sentiment History</h2>
+        </div>
+        <div class="alert-list" id="jdbPostList"></div>
       </div>
     </section>
   </main>

@@ -25,6 +25,7 @@ Usage:
   options-lab vix-curl --account 20000               # Standalone VIX Panic Curl (XSP Put Spread / MES) Scanner
   options-lab discover --universe global_all         # Global Opportunity Discovery (~193 US+EU/UK + live Yahoo screener)
   options-lab scan RR.L RHM.DE GEV                   # Instant multi-strategy scan of ANY global ticker(s)
+  options-lab jdb-feed list | sync | add --text ...  # @JDB_trading X/Twitter monitor, sentiment & Engine comparator
   options-lab positions list | add | close
   options-lab options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
   options-lab test
@@ -47,6 +48,13 @@ from options_lab.app.discovery import (
     run_global_discovery,
     search_yahoo_tickers,
     validate_symbol,
+)
+from options_lab.app.jdb_feed import (
+    build_jdb_feed_payload,
+    ingest_jdb_post,
+    render_jdb_feed_markdown,
+    save_social_config,
+    sync_remote_jdb_feed,
 )
 from options_lab.app.scheduler import (
     build_weekly_digest,
@@ -533,6 +541,74 @@ def _cmd_scan(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_jdb_feed(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="options-lab jdb-feed",
+        description="Monitor @JDB_trading X/Twitter posts, assess sentiment/changes, and compare vs Options Lab Engine",
+    )
+    sub = p.add_subparsers(dest="action", required=True)
+
+    p_list = sub.add_parser("list", help="Show tracked @JDB_trading posts, sentiment & Engine comparisons")
+    p_list.add_argument("--md-out", type=Path, default=ROOT / "reports" / "jdb_feed_comparison.md")
+
+    p_sync = sub.add_parser("sync", help="Fetch new posts from configured X API v2 or https:// RSS feed")
+    p_sync.add_argument("--account", type=float, default=20_000.0)
+    p_sync.add_argument("--md-out", type=Path, default=ROOT / "reports" / "jdb_feed_comparison.md")
+
+    p_add = sub.add_parser("add", help="Ingest a pasted @JDB_trading post, analyze sentiment & compare vs Engine")
+    p_add.add_argument("--text", type=str, required=True, help="Post/tweet text from @JDB_trading")
+    p_add.add_argument("--url", type=str, default="", help="Optional https://x.com/... link")
+    p_add.add_argument("--date", type=str, default="", help="Optional post timestamp (ISO)")
+    p_add.add_argument("--account", type=float, default=20_000.0)
+    p_add.add_argument("--auto-add", action="store_true", help="Automatically add extracted tickers to data/custom_tickers.json")
+    p_add.add_argument("--md-out", type=Path, default=ROOT / "reports" / "jdb_feed_comparison.md")
+
+    p_cfg = sub.add_parser("config", help="Configure @JDB_trading handle, RSS feed URL, or auto-add toggle")
+    p_cfg.add_argument("--handle", type=str, default=None)
+    p_cfg.add_argument("--rss", type=str, default=None, help="https:// RSS/Atom feed URL for @JDB_trading")
+    p_cfg.add_argument("--auto-add", choices=["on", "off"], default=None)
+
+    args = p.parse_args(argv)
+    if args.action == "config":
+        updates: dict[str, Any] = {}
+        if args.handle is not None:
+            updates["handle"] = args.handle
+        if args.rss is not None:
+            updates["rss_feed_url"] = args.rss
+        if args.auto_add is not None:
+            updates["auto_add_to_watchlist"] = args.auto_add == "on"
+        pub = save_social_config(ROOT, updates)
+        print(f"Saved config/social.json -> @{pub['handle']} | Source: {pub['active_source']} | Auto-add: {pub['auto_add_to_watchlist']}")
+        return 0
+
+    if args.action == "sync":
+        res = sync_remote_jdb_feed(ROOT, account_usd=args.account)
+        print(f"[JDB Feed Sync] {res['note']} (new={res['new_count']})")
+    elif args.action == "add":
+        rec = ingest_jdb_post(
+            ROOT,
+            args.text,
+            url=args.url,
+            posted_at=args.date,
+            account_usd=args.account,
+            auto_add_watchlist=args.auto_add,
+        )
+        print(f"\nIngested post {rec['post_id']} | Sentiment: {rec['sentiment']} ({rec['sentiment_score']:+d}) | Direction: {rec['direction']} | Kind: {rec['post_kind']}")
+        for c in rec.get("comparisons") or []:
+            print(f"  - {c['symbol']:<8} [{c['change_type']}] | Verdict: {c['verdict']:<10} | JDB: {c['jdb_direction']} vs Engine: {c['engine_primary']} ({c['engine_close']} {c['engine_ccy']})")
+            print(f"    {c['verdict_note']}")
+        if rec.get("auto_added"):
+            print(f"  [Watchlist] Auto-added to data/custom_tickers.json: {', '.join(rec['auto_added'])}")
+
+    payload = build_jdb_feed_payload(ROOT)
+    md = render_jdb_feed_markdown(payload)
+    if getattr(args, "md_out", None):
+        args.md_out.parent.mkdir(parents=True, exist_ok=True)
+        args.md_out.write_text(md, encoding="utf-8")
+    print("\n" + md)
+    return 0
+
+
 def _cmd_test() -> int:
     loader = unittest.TestLoader()
     suite = loader.discover(start_dir=str(ROOT / "tests"), pattern="test_*.py")
@@ -575,6 +651,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_discover(rest)
     if cmd == "scan":
         return _cmd_scan(rest)
+    if cmd == "jdb-feed":
+        return _cmd_jdb_feed(rest)
     if cmd == "positions":
         return _cmd_positions(rest)
     if cmd == "options-check":

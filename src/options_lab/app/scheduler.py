@@ -255,6 +255,30 @@ def maybe_run_scheduled_jobs(
                 ctrl.db.set_meta(daily_key, now.isoformat(timespec="seconds"))
                 actions.append("ran_daily_mr_sync")
 
+    # 4. Periodic @JDB_trading X/RSS auto-sync (every 30 min when RSS URL or X token is configured)
+    if hasattr(ctrl, "jdb_feed_sync") and hasattr(ctrl, "root_dir"):
+        try:
+            from options_lab.app.jdb_feed import load_social_config
+
+            scfg = load_social_config(ctrl.root_dir)
+            has_remote = bool(str(scfg.get("x_bearer_token") or "").strip() or str(scfg.get("rss_feed_url") or "").strip())
+            if has_remote:
+                interval_min = max(10, int(scfg.get("poll_interval_minutes", 30) or 30))
+                last_raw = ctrl.db.get_meta("last_jdb_feed_auto_sync_ts") or ""
+                due = True
+                if last_raw:
+                    try:
+                        last_dt = datetime.fromisoformat(last_raw)
+                        due = (now - last_dt).total_seconds() >= interval_min * 60
+                    except ValueError:
+                        due = True
+                if due:
+                    fres = ctrl.jdb_feed_sync()
+                    ctrl.db.set_meta("last_jdb_feed_auto_sync_ts", now.isoformat(timespec="seconds"))
+                    actions.append(f"synced_jdb_feed(new={fres.get('new_count', 0)})")
+        except Exception:
+            pass
+
     return {"date_et": date_et, "actions": actions}
 
 

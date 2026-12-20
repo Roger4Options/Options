@@ -1450,3 +1450,40 @@
       right: 0;
       transform: none;
     }
+
+
+    /* ── @JDB_trading Feed Textarea & Post Cards ─────────────────────────── */
+    .jdb-textarea {
+      width: 100%;
+      min-height: 74px;
+      padding: 9px 12px;
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.45;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      resize: vertical;
+      outline: none;
+    }
+    .jdb-textarea:focus {
+      border-color: var(--muted);
+      box-shadow: 0 0 0 2px rgba(243, 244, 246, 0.10);
+    }
+    .jdb-post-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .jdb-post-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
