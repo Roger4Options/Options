@@ -50,6 +50,8 @@ Everything Options Lab can do — across global discovery, multi-strategy scanni
 | **10** | **Automated Digests, Notifications & Cross-Platform Scheduler** | Dispatches Thursday TimeFlies & Friday Post-Close JDB digests automatically while running, plus on-demand push to **Telegram**, **Discord (`https://`)**, **Browser Push**, and native desktop alerts (**Windows** PowerShell Balloon / **macOS** `osascript` / **Linux** `notify-send`). Exports Windows Task Scheduler `.ps1` or Unix `crontab`. | `python run.py digest --profile small_20k --type auto --send`<br>`python run.py watch --profile small_20k --once`<br>`python run.py schedule show --platform auto`<br>`python run.py schedule export-ps1 --profile small_20k --out out/install_tasks.ps1` |
 | **11** | **Zero-Dependency Packaging, Security Hardening & Offline Tests** | Pure Python 3.12 stdlib (`0` third-party runtime packages), Poetry `options-lab` CLI, 3-OS CI matrix (`Windows`/`macOS`/`Linux`), strict `127.0.0.1` binding with `Host` DNS-rebinding & `Origin`/CSRF guards, CSP security headers, path-traversal protection, CSV formula neutralization, and **75 offline tests**. | `poetry install`<br>`poetry run options-lab profiles`<br>`python run.py test` *(runs all 75 unit, integration, security, discovery & E2E tests offline in ~10s)* |
 
+> **New to any term (`Secular`, `VRP`, `BWB`, `Golden Pocket`, `IBS`, `1R`, `Cake+Cherry`, `GBp`, `EXIT_2DTE`, etc.)?** See the complete plain-English **[Trading & Strategy Glossary (`docs/guides/glossary.md`)](docs/guides/glossary.md)** covering every term across all 5 strategies, Global Discovery, options Greeks, and risk/signal codes.
+
 ---
 
 ## 2. Strategy Comparison & Validated Highlights
@@ -319,7 +321,7 @@ Options/
 │   ├── positions.json                      # Personal live trade ledger (gitignored)
 │   └── signals.db                          # SQLite state store for armed setups & alert history (gitignored)
 ├── docs/
-│   ├── guides/                             # Operator guides (how_to_read_barbell / jdb / timeflies / ddo / mean_reversion / vix_curl)
+│   ├── guides/                             # Trading & Strategy Glossary (glossary.md) + operator guides (how_to_read_barbell / jdb / timeflies / ddo / mean_reversion / vix_curl)
 │   ├── jdb/                                # JDB strategy report, quant spec, 15y backtest & 5-point validation report
 │   ├── timeflies/                          # TimeFlies strategy report, quant spec, 12y backtest & 5-point validation report
 │   ├── ddo/                                # DataDrivenOptions strategy review, quant spec, 12y backtest & validation report
@@ -347,7 +349,8 @@ Options/
 
 ## 10. Documentation Index
 
-* **Operator Guides (`docs/guides/`):**
+* **Operator Guides & Complete Terminology Reference (`docs/guides/`):**
+  * **[Trading & Strategy Glossary — All Terms Across All Strategies & App Codes](docs/guides/glossary.md)** *(Secular vs. Cyclical, VRP, Greeks, TimeFlies BWB/Diagonal, JDB C1–C4/Golden Pocket/Cake+Cherry, Connors RSI(2)+IBS, VIX Curl, DDO, Global Discovery & Exit Codes)*
   * [How to Read `barbell_live_action_plan.md`](docs/guides/how_to_read_barbell_action_plan.md)
   * [How to Read `jdb_live_action_plan.md`](docs/guides/how_to_read_jdb_action_plan.md)
   * [How to Read `timeflies_live_action_plan.md`](docs/guides/how_to_read_timeflies_action_plan.md)
