@@ -70,10 +70,11 @@ def evaluate_ticker_snapshot(
         status = "ENTER_LONG" if fits_micro else "ENTER_LONG_USE_SPREAD"
         fut_entry = round(b.close * float(spec["price_mult"]), 1)
         fut_stop = round(stop_px * float(spec["price_mult"]), 1)
+        sma5_str = f"{s5:.2f}" if s5 is not None else "n/a"
         action_note = (
             f"BUY {qty}x {spec['micro']} @ ~{fut_entry:,.1f} | SL ~{fut_stop:,.1f} "
             f"(Risk ~${risk_per_micro * qty:,.0f}, Margin ~${float(spec['micro_margin']) * qty:,.0f}) | "
-            f"Exit: Close > Prev High ({b.high:.2f}) or SMA5 ({s5:.2f}) or {cfg.max_hold_bars}d"
+            f"Exit: Close > Prev High ({b.high:.2f}) or SMA5 ({sma5_str}) or {cfg.max_hold_bars}d"
             if fits_micro
             else f"Signal active but 1x {spec['micro']} stop (${risk_per_micro:,.0f}) > 1R (${max_risk_usd:,.0f}) -> use 21-DTE ATM Bull Call Spread"
         )

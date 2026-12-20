@@ -47,7 +47,14 @@ def build_position_chart_payload(
         default_setup = "TIMEFLIES_5LEG"
         default_tf = "W"
     else:
-        default_setup = str(ms.get("setup_type") or "C2_FIB50_SHORT" if (pos.direction == "short" and pos.stop_price and pos.entry_price and pos.stop_price > pos.entry_price) else "C1_MA_BREAK_LONG")
+        default_setup = str(
+            ms.get("setup_type")
+            or (
+                "C2_FIB50_SHORT"
+                if (pos.direction == "short" and pos.stop_price and pos.entry_price and pos.stop_price > pos.entry_price)
+                else "C1_MA_BREAK_LONG"
+            )
+        )
         default_tf = str(ms.get("timeframe") or "W")
 
     entry_px = float(pos.entry_price or 0.0)

@@ -55,10 +55,16 @@ class TestIntegrationAndE2E(unittest.TestCase):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
 
             try:
-                # 1. Serve HTML & initial state
+                # 1. Serve split static assets (index.html, styles.css, app.js) & initial state
                 html = urllib.request.urlopen(f"{base}/", timeout=10).read().decode("utf-8")
                 self.assertIn("Options Lab — Signal-to-Entry Desk", html)
                 self.assertIn("Custom Strategy", html)
+                self.assertIn('/styles.css', html)
+                self.assertIn('/app.js', html)
+                css = urllib.request.urlopen(f"{base}/styles.css", timeout=10).read().decode("utf-8")
+                js = urllib.request.urlopen(f"{base}/app.js", timeout=10).read().decode("utf-8")
+                self.assertIn("--bg:", css)
+                self.assertIn("const esc =", js)
                 st_code, state0 = _http_json(f"{base}/api/state")
                 self.assertEqual(st_code, 200)
                 self.assertEqual(state0["active_profile"], "small_20k")

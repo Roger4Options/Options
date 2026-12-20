@@ -763,7 +763,7 @@ def compute_directional_exposure(
     directional_cap_pct: float = DEFAULT_DIRECTIONAL_CAP_PCT,
 ) -> dict[str, Any]:
     """Compute Net Long vs. Net Short risk ($) and correlated cross-sector equity beta exposure."""
-    open_jdb = [p for p in positions if p.status == "open" and p.sleeve == "jdb"]
+    open_dir = [p for p in positions if p.status == "open" and p.sleeve in ("jdb", "mean_reversion")]
     cap_base = max(float(jdb_capital), 1.0)
     cap_usd = round(cap_base * directional_cap_pct, 2)
 
@@ -774,11 +774,11 @@ def compute_directional_exposure(
     uncorr_risk = 0.0
     by_cat: dict[str, dict[str, Any]] = {}
 
-    for p in open_jdb:
+    for p in open_dir:
         r = max(float(p.risk_usd or 0.0), 0.0)
         d = (p.direction or "").lower()
         cat = p.category or "Other"
-        is_eq = _is_equity_beta_category(cat)
+        is_eq = False if p.symbol.upper() in ("GLD", "SLV", "TLT", "IEF", "UUP") else _is_equity_beta_category(cat)
         c_row = by_cat.setdefault(
             cat,
             {"long_risk_usd": 0.0, "short_risk_usd": 0.0, "net_risk_usd": 0.0, "count": 0, "is_equity_beta": is_eq},
@@ -888,6 +888,14 @@ def check_candidate_correlation_cap(
     return {"would_breach": False, "projected_risk_usd": proj_risk, "projected_pct": proj_pct, "cap_pct": cap_pct, "badge": None, "warning": None}
 
 
+def _csv_safe_text(val: Any) -> str:
+    """Neutralize spreadsheet formula injection (Excel/LibreOffice) on exported text cells."""
+    s = str(val if val is not None else "")
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def export_positions_csv(positions: list[Position]) -> str:
     """Export full trade ledger (open + closed) as UTF-8 CSV for Excel / EU tax reporting."""
     buf = io.StringIO()
@@ -907,14 +915,24 @@ def export_positions_csv(positions: list[Position]) -> str:
         )
         writer.writerow(
             [
-                p.id, p.sleeve, p.status, p.symbol, p.category, p.instrument, p.direction, p.qty,
-                p.entry_date, p.exit_date or "", p.entry_price if p.entry_price is not None else "",
+                _csv_safe_text(p.id),
+                _csv_safe_text(p.sleeve),
+                _csv_safe_text(p.status),
+                _csv_safe_text(p.symbol),
+                _csv_safe_text(p.category),
+                _csv_safe_text(p.instrument),
+                _csv_safe_text(p.direction),
+                p.qty,
+                _csv_safe_text(p.entry_date),
+                _csv_safe_text(p.exit_date or ""),
+                p.entry_price if p.entry_price is not None else "",
                 p.stop_price if p.stop_price is not None else "",
                 p.k1_price if p.k1_price is not None else "",
                 p.target_price if p.target_price is not None else "",
                 p.buying_power_usd, p.risk_usd,
                 p.realized_pnl_usd if p.realized_pnl_usd is not None else "",
-                r_mult, p.notes,
+                r_mult,
+                _csv_safe_text(p.notes),
             ]
         )
     return buf.getvalue()

@@ -13,6 +13,7 @@ import statistics
 from typing import Any, Optional
 
 from options_lab.core.data import Bar
+from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
 from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.strategies.jdb.backtest import compute_rsi
 
@@ -31,43 +32,6 @@ class RSI2IBSConfig:
     stop_atr_mult: float = 3.0                  # Hard protective stop = entry - 3.0 * ATR(14)
     max_hold_bars: int = 7                      # Time exit: 7 trading days (daily) / 4 weeks (weekly)
     years: int = 15
-
-
-def compute_atr(bars: list[Bar], period: int = 14) -> list[Optional[float]]:
-    n = len(bars)
-    out: list[Optional[float]] = [None] * n
-    trs: list[float] = [0.0] * n
-    for i in range(n):
-        if i == 0:
-            trs[i] = bars[i].high - bars[i].low
-        else:
-            prev_c = bars[i - 1].close
-            trs[i] = max(
-                bars[i].high - bars[i].low,
-                abs(bars[i].high - prev_c),
-                abs(bars[i].low - prev_c),
-            )
-        if i >= period:
-            out[i] = sum(trs[i - period + 1 : i + 1]) / period
-    return out
-
-
-def compute_sma(values: list[float], period: int) -> list[Optional[float]]:
-    n = len(values)
-    out: list[Optional[float]] = [None] * n
-    run = 0.0
-    for i, v in enumerate(values):
-        run += v
-        if i >= period:
-            run -= values[i - period]
-        if i >= period - 1:
-            out[i] = run / period
-    return out
-
-
-def compute_ibs(b: Bar) -> float:
-    rng = b.high - b.low
-    return ((b.close - b.low) / rng) if rng > 1e-9 else 0.5
 
 
 def run_rsi2_ibs_backtest(

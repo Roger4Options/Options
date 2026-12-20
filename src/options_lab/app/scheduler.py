@@ -12,11 +12,15 @@ Provides:
 
 from __future__ import annotations
 
+import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from options_lab.app.market_feed import to_ny_time
+
+_SAFE_PROFILE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _resolve_digest_type(digest_type: str, now_et: datetime) -> str:
@@ -238,6 +242,19 @@ def maybe_run_scheduled_jobs(
         if res.get("sent"):
             actions.append("sent_friday_jdb_digest")
 
+    # 3. Mon-Thu post-close EOD sync when daily Connors RSI(2)+IBS sleeve is enabled
+    if now_et.weekday() in (0, 1, 2, 3) and hm >= (16, 15):
+        try:
+            cap_meta = json.loads(ctrl.db.get_meta("capital_summary_json") or "{}")
+        except Exception:
+            cap_meta = {}
+        if cap_meta.get("enable_mean_reversion"):
+            daily_key = f"auto_daily_mr_sync_{date_et}"
+            if not ctrl.db.get_meta(daily_key):
+                ctrl.sync_now(refresh_cache=True)
+                ctrl.db.set_meta(daily_key, now.isoformat(timespec="seconds"))
+                actions.append("ran_daily_mr_sync")
+
     return {"date_et": date_et, "actions": actions}
 
 
@@ -246,7 +263,9 @@ def build_windows_scheduler_spec(
     python_exe: str = "python",
     profile: str = "small_20k",
 ) -> dict[str, Any]:
-    """Generate Windows Task Scheduler (`schtasks`) definitions for headless automation."""
+    """Generate Windows Task Scheduler (`schtasks`) & Unix cron definitions for headless automation."""
+    if not _SAFE_PROFILE_RE.match(profile):
+        raise ValueError(f"Unsafe profile name for scheduler generation: '{profile}'")
     run_py = str((repo_root / "run.py").resolve())
     py = python_exe
 

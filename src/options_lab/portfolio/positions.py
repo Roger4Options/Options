@@ -6,6 +6,8 @@ import collections
 import dataclasses
 import datetime as dt
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -73,7 +75,18 @@ def save_positions(path: Path, positions: list[Position]) -> None:
         "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
         "positions": [dataclasses.asdict(p) for p in positions],
     }
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    raw = json.dumps(payload, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".positions_", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(raw)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def add_position(
@@ -159,11 +172,14 @@ def summarize_open_positions(
 
     tf_open = [p for p in open_pos if p.sleeve == "timeflies"]
     jdb_open = [p for p in open_pos if p.sleeve == "jdb"]
+    mr_open = [p for p in open_pos if p.sleeve == "mean_reversion"]
 
     tf_used_bp = sum(p.buying_power_usd for p in tf_open)
     tf_used_risk = sum(p.risk_usd for p in tf_open)
     jdb_used_bp = sum(p.buying_power_usd for p in jdb_open)
     jdb_used_risk = sum(p.risk_usd for p in jdb_open)
+    mr_used_bp = sum(p.buying_power_usd for p in mr_open)
+    mr_used_risk = sum(p.risk_usd for p in mr_open)
 
     jdb_rem_risk = max(0.0, jdb_max_open_risk_usd - jdb_used_risk)
     tf_rem_bp = max(0.0, tf_target_bp_usd - tf_used_bp)
@@ -178,6 +194,7 @@ def summarize_open_positions(
     cat_counts: dict[str, int] = collections.Counter(p.category for p in jdb_open)
     saturated_cats = sorted(c for c, n in cat_counts.items() if jdb_max_per_category > 0 and n >= jdb_max_per_category)
     open_jdb_symbols = sorted({p.symbol for p in jdb_open})
+    open_mr_symbols = sorted({p.symbol for p in mr_open})
     realized_pnl_total = sum((p.realized_pnl_usd or 0.0) for p in closed_pos)
 
     return {
@@ -197,5 +214,9 @@ def summarize_open_positions(
         "jdb_open_symbols": open_jdb_symbols,
         "jdb_category_counts": dict(cat_counts),
         "jdb_saturated_categories": saturated_cats,
+        "mr_open_count": len(mr_open),
+        "mr_used_bp_usd": round(mr_used_bp, 2),
+        "mr_used_risk_usd": round(mr_used_risk, 2),
+        "mr_open_symbols": open_mr_symbols,
         "open_positions": [dataclasses.asdict(p) for p in open_pos],
     }

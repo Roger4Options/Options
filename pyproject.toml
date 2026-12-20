@@ -9,6 +9,9 @@ description = "Cross-platform, zero-dependency Python 3.12 multi-strategy quanti
 authors = ["Options Lab Maintainers"]
 readme = "README.md"
 packages = [{ include = "options_lab", from = "src" }]
+include = [
+    { path = "src/options_lab/app/static/*", format = ["sdist", "wheel"] },
+]
 
 [tool.poetry.dependencies]
 python = "^3.12"

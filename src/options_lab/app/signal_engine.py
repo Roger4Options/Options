@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from options_lab.app.db import SignalDB
+from options_lab.app.discovery import load_custom_tickers
 from options_lab.app.events import (
     evaluate_signal_event_risk,
     get_cached_earnings_date,
@@ -362,6 +363,11 @@ def sync_armed_setups(
             )
     else:
         tickers, cat_map = load_watchlist_metadata(wl_path)
+        for c_item in load_custom_tickers(positions_path.parent / "custom_tickers.json"):
+            csym = c_item["symbol"]
+            if csym not in cat_map:
+                tickers.append(csym)
+                cat_map[csym] = c_item["category"]
         if "QQQ" not in tickers:
             tickers.append("QQQ")
             cat_map["QQQ"] = "US_Indices"
@@ -1000,7 +1006,55 @@ def evaluate_fast_tick(
 
         if q is None:
             continue
-        if pos.sleeve in ("jdb", "mean_reversion"):
+        if pos.sleeve == "mean_reversion":
+            # Sleeve 3 (Connors RSI(2)+IBS): monitor hard SL, PrevHi/SMA5 exit target, and 7-trading-day time exit
+            if pos.stop_price is not None and q.day_low <= pos.stop_price:
+                mkey = f"pos_alert:{pos.id}:EXIT_SL"
+                if not db.get_meta(mkey):
+                    _emit(
+                        "ACTION",
+                        pos.id,
+                        pos.symbol,
+                        "EXIT_SL",
+                        f"MR STOP-LOSS HIT: {pos.symbol} ({pos.id})",
+                        f"Live {q.price:.2f} breached -3×ATR hard stop {pos.stop_price:.2f}. Exit CME Micro immediately.",
+                    )
+                    db.set_meta(mkey, today_iso)
+            if pos.target_price is not None and pos.target_price > 0 and q.day_high >= pos.target_price:
+                mkey = f"pos_alert:{pos.id}:TARGET_HIT"
+                if not db.get_meta(mkey):
+                    _emit(
+                        "ACTION",
+                        pos.id,
+                        pos.symbol,
+                        "TARGET_HIT",
+                        f"MR MEAN-REVERSION EXIT REACHED: {pos.symbol} ({pos.id})",
+                        f"Live {q.price:.2f} reached Prev High / SMA5 exit ({pos.target_price:.2f}) — close at market close.",
+                    )
+                    db.set_meta(mkey, today_iso)
+            try:
+                ed = dt.date.fromisoformat(pos.entry_date[:10])
+                tdays = sum(
+                    1
+                    for k in range(1, max(0, (now_t.date() - ed).days) + 1)
+                    if (ed + dt.timedelta(days=k)).weekday() < 5
+                )
+            except ValueError:
+                tdays = 0
+            if tdays >= 7:
+                mkey = f"pos_alert:{pos.id}:EXIT_TIME"
+                if not db.get_meta(mkey):
+                    _emit(
+                        "ACTION",
+                        pos.id,
+                        pos.symbol,
+                        "EXIT_TIME",
+                        f"MR 7-DAY TIME EXIT: {pos.symbol} ({pos.id})",
+                        f"Held {tdays} trading days (>= 7d max hold) — close position at today's close.",
+                    )
+                    db.set_meta(mkey, today_iso)
+            continue
+        if pos.sleeve == "jdb":
             if pos.stop_price is not None:
                 hit_sl = (pos.direction == "long" and q.day_low <= pos.stop_price) or (
                     pos.direction == "short" and q.day_high >= pos.stop_price

@@ -1,0 +1,1164 @@
+{
+  "name": "Global All Multi-Strategy Universe (193 Tickers)",
+  "description": "Combined liquid universe merging Core JDB 50 + EU/UK Leaders (RR.L, RHM.DE, ENR.DE, ASML.AS, NOVO-B.CO) + US Growth Leaders (GEV, VST, VRT, APP, AXON).",
+  "tickers": [
+    {
+      "symbol": "SPY",
+      "category": "US_Indices",
+      "notes": "S&P 500 proxy ($ES/$SPX)",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "QQQ",
+      "category": "US_Indices",
+      "notes": "Nasdaq-100 ($NQ/$QQQ)",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "IWM",
+      "category": "US_Indices",
+      "notes": "Russell 2000 small caps",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DIA",
+      "category": "US_Indices",
+      "notes": "Dow Jones Industrial Average",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "EWG",
+      "category": "EU_Global_Indices",
+      "notes": "Germany / $DAX ETF proxy",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "EWN",
+      "category": "EU_Global_Indices",
+      "notes": "Netherlands / AEX ETF proxy",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "EWJ",
+      "category": "EU_Global_Indices",
+      "notes": "Japan / Nikkei analog proxy",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "FXI",
+      "category": "EU_Global_Indices",
+      "notes": "China large-cap",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "EEM",
+      "category": "EU_Global_Indices",
+      "notes": "Emerging markets",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SOXX",
+      "category": "Semiconductors_AI",
+      "notes": "Primary bull-cycle leader per JDB",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "NVDA",
+      "category": "Semiconductors_AI",
+      "notes": "Core AI/semis leader",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "ASML",
+      "category": "Semiconductors_AI",
+      "notes": "Dutch litho leader",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "BESI.AS",
+      "category": "Semiconductors_AI",
+      "notes": "BE Semiconductor Industries (Euronext)",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "AMD",
+      "category": "Semiconductors_AI",
+      "notes": "Semiconductors",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AVGO",
+      "category": "Semiconductors_AI",
+      "notes": "Semiconductors / AI infra",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TSM",
+      "category": "Semiconductors_AI",
+      "notes": "TSMC foundry leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MU",
+      "category": "Semiconductors_AI",
+      "notes": "Memory cycle leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AMAT",
+      "category": "Semiconductors_AI",
+      "notes": "Semi equipment",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "LRCX",
+      "category": "Semiconductors_AI",
+      "notes": "Semi equipment",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "KLAC",
+      "category": "Semiconductors_AI",
+      "notes": "Semi equipment",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MSFT",
+      "category": "MegaCap_Growth",
+      "notes": "Observed C3+C4 top setup",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "AAPL",
+      "category": "MegaCap_Growth",
+      "notes": "Mega-cap index weight",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AMZN",
+      "category": "MegaCap_Growth",
+      "notes": "Mega-cap growth",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GOOGL",
+      "category": "MegaCap_Growth",
+      "notes": "Mega-cap AI/search",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "META",
+      "category": "MegaCap_Growth",
+      "notes": "Mega-cap growth",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TSLA",
+      "category": "MegaCap_Growth",
+      "notes": "High-beta bubble/momentum leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NFLX",
+      "category": "MegaCap_Growth",
+      "notes": "High-beta growth",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ORCL",
+      "category": "MegaCap_Growth",
+      "notes": "AI cloud infrastructure",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "PLTR",
+      "category": "HighBeta_Momentum",
+      "notes": "Observed C3+C4 top setup",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "CRWD",
+      "category": "HighBeta_Momentum",
+      "notes": "Cybersecurity growth",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NOW",
+      "category": "HighBeta_Momentum",
+      "notes": "Enterprise SaaS leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CRM",
+      "category": "HighBeta_Momentum",
+      "notes": "Cloud SaaS",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SHOP",
+      "category": "HighBeta_Momentum",
+      "notes": "High-beta e-commerce cycle",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "UBER",
+      "category": "HighBeta_Momentum",
+      "notes": "Growth platform",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "COIN",
+      "category": "HighBeta_Momentum",
+      "notes": "Crypto/risk-appetite proxy",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MSTR",
+      "category": "HighBeta_Momentum",
+      "notes": "High-beta leverage/bubble proxy",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "COST",
+      "category": "Quality_Multiple_Risk",
+      "notes": "Observed C3+C4 top setup",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "MCD",
+      "category": "Quality_Multiple_Risk",
+      "notes": "Observed C2 50% retracement setup",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "WKL.AS",
+      "category": "Quality_Multiple_Risk",
+      "notes": "Wolters Kluwer textbook bubble-burst case",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "LLY",
+      "category": "Quality_Multiple_Risk",
+      "notes": "GLP-1 parabolic leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "XLF",
+      "category": "Sectors_Macro",
+      "notes": "Financials (2007 leader analog)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "XLE",
+      "category": "Sectors_Macro",
+      "notes": "Energy / inflation cycle",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "XLI",
+      "category": "Sectors_Macro",
+      "notes": "Industrials",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ARKK",
+      "category": "Sectors_Macro",
+      "notes": "Speculative innovation bubble benchmark",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TLT",
+      "category": "Bonds_Commodities_FX",
+      "notes": "Observed C1 monthly EMA20 bear breakout",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "HYG",
+      "category": "Bonds_Commodities_FX",
+      "notes": "High-yield credit stress",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GLD",
+      "category": "Bonds_Commodities_FX",
+      "notes": "Observed C1/C2 precious metals setup",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "SLV",
+      "category": "Bonds_Commodities_FX",
+      "notes": "Silver blow-off/retracement proxy",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "USO",
+      "category": "Bonds_Commodities_FX",
+      "notes": "Crude oil macro",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "UUP",
+      "category": "Bonds_Commodities_FX",
+      "notes": "US Dollar Index ($DXY) ETF proxy",
+      "observed_on_jdb_feed": true
+    },
+    {
+      "symbol": "RR.L",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Rolls-Royce Holdings (LSE, GBp) \u2014 secular turnaround leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BA.L",
+      "category": "EU_Aerospace_Defense",
+      "notes": "BAE Systems (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RHM.DE",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Rheinmetall (XETRA, EUR) \u2014 defense secular leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SAF.PA",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Safran (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AIR.PA",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Airbus (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "HO.PA",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Thales (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "LDO.MI",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Leonardo (Milan, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SAAB-B.ST",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Saab AB (Stockholm, SEK)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "KOG.OL",
+      "category": "EU_Aerospace_Defense",
+      "notes": "Kongsberg Gruppen (Oslo, NOK)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MTX.DE",
+      "category": "EU_Aerospace_Defense",
+      "notes": "MTU Aero Engines (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ENR.DE",
+      "category": "EU_Industrials_Energy",
+      "notes": "Siemens Energy (XETRA, EUR) \u2014 power/grid turnaround",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SIE.DE",
+      "category": "EU_Industrials_Energy",
+      "notes": "Siemens AG (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SU.PA",
+      "category": "EU_Industrials_Energy",
+      "notes": "Schneider Electric (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ABBN.SW",
+      "category": "EU_Industrials_Energy",
+      "notes": "ABB Ltd (Zurich, CHF)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "PRY.MI",
+      "category": "EU_Industrials_Energy",
+      "notes": "Prysmian (Milan, EUR) \u2014 grid cables",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SGO.PA",
+      "category": "EU_Industrials_Energy",
+      "notes": "Saint-Gobain (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "LR.PA",
+      "category": "EU_Industrials_Energy",
+      "notes": "Legrand (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ATCO-A.ST",
+      "category": "EU_Industrials_Energy",
+      "notes": "Atlas Copco (Stockholm, SEK)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ASML.AS",
+      "category": "EU_Tech_Semis",
+      "notes": "ASML Holding (Amsterdam, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ASM.AS",
+      "category": "EU_Tech_Semis",
+      "notes": "ASM International (Amsterdam, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SAP.DE",
+      "category": "EU_Tech_Semis",
+      "notes": "SAP SE (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "IFX.DE",
+      "category": "EU_Tech_Semis",
+      "notes": "Infineon Technologies (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ADYEN.AS",
+      "category": "EU_Tech_Semis",
+      "notes": "Adyen (Amsterdam, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CAP.PA",
+      "category": "EU_Tech_Semis",
+      "notes": "Capgemini (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DSY.PA",
+      "category": "EU_Tech_Semis",
+      "notes": "Dassault Systemes (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "REL.L",
+      "category": "EU_Tech_Semis",
+      "notes": "RELX (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NOVO-B.CO",
+      "category": "EU_Healthcare",
+      "notes": "Novo Nordisk (Copenhagen, DKK)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AZN.L",
+      "category": "EU_Healthcare",
+      "notes": "AstraZeneca (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NOVN.SW",
+      "category": "EU_Healthcare",
+      "notes": "Novartis (Zurich, CHF)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ROG.SW",
+      "category": "EU_Healthcare",
+      "notes": "Roche Holding (Zurich, CHF)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "LONN.SW",
+      "category": "EU_Healthcare",
+      "notes": "Lonza Group (Zurich, CHF)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "EL.PA",
+      "category": "EU_Healthcare",
+      "notes": "EssilorLuxottica (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MC.PA",
+      "category": "EU_Consumer_Luxury",
+      "notes": "LVMH (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RMS.PA",
+      "category": "EU_Consumer_Luxury",
+      "notes": "Hermes International (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RACE.MI",
+      "category": "EU_Consumer_Luxury",
+      "notes": "Ferrari (Milan, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CFR.SW",
+      "category": "EU_Consumer_Luxury",
+      "notes": "Richemont (Zurich, CHF)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ITX.MC",
+      "category": "EU_Consumer_Luxury",
+      "notes": "Inditex / Zara (Madrid, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ADS.DE",
+      "category": "EU_Consumer_Luxury",
+      "notes": "Adidas (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GAW.L",
+      "category": "EU_Consumer_Luxury",
+      "notes": "Games Workshop (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "UCG.MI",
+      "category": "EU_Financials",
+      "notes": "UniCredit (Milan, EUR) \u2014 European banking turnaround",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ISP.MI",
+      "category": "EU_Financials",
+      "notes": "Intesa Sanpaolo (Milan, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ALV.DE",
+      "category": "EU_Financials",
+      "notes": "Allianz (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MUV2.DE",
+      "category": "EU_Financials",
+      "notes": "Munich Re (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CBK.DE",
+      "category": "EU_Financials",
+      "notes": "Commerzbank (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DBK.DE",
+      "category": "EU_Financials",
+      "notes": "Deutsche Bank (XETRA, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SAN.MC",
+      "category": "EU_Financials",
+      "notes": "Banco Santander (Madrid, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BBVA.MC",
+      "category": "EU_Financials",
+      "notes": "BBVA (Madrid, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "III.L",
+      "category": "EU_Financials",
+      "notes": "3i Group (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BARC.L",
+      "category": "EU_Financials",
+      "notes": "Barclays (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NWG.L",
+      "category": "EU_Financials",
+      "notes": "NatWest Group (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "HSBA.L",
+      "category": "EU_Financials",
+      "notes": "HSBC Holdings (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "UBSG.SW",
+      "category": "EU_Financials",
+      "notes": "UBS Group (Zurich, CHF)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "INGA.AS",
+      "category": "EU_Financials",
+      "notes": "ING Groep (Amsterdam, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TTE.PA",
+      "category": "EU_Energy_Materials",
+      "notes": "TotalEnergies (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SHEL.L",
+      "category": "EU_Energy_Materials",
+      "notes": "Shell (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RIO.L",
+      "category": "EU_Energy_Materials",
+      "notes": "Rio Tinto (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GLEN.L",
+      "category": "EU_Energy_Materials",
+      "notes": "Glencore (LSE, GBp)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AI.PA",
+      "category": "EU_Energy_Materials",
+      "notes": "Air Liquide (Paris, EUR)",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GEV",
+      "category": "US_Power_Industrials",
+      "notes": "GE Vernova \u2014 power & grid secular leader",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GE",
+      "category": "US_Aerospace_Defense",
+      "notes": "GE Aerospace",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "HWM",
+      "category": "US_Aerospace_Defense",
+      "notes": "Howmet Aerospace \u2014 secular compounder",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RTX",
+      "category": "US_Aerospace_Defense",
+      "notes": "RTX Corp",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "LMT",
+      "category": "US_Aerospace_Defense",
+      "notes": "Lockheed Martin",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NOC",
+      "category": "US_Aerospace_Defense",
+      "notes": "Northrop Grumman",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GD",
+      "category": "US_Aerospace_Defense",
+      "notes": "General Dynamics",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TDG",
+      "category": "US_Aerospace_Defense",
+      "notes": "TransDigm Group",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AXON",
+      "category": "US_Aerospace_Defense",
+      "notes": "Axon Enterprise",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "KTOS",
+      "category": "US_Aerospace_Defense",
+      "notes": "Kratos Defense & Security",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RKLB",
+      "category": "US_Aerospace_Defense",
+      "notes": "Rocket Lab",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RYCEY",
+      "category": "US_Aerospace_Defense",
+      "notes": "Rolls-Royce US ADR",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "VST",
+      "category": "US_Power_Industrials",
+      "notes": "Vistra Corp \u2014 AI power",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CEG",
+      "category": "US_Power_Industrials",
+      "notes": "Constellation Energy \u2014 nuclear AI power",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "VRT",
+      "category": "US_Power_Industrials",
+      "notes": "Vertiv Holdings \u2014 data center cooling",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ETN",
+      "category": "US_Power_Industrials",
+      "notes": "Eaton Corp",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "PWR",
+      "category": "US_Power_Industrials",
+      "notes": "Quanta Services",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "EME",
+      "category": "US_Power_Industrials",
+      "notes": "EMCOR Group",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "FIX",
+      "category": "US_Power_Industrials",
+      "notes": "Comfort Systems USA",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "URI",
+      "category": "US_Power_Industrials",
+      "notes": "United Rentals",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CAT",
+      "category": "US_Power_Industrials",
+      "notes": "Caterpillar",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DE",
+      "category": "US_Power_Industrials",
+      "notes": "Deere & Co",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "PH",
+      "category": "US_Power_Industrials",
+      "notes": "Parker-Hannifin",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TT",
+      "category": "US_Power_Industrials",
+      "notes": "Trane Technologies",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "APP",
+      "category": "US_AI_Software",
+      "notes": "AppLovin \u2014 high-momentum ad-tech",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ANET",
+      "category": "US_AI_Software",
+      "notes": "Arista Networks",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "PANW",
+      "category": "US_AI_Software",
+      "notes": "Palo Alto Networks",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "FTNT",
+      "category": "US_AI_Software",
+      "notes": "Fortinet",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NET",
+      "category": "US_AI_Software",
+      "notes": "Cloudflare",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DDOG",
+      "category": "US_AI_Software",
+      "notes": "Datadog",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SNOW",
+      "category": "US_AI_Software",
+      "notes": "Snowflake",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MDB",
+      "category": "US_AI_Software",
+      "notes": "MongoDB",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ZS",
+      "category": "US_AI_Software",
+      "notes": "Zscaler",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CLS",
+      "category": "US_AI_Software",
+      "notes": "Celestica \u2014 AI server hardware",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SMCI",
+      "category": "US_AI_Software",
+      "notes": "Super Micro Computer",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DELL",
+      "category": "US_AI_Software",
+      "notes": "Dell Technologies",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ARM",
+      "category": "US_AI_Software",
+      "notes": "Arm Holdings",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MRVL",
+      "category": "US_AI_Software",
+      "notes": "Marvell Technology",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SNPS",
+      "category": "US_AI_Software",
+      "notes": "Synopsys",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CDNS",
+      "category": "US_AI_Software",
+      "notes": "Cadence Design Systems",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "INTU",
+      "category": "US_AI_Software",
+      "notes": "Intuit",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ADBE",
+      "category": "US_AI_Software",
+      "notes": "Adobe",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "HOOD",
+      "category": "US_Fintech_Financials",
+      "notes": "Robinhood Markets",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "IBKR",
+      "category": "US_Fintech_Financials",
+      "notes": "Interactive Brokers",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SOFI",
+      "category": "US_Fintech_Financials",
+      "notes": "SoFi Technologies",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NU",
+      "category": "US_Fintech_Financials",
+      "notes": "Nu Holdings",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "JPM",
+      "category": "US_Fintech_Financials",
+      "notes": "JPMorgan Chase",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "GS",
+      "category": "US_Fintech_Financials",
+      "notes": "Goldman Sachs",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MS",
+      "category": "US_Fintech_Financials",
+      "notes": "Morgan Stanley",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BLK",
+      "category": "US_Fintech_Financials",
+      "notes": "BlackRock",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "KKR",
+      "category": "US_Fintech_Financials",
+      "notes": "KKR & Co",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "APO",
+      "category": "US_Fintech_Financials",
+      "notes": "Apollo Global Management",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BX",
+      "category": "US_Fintech_Financials",
+      "notes": "Blackstone",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "V",
+      "category": "US_Fintech_Financials",
+      "notes": "Visa",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MA",
+      "category": "US_Fintech_Financials",
+      "notes": "Mastercard",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AXP",
+      "category": "US_Fintech_Financials",
+      "notes": "American Express",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "PGR",
+      "category": "US_Fintech_Financials",
+      "notes": "Progressive Corp",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "MELI",
+      "category": "US_Consumer_Platform",
+      "notes": "MercadoLibre",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SPOT",
+      "category": "US_Consumer_Platform",
+      "notes": "Spotify Technology",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DASH",
+      "category": "US_Consumer_Platform",
+      "notes": "DoorDash",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DUOL",
+      "category": "US_Consumer_Platform",
+      "notes": "Duolingo",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RDDT",
+      "category": "US_Consumer_Platform",
+      "notes": "Reddit",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "RCL",
+      "category": "US_Consumer_Platform",
+      "notes": "Royal Caribbean",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BKNG",
+      "category": "US_Consumer_Platform",
+      "notes": "Booking Holdings",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CMG",
+      "category": "US_Consumer_Platform",
+      "notes": "Chipotle Mexican Grill",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "WMT",
+      "category": "US_Consumer_Platform",
+      "notes": "Walmart",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "DECK",
+      "category": "US_Consumer_Platform",
+      "notes": "Deckers Outdoor",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ONON",
+      "category": "US_Consumer_Platform",
+      "notes": "On Holding",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "ISRG",
+      "category": "US_Healthcare_Biotech",
+      "notes": "Intuitive Surgical",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BSX",
+      "category": "US_Healthcare_Biotech",
+      "notes": "Boston Scientific",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "VRTX",
+      "category": "US_Healthcare_Biotech",
+      "notes": "Vertex Pharmaceuticals",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NVO",
+      "category": "US_Healthcare_Biotech",
+      "notes": "Novo Nordisk US ADR",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "HIMS",
+      "category": "US_Healthcare_Biotech",
+      "notes": "Hims & Hers Health",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "UNH",
+      "category": "US_Healthcare_Biotech",
+      "notes": "UnitedHealth Group",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SYK",
+      "category": "US_Healthcare_Biotech",
+      "notes": "Stryker",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CCJ",
+      "category": "US_Commodities_Energy",
+      "notes": "Cameco \u2014 uranium",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "FCX",
+      "category": "US_Commodities_Energy",
+      "notes": "Freeport-McMoRan \u2014 copper",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "NEM",
+      "category": "US_Commodities_Energy",
+      "notes": "Newmont \u2014 gold",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "AEM",
+      "category": "US_Commodities_Energy",
+      "notes": "Agnico Eagle Mines \u2014 gold",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "XOM",
+      "category": "US_Commodities_Energy",
+      "notes": "Exxon Mobil",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "CVX",
+      "category": "US_Commodities_Energy",
+      "notes": "Chevron",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "EQT",
+      "category": "US_Commodities_Energy",
+      "notes": "EQT Corp \u2014 natural gas",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "TRGP",
+      "category": "US_Commodities_Energy",
+      "notes": "Targa Resources",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "SE",
+      "category": "US_Global_ADRs",
+      "notes": "Sea Limited",
+      "observed_on_jdb_feed": false
+    },
+    {
+      "symbol": "BABA",
+      "category": "US_Global_ADRs",
+      "notes": "Alibaba ADR",
+      "observed_on_jdb_feed": false
+    }
+  ]
+}

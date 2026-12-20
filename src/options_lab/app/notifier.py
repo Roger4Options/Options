@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
+
+
+def _sanitize_notification_text(text: str, max_len: int) -> str:
+    """Strip ASCII control characters and collapse whitespace before passing to OS notification tools."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    return cleaned[:max_len]
+
+
+def _is_safe_https_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url.strip())
+    return parsed.scheme == "https" and bool(parsed.netloc)
 
 
 @dataclasses.dataclass
@@ -83,6 +97,8 @@ class AlertNotifier:
             return False
 
     def _send_discord(self, title: str, message: str, severity: str) -> bool:
+        if not _is_safe_https_url(self.cfg.discord_webhook_url):
+            return False
         color = 0x22C55E if severity == "ACTION" else (0xF59E0B if severity == "WARN" else 0x3B82F6)
         body = json.dumps({"embeds": [{"title": title, "description": message, "color": color}]}).encode("utf-8")
         req = urllib.request.Request(
@@ -108,8 +124,8 @@ class AlertNotifier:
     def _send_macos_notification(self, title: str, message: str) -> bool:
         if not shutil.which("osascript"):
             return False
-        safe_title = title.replace('"', '\\"')[:64]
-        safe_msg = message.replace('"', '\\"')[:200]
+        safe_title = _sanitize_notification_text(title, 64).replace("\\", "\\\\").replace('"', '\\"')
+        safe_msg = _sanitize_notification_text(message, 200).replace("\\", "\\\\").replace('"', '\\"')
         script = f'display notification "{safe_msg}" with title "{safe_title}"'
         try:
             subprocess.Popen(
@@ -126,7 +142,7 @@ class AlertNotifier:
             return False
         try:
             subprocess.Popen(
-                ["notify-send", title[:64], message[:200]],
+                ["notify-send", "--", _sanitize_notification_text(title, 64), _sanitize_notification_text(message, 200)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -135,8 +151,8 @@ class AlertNotifier:
             return False
 
     def _send_windows_balloon(self, title: str, message: str) -> bool:
-        safe_title = title.replace("'", "''")[:64]
-        safe_msg = message.replace("'", "''")[:200]
+        safe_title = _sanitize_notification_text(title, 64).replace("'", "''")
+        safe_msg = _sanitize_notification_text(message, 200).replace("'", "''")
         ps = (
             "Add-Type -AssemblyName System.Windows.Forms; "
             "$n = New-Object System.Windows.Forms.NotifyIcon; "
@@ -145,9 +161,10 @@ class AlertNotifier:
             f"$n.ShowBalloonTip(6000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info); "
             "Start-Sleep -Seconds 2; $n.Dispose()"
         )
+        encoded_ps = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
         try:
             subprocess.Popen(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded_ps],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

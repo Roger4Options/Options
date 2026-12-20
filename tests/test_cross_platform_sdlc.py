@@ -60,6 +60,89 @@ class TestCrossPlatformSDLC(unittest.TestCase):
                 self.assertTrue(res.get("desktop"))
                 self.assertEqual(popen.call_count, 1)
 
+    def test_pass1_and_pass2_audit_regression_fixes(self) -> None:
+        import datetime as dt
+        import json
+        import tempfile
+        from options_lab.app.db import SignalDB
+        from options_lab.app.journal import compute_directional_exposure
+        from options_lab.app.market_feed import LiveQuote
+        from options_lab.app.scheduler import maybe_run_scheduled_jobs
+        from options_lab.app.signal_engine import evaluate_fast_tick
+        from options_lab.app.visualizer import build_position_chart_payload
+        from options_lab.app.web import SignalAppController
+        from options_lab.portfolio.positions import add_position, load_positions, summarize_open_positions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            pfile = tmp_p / "positions.json"
+            db_path = tmp_p / "signals.db"
+
+            # Bug #1: Long JDB open position preserves matched setup_type (C3_BB_BULL_LONG) instead of overwriting!
+            pos_long = add_position(
+                pfile, sleeve="jdb", symbol="FXI", category="Intl_EM", instrument="option_spread",
+                direction="long", qty=1, buying_power_usd=500.0, risk_usd=500.0,
+                entry_price=31.0, stop_price=29.5, target_price=50.0, entry_date="2026-12-10",
+            )
+            with mock.patch("options_lab.app.visualizer.load_or_fetch_yahoo_bars", return_value=[]):
+                ch = build_position_chart_payload(
+                    pos_long, tmp_p, live_price=32.0,
+                    matched_signal={"setup_type": "C3_BB_BULL_LONG", "timeframe": "M", "payload": {}},
+                )
+            self.assertEqual(ch["setup_type"], "C3_BB_BULL_LONG")
+            self.assertTrue(ch["overlays"]["show_bb"])
+
+            # Bug #2: mean_reversion open positions counted in summarize_open_positions & directional exposure (GLD excluded from equity beta)
+            add_position(
+                pfile, sleeve="mean_reversion", symbol="SPY", category="CME_Micro_MR", instrument="cme_micro_future",
+                direction="long", qty=1, buying_power_usd=1350.0, risk_usd=525.0,
+                entry_price=580.0, stop_price=565.0, k1_price=590.0, target_price=590.0, entry_date="2026-12-01",
+            )
+            add_position(
+                pfile, sleeve="mean_reversion", symbol="GLD", category="CME_Micro_MR", instrument="cme_micro_future",
+                direction="long", qty=1, buying_power_usd=1100.0, risk_usd=400.0,
+                entry_price=330.0, stop_price=318.0, target_price=340.0, entry_date="2026-12-15",
+            )
+            loaded = load_positions(pfile)
+            summ = summarize_open_positions(loaded, tf_sleeve_usd=3000.0, tf_target_bp_usd=1000.0, jdb_max_open_risk_usd=1700.0)
+            self.assertEqual(summ["mr_open_count"], 2)
+            self.assertEqual(summ["mr_used_risk_usd"], 925.0)
+            exp = compute_directional_exposure(loaded, jdb_capital=17_000.0)
+            # Equity long = FXI ($500) + SPY ($525) = $1,025; GLD ($400) goes to uncorrelated!
+            self.assertEqual(exp["equity_long_risk_usd"], 1025.0)
+            self.assertEqual(exp["uncorrelated_risk_usd"], 400.0)
+
+            # Bug #3: MR open position emits EXIT_TIME (>= 7 trading days) and NEVER bogus HANDOFF_K1!
+            db = SignalDB(db_path)
+            now_t = dt.datetime(2026, 12, 18, 16, 0, tzinfo=dt.timezone.utc)
+            quotes = {
+                "SPY": LiveQuote("SPY", 591.0, 592.0, 580.0, 585.0, 1.0, "REGULAR", now_t.isoformat()),
+                "GLD": LiveQuote("GLD", 332.0, 333.0, 330.0, 331.0, 0.3, "REGULAR", now_t.isoformat()),
+            }
+            evaluate_fast_tick(db, "small_20k", quotes, pfile, now_utc=now_t)
+            ev_types = [a["event_type"] for a in db.list_alerts(limit=20)]
+            self.assertIn("EXIT_TIME", ev_types)
+            self.assertIn("TARGET_HIT", ev_types)
+            self.assertNotIn("HANDOFF_K1", ev_types)
+
+            # Bug #4: Mon-Thu >= 16:15 ET auto-syncs daily MR sleeve
+            ctrl = SignalAppController(ROOT, db_path=db_path, positions_path=pfile)
+            ctrl.db.set_meta("capital_summary_json", json.dumps({"enable_mean_reversion": True}))
+            with mock.patch.object(ctrl, "sync_now", return_value={"ok": True}) as m_sync:
+                # Tuesday 2026-12-15 16:20 ET = 21:20 UTC
+                tue_close = dt.datetime(2026, 12, 15, 21, 20, tzinfo=dt.timezone.utc)
+                sched_res = maybe_run_scheduled_jobs(ctrl, now_utc=tue_close)
+                self.assertIn("ran_daily_mr_sync", sched_res["actions"])
+                self.assertEqual(m_sync.call_count, 1)
+
+            # Bug #9: Custom profile_override persists across SignalAppController restart
+            ctrl.db.set_meta("profile_override_json", json.dumps({"name": "custom_barbell_25k_both", "account": 25000.0}))
+            ctrl.db.set_meta("active_profile", "custom_barbell_25k_both")
+            ctrl2 = SignalAppController(ROOT, db_path=db_path, positions_path=pfile)
+            self.assertEqual(ctrl2.active_profile, "custom_barbell_25k_both")
+            self.assertIsNotNone(ctrl2.profile_override)
+            self.assertEqual(ctrl2.profile_override["account"], 25000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

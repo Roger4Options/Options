@@ -1,0 +1,662 @@
+"""
+Global Multi-Strategy Opportunity Discovery Engine.
+
+Expands Options Lab beyond a static 50-ticker list into a general global opportunity finder:
+  1. Multi-Universe Packs (`jdb_50`, `eu_uk_leaders`, `us_growth_leaders`, `global_all`)
+  2. Live Yahoo Finance Search ("Rolls Royce" -> RR.L / RYCEY) & Predefined Global Screeners
+  3. Three-Lens Multi-Strategy Evaluation on ANY ticker in the world:
+       - Secular Breakout / Turnaround & Pullback Detector ("Rolls-Royce" multi-year compounders)
+       - JDB Higher-Timeframe (Weekly & Monthly C1-C4 / C2 50%-61.8% Golden Pocket)
+       - Connors RSI(2) + IBS Daily Mean-Reversion (bull-market dip overlay)
+  4. Exchange/Currency Intelligence (handles LSE GBp pence -> GBP, XETRA/Euronext EUR, CHF, etc.)
+  5. Persistent User Custom Watchlist (`data/custom_tickers.json`, auto-merged into Slow Clock syncs)
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import datetime as dt
+import json
+import os
+import re
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+
+from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
+from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
+from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
+from options_lab.strategies.jdb.backtest import compute_ema, compute_rsi
+from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
+
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^-]{1,18}$")
+
+UNIVERSE_PACKS: dict[str, tuple[str, str]] = {
+    "global_all": ("config/watchlists/global_all.json", "Global All (~193 US + EU/UK Leaders)"),
+    "eu_uk_leaders": ("config/watchlists/eu_uk_leaders.json", "EU & UK Leaders (~60: RR.L, RHM.DE, ENR.DE, ASML.AS)"),
+    "us_growth_leaders": ("config/watchlists/us_growth_leaders.json", "US Growth & Breakout Leaders (~85: GEV, VST, VRT, APP)"),
+    "jdb_50": ("config/watchlists/jdb_50.json", "Core JDB 50 Watchlist"),
+}
+
+DEFAULT_YAHOO_SCREENERS: tuple[str, ...] = (
+    "growth_technology_stocks",
+    "undervalued_growth_stocks",
+    "day_gainers",
+    "most_actives",
+)
+
+_EXCHANGE_MAP: dict[str, dict[str, Any]] = {
+    ".L": {"exchange": "LSE (London)", "quote_ccy": "GBp", "display_ccy": "GBP", "price_divisor": 100.0, "is_us": False},
+    ".DE": {"exchange": "XETRA (Germany)", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
+    ".PA": {"exchange": "Euronext Paris", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
+    ".AS": {"exchange": "Euronext Amsterdam", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
+    ".MI": {"exchange": "Borsa Italiana", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
+    ".MC": {"exchange": "BME Madrid", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
+    ".SW": {"exchange": "SIX Swiss", "quote_ccy": "CHF", "display_ccy": "CHF", "price_divisor": 1.0, "is_us": False},
+    ".CO": {"exchange": "Nasdaq Copenhagen", "quote_ccy": "DKK", "display_ccy": "DKK", "price_divisor": 1.0, "is_us": False},
+    ".ST": {"exchange": "Nasdaq Stockholm", "quote_ccy": "SEK", "display_ccy": "SEK", "price_divisor": 1.0, "is_us": False},
+    ".OL": {"exchange": "Oslo Bors", "quote_ccy": "NOK", "display_ccy": "NOK", "price_divisor": 1.0, "is_us": False},
+    ".TO": {"exchange": "TSX (Toronto)", "quote_ccy": "CAD", "display_ccy": "CAD", "price_divisor": 1.0, "is_us": False},
+    ".HK": {"exchange": "HKEX", "quote_ccy": "HKD", "display_ccy": "HKD", "price_divisor": 1.0, "is_us": False},
+    ".T": {"exchange": "TSE (Tokyo)", "quote_ccy": "JPY", "display_ccy": "JPY", "price_divisor": 1.0, "is_us": False},
+}
+
+
+def validate_symbol(symbol: str) -> str:
+    s = str(symbol or "").strip().upper()
+    if not _SAFE_SYMBOL_RE.match(s):
+        raise ValueError(f"Invalid ticker symbol: '{symbol}'")
+    return s
+
+
+def infer_exchange_and_currency(symbol: str) -> dict[str, Any]:
+    """Infer exchange, quote currency (including LSE GBp pence -> GBP), and preferred EU execution vehicle."""
+    s = symbol.strip().upper()
+    for suffix, info in _EXCHANGE_MAP.items():
+        if s.endswith(suffix):
+            return {**info, "linear_shares_preferred": True}
+    return {
+        "exchange": "US (NYSE/NASDAQ)",
+        "quote_ccy": "USD",
+        "display_ccy": "USD",
+        "price_divisor": 1.0,
+        "is_us": True,
+        "linear_shares_preferred": False,
+    }
+
+
+def list_universe_packs(root_dir: Path) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for key, (rel_path, label) in UNIVERSE_PACKS.items():
+        p = root_dir / rel_path
+        cnt = 0
+        if p.exists():
+            try:
+                syms, _ = load_watchlist_metadata(p)
+                cnt = len(syms)
+            except Exception:
+                cnt = 0
+        out.append({"id": key, "label": label, "path": rel_path, "count": cnt, "exists": p.exists()})
+    return out
+
+
+# ---------------------------------------------------------------------------
+# User Custom Watchlist Persistence (data/custom_tickers.json)
+# ---------------------------------------------------------------------------
+
+
+def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        items = raw.get("tickers", raw) if isinstance(raw, dict) else raw
+        out: list[dict[str, Any]] = []
+        for row in items:
+            if isinstance(row, dict) and row.get("symbol"):
+                out.append(
+                    {
+                        "symbol": str(row["symbol"]).strip().upper(),
+                        "category": str(row.get("category", "Custom_Discovery")).strip() or "Custom_Discovery",
+                        "notes": str(row.get("notes", ""))[:200],
+                        "added_at": str(row.get("added_at", "")),
+                    }
+                )
+        return out
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _save_custom_tickers(path: Path, tickers: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "tickers": tickers,
+    }
+    raw = json.dumps(payload, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".custom_wl_", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(raw)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def add_custom_ticker(path: Path, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[dict[str, Any]]:
+    sym = validate_symbol(symbol)
+    items = load_custom_tickers(path)
+    items = [x for x in items if x["symbol"] != sym]
+    items.append(
+        {
+            "symbol": sym,
+            "category": str(category or "Custom_Discovery").strip()[:48],
+            "notes": str(notes or "").strip()[:200],
+            "added_at": dt.date.today().isoformat(),
+        }
+    )
+    _save_custom_tickers(path, items)
+    return items
+
+
+def remove_custom_ticker(path: Path, symbol: str) -> list[dict[str, Any]]:
+    sym = validate_symbol(symbol)
+    items = [x for x in load_custom_tickers(path) if x["symbol"] != sym]
+    _save_custom_tickers(path, items)
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Live Yahoo Finance Search & Global Predefined Screeners (Zero-Dependency)
+# ---------------------------------------------------------------------------
+
+
+def search_yahoo_tickers(query: str, max_results: int = 10, timeout: float = 8.0) -> list[dict[str, Any]]:
+    """Resolve company names or tickers globally (e.g. 'Rolls Royce' -> RR.L, RYCEY) via Yahoo Finance Search API."""
+    q = re.sub(r"[\x00-\x1f\x7f]+", " ", str(query or "")).strip()[:64]
+    if not q:
+        return []
+    url = (
+        "https://query1.finance.yahoo.com/v1/finance/search"
+        f"?q={urllib.parse.quote(q)}&quotesCount={max(1, min(20, max_results))}&newsCount=0&enableFuzzyQuery=true"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLab/2.0)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return []
+
+    out: list[dict[str, Any]] = []
+    for item in payload.get("quotes", []):
+        sym = str(item.get("symbol", "")).strip().upper()
+        qtype = str(item.get("quoteType", "")).upper()
+        if not sym or not _SAFE_SYMBOL_RE.match(sym) or qtype not in ("EQUITY", "ETF", "INDEX", "FUTURE"):
+            continue
+        meta = infer_exchange_and_currency(sym)
+        out.append(
+            {
+                "symbol": sym,
+                "name": str(item.get("shortname") or item.get("longname") or sym),
+                "quote_type": qtype,
+                "exchange": str(item.get("exchDisp") or meta["exchange"]),
+                "currency": meta["display_ccy"],
+                "sector": str(item.get("sectorDisp") or item.get("sector") or ""),
+            }
+        )
+    return out[:max_results]
+
+
+def fetch_yahoo_screener_symbols(
+    screener_ids: tuple[str, ...] = DEFAULT_YAHOO_SCREENERS,
+    count_per_screener: int = 20,
+    min_price: float = 5.0,
+    min_market_cap_usd: float = 1_000_000_000.0,
+    timeout: float = 8.0,
+) -> list[dict[str, str]]:
+    """Fetch live liquid momentum/growth equity candidates from Yahoo's public predefined screeners."""
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+    for scr_id in screener_ids:
+        url = (
+            "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved"
+            f"?formatted=false&scrIds={urllib.parse.quote(scr_id)}&count={max(5, min(50, count_per_screener))}"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLab/2.0)"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            quotes = payload.get("finance", {}).get("result", [{}])[0].get("quotes", [])
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, IndexError, KeyError):
+            continue
+        for q in quotes:
+            sym = str(q.get("symbol", "")).strip().upper()
+            if not sym or sym in seen or not _SAFE_SYMBOL_RE.match(sym):
+                continue
+            px = float(q.get("regularMarketPrice") or 0.0)
+            mcap = float(q.get("marketCap") or 0.0)
+            vol = float(q.get("averageDailyVolume3Month") or q.get("regularMarketVolume") or 0.0)
+            # Quality filter: reject penny stocks and illiquid microcaps
+            if px < min_price or (mcap > 0 and mcap < min_market_cap_usd) or vol < 250_000:
+                continue
+            seen.add(sym)
+            out.append(
+                {
+                    "symbol": sym,
+                    "category": f"Screener_{scr_id}",
+                    "notes": f"{q.get('shortName', sym)} (Live Yahoo {scr_id})",
+                }
+            )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Secular Compounder / Turnaround ("Rolls-Royce") Detector + Unified Analyzer
+# ---------------------------------------------------------------------------
+
+
+def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
+    """
+    Detect multi-year secular compounders & turnarounds (e.g. Rolls-Royce RR.L, Rheinmetall RHM.DE, GE Vernova):
+      - SECULAR_BREAKOUT_LONG    : Fresh 52w/multi-year breakout above rising W-EMA20 > W-EMA50 > W-SMA200
+      - SECULAR_PULLBACK_LONG    : Strong secular winner (+30% YoY) pulling back to rising W-EMA20 / W-EMA50 support
+      - TURNAROUND_RECLAIM_LONG  : Early Stage-2 turnaround reclaiming W-SMA200 after trading below it
+      - PARABOLIC_EXTENDED_WATCH : Extreme extension (>= 1.75x W-SMA200) -> watch for future JDB C2 short setup
+    """
+    n = len(weekly_bars)
+    if n < 30:
+        return {"status": "INSUFFICIENT_DATA", "score": 0, "summary": "Fewer than 30 weekly bars"}
+
+    closes = [b.close for b in weekly_bars]
+    ema20 = compute_ema(closes, 20)
+    ema50 = compute_ema(closes, 50)
+    sma200 = compute_sma(closes, 200)
+    atr14 = compute_atr(weekly_bars, 14)
+
+    last = weekly_bars[-1]
+    c = last.close
+    e20 = ema20[-1]
+    e50 = ema50[-1]
+    s200 = sma200[-1]
+    e20_prev = ema20[-5] if n >= 25 else None
+    e50_prev = ema50[-5] if n >= 55 else None
+    w_atr = atr14[-1] or (c * 0.04)
+
+    win_52 = weekly_bars[max(0, n - 52) :]
+    high_52w = max(b.high for b in win_52)
+    low_52w = min(b.low for b in win_52)
+    dist_52w_pct = round(((c / high_52w) - 1.0) * 100.0, 1) if high_52w > 0 else 0.0
+    ret_1y_pct = round(((c / closes[max(0, n - 53)]) - 1.0) * 100.0, 1) if n >= 53 else round(((c / closes[0]) - 1.0) * 100.0, 1)
+    ret_6m_pct = round(((c / closes[max(0, n - 27)]) - 1.0) * 100.0, 1) if n >= 27 else ret_1y_pct
+    ext_ma200 = round(c / s200, 2) if (s200 is not None and s200 > 0) else None
+
+    rising_20 = (e20 is not None and e20_prev is not None and e20 > e20_prev)
+    rising_50 = (e50 is not None and e50_prev is not None and e50 > e50_prev)
+    above_200 = (s200 is None) or (c > s200)
+    bull_stack = above_200 and (e20 is not None) and (e50 is not None) and (c > e50) and (e20 >= e50)
+
+    # Check if stock traded below W-SMA200 in the prior 26 weeks (Stage-2 turnaround reclaim)
+    was_below_200 = False
+    if s200 is not None and n >= 205:
+        for k in range(max(200, n - 27), n - 1):
+            if sma200[k] is not None and closes[k] < sma200[k]:
+                was_below_200 = True
+                break
+
+    status = "NEUTRAL"
+    score = 0
+    raw_stop = max((e50 * 0.97 if (e50 is not None and e50 < c) else c * 0.88), c - 2.5 * w_atr)
+    stop_px = round(min(c * 0.95, raw_stop), 2)
+    target_px = round(c + 3.0 * max(c - stop_px, c * 0.04), 2)
+    summary = "No secular breakout/pullback trigger"
+
+    if bull_stack and rising_20 and rising_50 and dist_52w_pct >= -3.5 and (ret_1y_pct >= 25.0 or ret_6m_pct >= 20.0):
+        status = "SECULAR_BREAKOUT_LONG"
+        stop_px = round(min(c * 0.94, max(e20 * 0.97, e50 * 0.98)), 2)
+        target_px = round(c + 3.0 * max(c - stop_px, c * 0.05), 2)
+        score = min(96, int(74 + min(15, max(0, ret_1y_pct / 5.0)) + (6 if ext_ma200 and ext_ma200 < 1.8 else 0)))
+        summary = (
+            f"Secular 52w Breakout ({dist_52w_pct:+.1f}% from 52wH, 1Y {ret_1y_pct:+.1f}%) "
+            f"above rising W-EMA20 ({e20:.2f}) > W-EMA50 ({e50:.2f})"
+        )
+    elif bull_stack and rising_50 and ret_1y_pct >= 30.0 and -18.0 <= dist_52w_pct <= -3.5:
+        near_20 = e20 is not None and abs(last.low - e20) / e20 <= 0.035 and c >= e20 * 0.97
+        near_50 = e50 is not None and abs(last.low - e50) / e50 <= 0.04 and c >= e50 * 0.97
+        if near_20 or near_50:
+            status = "SECULAR_PULLBACK_LONG"
+            anchor_ma = e20 if near_20 else e50
+            anchor_lbl = "W-EMA20" if near_20 else "W-EMA50"
+            stop_px = round((e50 * 0.96) if near_20 else (e50 * 0.94), 2)
+            target_px = round(max(high_52w, c + 3.0 * max(c - stop_px, c * 0.04)), 2)
+            score = min(94, int(72 + min(16, ret_1y_pct / 5.0)))
+            summary = (
+                f"Secular Leader Pullback to {anchor_lbl} ({anchor_ma:.2f}) | "
+                f"1Y {ret_1y_pct:+.1f}%, {dist_52w_pct:+.1f}% off 52wH"
+            )
+    elif s200 is not None and was_below_200 and c > s200 and (e20 is not None and c > e20) and c <= s200 * 1.18:
+        status = "TURNAROUND_RECLAIM_LONG"
+        stop_px = round(s200 * 0.95, 2)
+        target_px = round(c + 3.5 * max(c - stop_px, c * 0.05), 2)
+        score = 78
+        summary = f"Stage-2 Turnaround: Reclaimed W-SMA200 ({s200:.2f}) with rising W-EMA20 ({e20:.2f})"
+    elif ext_ma200 is not None and ext_ma200 >= 1.75:
+        status = "PARABOLIC_EXTENDED_WATCH"
+        score = 52
+        summary = f"Parabolic Extension ({ext_ma200:.2f}x W-SMA200, 1Y {ret_1y_pct:+.1f}%) — trail stops / watch for JDB C2 breakdown"
+
+    return {
+        "status": status,
+        "score": score,
+        "ret_1y_pct": ret_1y_pct,
+        "ret_6m_pct": ret_6m_pct,
+        "high_52w": round(high_52w, 2),
+        "low_52w": round(low_52w, 2),
+        "dist_52w_pct": dist_52w_pct,
+        "w_ema20": round(e20, 2) if e20 is not None else None,
+        "w_ema50": round(e50, 2) if e50 is not None else None,
+        "w_sma200": round(s200, 2) if s200 is not None else None,
+        "ext_ma200": ext_ma200,
+        "stop_price": stop_px,
+        "target_price": target_px,
+        "summary": summary,
+    }
+
+
+def analyze_single_ticker(
+    symbol: str,
+    daily_bars: list[Bar],
+    category: str = "Global",
+    account_size: float = 20_000.0,
+    risk_pct: float = 0.02,
+    notes: str = "",
+) -> dict[str, Any]:
+    """Run all 3 opportunity lenses (Secular Breakout/Pullback, JDB W/M, Connors RSI(2)+IBS) on ANY ticker."""
+    sym = symbol.strip().upper()
+    exch = infer_exchange_and_currency(sym)
+    if len(daily_bars) < 60:
+        raise ValueError(f"Insufficient daily history for {sym} ({len(daily_bars)} bars).")
+
+    weekly = resample_bars(daily_bars, "W", drop_incomplete=False)
+    monthly = resample_bars(daily_bars, "M", drop_incomplete=False)
+    last_d = daily_bars[-1]
+    close_raw = last_d.close
+    div = float(exch["price_divisor"])
+    close_display = close_raw / div
+    risk_1r_usd = round(account_size * risk_pct, 2)
+
+    # Lens 1: Secular Leader / Turnaround ("Rolls-Royce" detector)
+    secular = detect_secular_opportunity(weekly)
+
+    # Lens 2: JDB Weekly & Monthly analysis
+    jdb_acfg = AdvisorConfig(account_size=account_size, risk_per_trade=risk_pct)
+    jdb_hit: Optional[dict[str, Any]] = None
+    jdb_tier = ""
+    if len(weekly) >= 30:
+        try:
+            jdb_rep = run_advisor(
+                {sym: weekly},
+                {sym: monthly} if len(monthly) >= 30 else {},
+                {sym: category},
+                jdb_acfg,
+            )
+            if jdb_rep.get("actionable_now"):
+                jdb_hit = jdb_rep["actionable_now"][0]
+                jdb_tier = f"JDB_TIER1_{jdb_hit.get('timeframe', 'W')}"
+            elif jdb_rep.get("pending_c2_limits"):
+                jdb_hit = jdb_rep["pending_c2_limits"][0]
+                jdb_tier = f"JDB_TIER2_C2_{jdb_hit.get('timeframe', 'W')}"
+            elif jdb_rep.get("possible_setups_now"):
+                jdb_hit = jdb_rep["possible_setups_now"][0]
+                jdb_tier = f"JDB_POSSIBLE_{jdb_hit.get('timeframe', 'W')}"
+        except Exception:
+            jdb_hit = None
+
+    # Lens 3: Daily Connors RSI(2) + IBS pullback
+    closes_d = [b.close for b in daily_bars]
+    rsi2_s = compute_rsi(closes_d, 2)
+    sma200_d = compute_sma(closes_d, 200)
+    sma5_d = compute_sma(closes_d, 5)
+    atr14_d = compute_atr(daily_bars, 14)
+    r2 = round(float(rsi2_s[-1]), 1) if rsi2_s[-1] is not None else 50.0
+    ibs_val = round(compute_ibs(last_d), 3)
+    d_above_200 = (sma200_d[-1] is None) or (close_raw > sma200_d[-1])
+    mr_hit = bool(d_above_200 and r2 < 10.0 and ibs_val < 0.25)
+    mr_appr = bool(d_above_200 and not mr_hit and (r2 < 20.0 or ibs_val < 0.30))
+
+    # Synthesize primary opportunity, badges, and score
+    badges: list[str] = []
+    if secular["status"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG"):
+        badges.append(secular["status"])
+    elif secular["status"] == "PARABOLIC_EXTENDED_WATCH":
+        badges.append("PARABOLIC_WATCH")
+    if jdb_tier:
+        badges.append(jdb_tier)
+    if mr_hit:
+        badges.append("RSI2_IBS_ENTRY")
+    elif mr_appr:
+        badges.append("RSI2_IBS_WATCH")
+
+    primary_type = "MONITOR"
+    direction = "long"
+    score = int(secular["score"])
+    entry_px = round(close_raw, 2)
+    stop_px = float(secular["stop_price"])
+    target_px = float(secular["target_price"])
+    summary = secular["summary"]
+
+    if jdb_hit and jdb_tier.startswith(("JDB_TIER1", "JDB_TIER2")):
+        primary_type = jdb_tier
+        direction = str(jdb_hit.get("direction", "long"))
+        score = max(score, 90 if "TIER1" in jdb_tier else 84)
+        entry_px = float(jdb_hit.get("limit_entry_50") or jdb_hit.get("entry") or close_raw)
+        stop_px = float(jdb_hit.get("stop_70") or jdb_hit.get("stop") or stop_px)
+        target_px = float(jdb_hit.get("target_ma200") or jdb_hit.get("target") or target_px)
+        summary = f"{jdb_tier}: {jdb_hit.get('setup_type') or jdb_hit.get('component')} ({direction.upper()})"
+    elif secular["status"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG"):
+        primary_type = secular["status"]
+        direction = "long"
+    elif mr_hit:
+        primary_type = "RSI2_IBS_ENTRY"
+        direction = "long"
+        score = max(score, 85)
+        atr_v = atr14_d[-1] or (close_raw * 0.015)
+        stop_px = round(close_raw - 3.0 * atr_v, 2)
+        target_px = round(max(last_d.high, sma5_d[-1] or close_raw), 2)
+        summary = f"Daily Connors RSI(2)={r2} + IBS={ibs_val:.2f} oversold dip above SMA200"
+    elif jdb_hit:
+        primary_type = jdb_tier
+        direction = str(jdb_hit.get("direction", "long"))
+        score = max(score, 62)
+        entry_px = float(jdb_hit.get("trigger_level") or close_raw)
+        stop_px = float(jdb_hit.get("stop") or stop_px)
+        target_px = float(jdb_hit.get("target") or target_px)
+        summary = f"{jdb_tier}: {jdb_hit.get('status')} — {jdb_hit.get('what_to_wait_for', '')}"
+
+    # Execution recommendation tailored to exchange & currency
+    risk_per_share_disp = abs(entry_px - stop_px) / div
+    shares_1r = int(risk_1r_usd // risk_per_share_disp) if risk_per_share_disp > 1e-4 else 0
+    notional_1r = round(shares_1r * (entry_px / div), 0)
+    if primary_type == "MONITOR":
+        vehicle = f"EU/UK Linear Shares ({exch['display_ccy']})" if exch["linear_shares_preferred"] else "US Shares / Spread"
+        exec_ticket = (
+            f"MONITOR ONLY ({exch['display_ccy']}) — wait for breakout, W-EMA20 pullback, or JDB trigger"
+            if secular["status"] != "PARABOLIC_EXTENDED_WATCH"
+            else f"PARABOLIC WATCH ({secular['ext_ma200']}x W-SMA200) — trail stop ~{stop_px / div:.2f} {exch['display_ccy']} / watch for JDB C2 breakdown"
+        )
+    elif sym in CME_FUTURES_SPECS:
+        vehicle = f"CME Micro ({CME_FUTURES_SPECS[sym]['micro']}) / US Spread"
+        exec_ticket = f"{direction.upper()} {CME_FUTURES_SPECS[sym]['micro']} or EU Spread | Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}"
+    elif exch["linear_shares_preferred"]:
+        vehicle = f"EU/UK Linear Shares ({exch['display_ccy']})"
+        price_lbl = f"{close_display:.2f} {exch['display_ccy']}" + (f" ({close_raw:.1f} GBp)" if exch["quote_ccy"] == "GBp" else "")
+        exec_ticket = (
+            f"BUY ~{shares_1r} shs {sym} @ {price_lbl} | SL {stop_px / div:.2f} {exch['display_ccy']} "
+            f"(~{notional_1r:,.0f} {exch['display_ccy']} notional, 1R ~{risk_1r_usd:,.0f})"
+            if direction == "long"
+            else f"WATCH SHORT / HEDGE {sym} ({exch['exchange']}) | Level {entry_px / div:.2f} {exch['display_ccy']}"
+        )
+    else:
+        vehicle = "US Shares / Vertical Spread"
+        exec_ticket = (
+            f"{direction.upper()} ~{shares_1r} shs {sym} (or 180-DTE Vertical Spread) | "
+            f"Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}"
+        )
+
+    return {
+        "symbol": sym,
+        "category": category,
+        "notes": notes,
+        "exchange": exch["exchange"],
+        "quote_ccy": exch["quote_ccy"],
+        "display_ccy": exch["display_ccy"],
+        "as_of": last_d.date.isoformat(),
+        "close": round(close_raw, 2),
+        "close_display": round(close_display, 2),
+        "score": score,
+        "primary_opportunity": primary_type,
+        "direction": direction,
+        "badges": badges,
+        "entry_price": round(entry_px, 2),
+        "stop_price": round(stop_px, 2),
+        "target_price": round(target_px, 2),
+        "ret_1y_pct": secular["ret_1y_pct"],
+        "ret_6m_pct": secular["ret_6m_pct"],
+        "dist_52w_pct": secular["dist_52w_pct"],
+        "ext_ma200": secular["ext_ma200"],
+        "rsi2": r2,
+        "ibs": ibs_val,
+        "above_daily_sma200": d_above_200,
+        "vehicle": vehicle,
+        "shares_1r": shares_1r,
+        "execution_ticket": exec_ticket,
+        "summary": summary,
+    }
+
+
+def run_global_discovery(
+    root_dir: Path,
+    universe_id: str = "global_all",
+    extra_symbols: Optional[list[str]] = None,
+    include_live_screener: bool = False,
+    account_size: float = 20_000.0,
+    risk_pct: float = 0.02,
+    refresh_cache: bool = False,
+    max_workers: int = 8,
+    max_results: int = 40,
+) -> dict[str, Any]:
+    """Scan a global universe pack + user custom tickers + optional live Yahoo screener for top opportunities."""
+    cache_dir = root_dir / "data" / "cache"
+    custom_path = root_dir / "data" / "custom_tickers.json"
+    candidates: dict[str, dict[str, str]] = {}
+
+    if universe_id in UNIVERSE_PACKS:
+        wl_path = root_dir / UNIVERSE_PACKS[universe_id][0]
+        if wl_path.exists():
+            raw = json.loads(wl_path.read_text(encoding="utf-8"))
+            for row in raw.get("tickers", []):
+                sym = str(row["symbol"]).strip().upper()
+                candidates[sym] = {"category": str(row.get("category", "Global")), "notes": str(row.get("notes", ""))}
+
+    for c_row in load_custom_tickers(custom_path):
+        candidates.setdefault(c_row["symbol"], {"category": c_row["category"], "notes": c_row["notes"]})
+
+    for es in (extra_symbols or []):
+        try:
+            sym = validate_symbol(es)
+            candidates.setdefault(sym, {"category": "AdHoc_Scan", "notes": "On-demand scan"})
+        except ValueError:
+            continue
+
+    screener_added = 0
+    if include_live_screener:
+        for s_row in fetch_yahoo_screener_symbols():
+            if s_row["symbol"] not in candidates:
+                candidates[s_row["symbol"]] = {"category": s_row["category"], "notes": s_row["notes"]}
+                screener_added += 1
+
+    results: list[dict[str, Any]] = []
+    errors: dict[str, str] = {}
+
+    def _scan_one(sym: str, meta: dict[str, str]) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
+        try:
+            bars = load_or_fetch_yahoo_bars(
+                sym, years=15, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=20.0
+            )
+            if len(bars) < 60:
+                return sym, None, f"too few bars ({len(bars)})"
+            item = analyze_single_ticker(
+                sym,
+                bars,
+                category=meta["category"],
+                account_size=account_size,
+                risk_pct=risk_pct,
+                notes=meta["notes"],
+            )
+            return sym, item, None
+        except Exception as exc:
+            return sym, None, str(exc)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(12, max_workers))) as pool:
+        futs = [pool.submit(_scan_one, sym, meta) for sym, meta in candidates.items()]
+        for fut in concurrent.futures.as_completed(futs):
+            sym, item, err = fut.result()
+            if item is not None:
+                results.append(item)
+            elif err:
+                errors[sym] = err
+
+    results.sort(key=lambda r: (-r["score"], -r["ret_1y_pct"], r["symbol"]))
+    actionable = [r for r in results if r["primary_opportunity"] != "MONITOR"]
+    secular_leaders = [r for r in results if r["primary_opportunity"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG")]
+    jdb_setups = [r for r in results if any(b.startswith("JDB_") for b in r["badges"])]
+    mr_setups = [r for r in results if "RSI2_IBS_ENTRY" in r["badges"]]
+
+    return {
+        "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "universe": universe_id,
+        "account_size": account_size,
+        "scanned_count": len(results),
+        "total_candidates": len(candidates),
+        "screener_added": screener_added,
+        "error_count": len(errors),
+        "counts": {
+            "opportunities": len(actionable),
+            "secular_leaders": len(secular_leaders),
+            "jdb_setups": len(jdb_setups),
+            "rsi2_ibs_entries": len(mr_setups),
+        },
+        "opportunities": (actionable if actionable else results)[:max_results],
+        "all_results_count": len(results),
+    }
+
+
+def render_discovery_markdown(rep: dict[str, Any]) -> str:
+    """Render clean Markdown Global Discovery Action Plan."""
+    cnt = rep["counts"]
+    lines = [
+        f"# Global Multi-Strategy Opportunity Discovery (`{rep['universe']}`)",
+        "",
+        f"*Generated: `{rep['generated_at']}` | Account: **`${rep['account_size']:,.0f}`** | Scanned: **`{rep['scanned_count']}/{rep['total_candidates']}`** tickers (`+{rep['screener_added']}` from live Yahoo screener)*",
+        "",
+        f"> **Summary:** `{cnt['opportunities']}` actionable opportunities · `{cnt['secular_leaders']}` Secular Leaders/Turnarounds · `{cnt['jdb_setups']}` JDB setups · `{cnt['rsi2_ibs_entries']}` Daily `RSI(2)+IBS` entries.",
+        "",
+        "| Score | Ticker | Exchange | Primary Setup | Price | 1Y Ret | vs 52wH | `RSI(2)` | Execution Proposal |",
+        "| :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
+    ]
+    for r in rep.get("opportunities", []):
+        px_str = f"`{r['close_display']:.2f} {r['display_ccy']}`"
+        lines.append(
+            f"| **{r['score']}** | **{r['symbol']}** (`{r['category']}`) | {r['exchange']} | "
+            f"**`{r['primary_opportunity']}`** | {px_str} | `{r['ret_1y_pct']:+.1f}%` | `{r['dist_52w_pct']:+.1f}%` | "
+            f"`{r['rsi2']}` | {r['execution_ticket']} |"
+        )
+    lines.append("")
+    return "\n".join(lines)

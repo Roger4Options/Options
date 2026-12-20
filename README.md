@@ -15,23 +15,44 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 
 ## Table of Contents
 
-1. [Strategy Comparison & Validated Highlights](#1-strategy-comparison--validated-highlights)
+1. [Complete Functionality Summary with Examples](#1-complete-functionality-summary-with-examples)
+2. [Strategy Comparison & Validated Highlights](#2-strategy-comparison--validated-highlights)
    - [JDB Signal Tiers Explained (Tier 1 vs. Tier 2 vs. Possible Setups & Monthly Priority)](#jdb-signal-tiers-explained-tier-1-vs-tier-2-vs-possible-setups--monthly-priority)
    - [Connors `RSI(2) + IBS` Mean-Reversion Explained (Sleeve 3 — Web App & CLI)](#connors-rsi2--ibs-mean-reversion-explained-sleeve-3--web-app--cli)
    - [VIX Panic Curl Explained (Standalone CLI — High-IV Handover)](#vix-panic-curl-explained-standalone-cli--high-iv-handover)
-2. [JDB Execution Instrument Modes (`options` / `mes` / `both` / `jdb_original`)](#2-jdb-execution-instrument-modes)
-3. [Level 1 Signal-to-Entry Web App & Live Watcher](#3-level-1-signal-to-entry-web-app--live-watcher)
-4. [Account Profiles (`config/profiles.json`)](#4-account-profiles-configprofilesjson)
-5. [Live Open-Position Ledger (`data/positions.json`)](#5-live-open-position-ledger-datapositionjson)
-6. [Complete CLI Reference (`run.py`)](#6-complete-cli-reference-runpy)
-7. [Weekly Operating Workflow (EU Trader)](#7-weekly-operating-workflow-eu-trader)
-8. [Repository Structure](#8-repository-structure)
-9. [Documentation Index](#9-documentation-index)
-10. [Requirements, Testing & Caveats](#10-requirements-testing--caveats)
+3. [JDB Execution Instrument Modes (`auto` / `options` / `mes` / `emini` / `both` / `jdb_original`)](#3-jdb-execution-instrument-modes)
+4. [Level 1 Signal-to-Entry Web App & Live Watcher](#4-level-1-signal-to-entry-web-app--live-watcher)
+5. [Account Profiles (`config/profiles.json`)](#5-account-profiles-configprofilesjson)
+6. [Live Open-Position Ledger (`data/positions.json`)](#6-live-open-position-ledger-datapositionsjson)
+7. [Complete CLI Reference (`run.py`)](#7-complete-cli-reference-runpy)
+8. [Weekly Operating Workflow (EU Trader)](#8-weekly-operating-workflow-eu-trader)
+9. [Repository Structure](#9-repository-structure)
+10. [Documentation Index](#10-documentation-index)
+11. [Cross-Platform Setup (Windows / macOS / Linux), Poetry & SDLC](#11-cross-platform-setup-windows--macos--linux-poetry--sdlc)
 
 ---
 
-## 1. Strategy Comparison & Validated Highlights
+## 1. Complete Functionality Summary with Examples
+
+Everything Options Lab can do — across global discovery, multi-strategy scanning, visual trade auditing, live risk management, and automation — with copy-pasteable examples:
+
+| # | Functionality | What It Does | Concrete Example (CLI / Web UI) |
+| :-: | :--- | :--- | :--- |
+| **1** | **Global Opportunity Discovery & Secular Breakout Engine** | Scans **`~193` US + EU/UK leaders** (`eu_uk_leaders`, `us_growth_leaders`, `global_all`, `jdb_50`) plus optional **live Yahoo Finance screeners** across **3 lenses** (Secular Breakout / Turnaround & Pullback, JDB `W`/`M`, Daily `RSI(2)+IBS`). Auto-detects exchange/currency, converts LSE pence (`GBp -> GBP`), flags parabolic names instead of chasing, and persists custom tickers in `data/custom_tickers.json`. | `python run.py discover --universe eu_uk_leaders --account 20000` → finds `LONN.SW` (`Score 86`, `SECULAR_BREAKOUT_LONG`, `705.00 CHF`), `TTE.PA` (`Score 80`, `SECULAR_PULLBACK_LONG`, `76.57 EUR`), `AZN.L` (`136.52 GBP`).<br>`python run.py scan --search "Rolls Royce" --add` → resolves `RR.L` (`14.26 GBP` from `1425.8 GBp`), flags `PARABOLIC_WATCH` (`1.93x` W-SMA200), and adds it to your live Radar. |
+| **2** | **Live 5-Tab Signal-to-Entry Web Desk & Two-Clock Watcher** | Runs a local matte-charcoal desk (`http://127.0.0.1:8080`) with **Action Desk**, **Watchlist Radar**, **Positions & Journal**, **Signal Feed**, and **Global Discovery** tabs. Slow Clock syncs Weekly/Monthly & Daily EOD signals; Fast Clock polls live quotes every 5 min during NYSE hours (`ARMED → APPROACHING → ENTRY_SIGNAL → FILLED`, zero duplicate alerts). | `python run.py app --profile small_20k`<br>Or custom without editing profiles:<br>`python run.py app --strategy both --account 20000 --jdb-instrument auto`<br>Inside UI: open **Custom Setup** to pick strategy sleeves, capital, instrument mode, and Watchlist Universe Pack (`jdb_50` / `eu_uk_leaders` / `us_growth_leaders` / `global_all`). |
+| **3** | **Sleeve 1 — TimeFlies Weekly Theta Income** | Generates Thursday 5-leg delta-neutral tickets (`Put Diagonal` + `Call BWB`) on `XSP`, `^RUT`, or `^GSPC` with OCC holiday-safe Friday expirations, `2 DTE` Wed exit, `+10%` TP / `-18%` SL, IV cap (`RVX <= 30%`, `VIX <= 25%`), and **Hard `VRP < 0` Stand-Down Guard**. | `python run.py timeflies --profile small_20k_rut --refresh-cache`<br>*Example output:* `ARMED (IWM/XSP) — IV 24.1% <= 30%, VRP +4.9 pts` → `Combo A: -1x 251P / +1x 250P` + `Combo B: +1x 258C / -2x 260C / +1x 264C` (`BP $994`, `TP +$99`, `SL -$179`, `Exit 2 DTE`). If `VRP < 0`, automatically prints `STAND DOWN — NEG VRP`. |
+| **4** | **Sleeve 2 — JDB Higher-Timeframe Convexity (`W`/`M`)** | Scans for `C1` Dominant-MA breakouts (with **Monthly priority over Weekly**), `C2` `50%–61.8%` Golden Pocket Fib retracement traps (`SL @ 69.44%`, target `MA200`), `C3` Bollinger Band setups, and `C4` RSI divergences with a **`>= 5.0x` live R/R drift gate** and `Max 2/Category` sector cap. | `python run.py plan --profile small_20k --refresh-cache`<br>*Example:* `PLTR` breaks W-EMA20 → arms Tier 2 `C2` trap (`50%–61.8%` Golden Pocket limit entry, `69.44%` SL). Watcher alerts `APPROACHING` within `1.5%` and fires `ENTRY_SIGNAL` only if live bounce still offers `>= 5.0x` R/R. |
+| **5** | **Sleeve 3 — Connors `RSI(2) + IBS` Mean-Reversion** | Daily EOD (`Mon–Thu`) & Weekly bull-regime pullback scanner (`Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25`) sized for 1-leg CME Micro Futures (`MES`/`MYM`/`MGC`/`MNQ`/`M2K`) with `-3.0×ATR(14)` stop and `7d` max time exit. Integrated directly into the Web App (`Sleeve 3`) and CLI. | `python run.py mr --account 20000`<br>*Example:* `SPY > SMA200`, `RSI(2)=6.4`, `IBS=0.14` → `BUY 1x MES` (`SL -3.0×ATR`, `Exit: Close > Prev High or Close > SMA5 or 7d`). In bear markets (`Close < SMA200`), outputs `STAND_DOWN_BEAR`. |
+| **6** | **Standalone Research Scanners (`VIX Panic Curl` & `DDO`)** | Two CLI-only complementary strategies: **VIX Panic Curl** harvests post-panic IV crush (`^VIX >= 25` curling `-5%` off 5d peak → `XSP` put spread / `1x MES` when TimeFlies is OFF); **DataDrivenOptions (`DDO`)** builds `DDO_CPS`, `DDO_BWBF`, and `DDO_1122` weekly index option plans. | `python run.py vix-curl --account 20000` → `reports/vix_curl_action_plan.md`<br>`python run.py ddo --symbol ^GSPC --account 20000` → `reports/ddo_weekly_action_plan.md` |
+| **7** | **Multi-Instrument Auto-Efficiency & Return-on-BP Sizing** | Evaluates `EU Vertical Spreads`, `CME Micros`, `Full E-Minis`, `JDB Original (2/3 Cake + 1/3 Cherry)`, and `EU/UK Linear Shares`, automatically suggesting the **★ Most Efficient Vehicle** and displaying **Max Possible Return (`% on BP`, `$`, `R`, `% Acct`)** + **Simulated Strategy PnL**. | `python run.py jdb --account 20000 --instrument auto`<br>*Example:* On `$20k`, `SPY` suggests `1x MES` if stop `<= 1R` (else `EU Vertical Spread`); on `$200k`, `>= 10` micros auto-upgrades to `1x ES` Full E-Mini; on `LONN.SW`, proposes `BUY ~4 shs @ 705.00 CHF (1R ~400)`. |
+| **8** | **Strategy-Aware Entry & Open-Position SVG Charts + Broker Quote Auditor** | Interactive pure-SVG charts for both **Entry Signals** and **Open Positions** (with vertical `ENTRY <date>` marker): `C2` draws exact **Fibonacci Retracement** (`0%`, `38.2%`, shaded gold **`50–61.8%` Golden Pocket**, `69.44% SL`, `100%`); `C3` draws `BB(20,2)`; `C4` draws `RSI(14)`; `RSI(2)+IBS` draws `SMA200+SMA5+RSI(2)`; TimeFlies draws the 2-DTE **5-Leg Payoff Tent**. Includes an interactive **Spread Narrower** and Bid/Ask `< 5%` half-spread audit. | Web UI: click **Full Chart & Spread Audit** on any signal or **Chart** on any open position row.<br>CLI quote audit: `python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask` |
+| **9** | **Live Position Ledger, Exit Alerts, Risk Guardrails & Tax CSV** | Tracks live trades in `data/positions.json` with live **Unrealized Return (`% on BP`, `$`, `R`)**, **Max Potential `R/R`**, option **DTE countdown**, **Quick 50% TP** alert (`>= +50%` BP reached with `> 50%` DTE left), `EXIT_SL`, `HANDOFF_K1`, `TARGET_HIT`, `EXIT_2DTE`, `EXIT_TIME` (`7d` MR), **Net Beta & `6%` Correlated Equity Cap**, **FOMC/CPI/NFP + Earnings Blackout Guards**, 3-sleeve attribution, realized equity curve SVG, and **EU Tax CSV** export. | `python run.py positions list`<br>`python run.py positions add --sleeve jdb --symbol PLTR --category Tech --instrument option_spread --direction short --qty 1 --bp 500 --risk 500`<br>`python run.py positions close --id JDB-2026-12-20-PLTR --pnl 750`<br>Web UI: 1-click **Mark Filled**, **Close (+50% TP)**, and **Export Tax CSV** (`/api/journal/export.csv`). |
+| **10** | **Automated Digests, Notifications & Cross-Platform Scheduler** | Dispatches Thursday TimeFlies & Friday Post-Close JDB digests automatically while running, plus on-demand push to **Telegram**, **Discord (`https://`)**, **Browser Push**, and native desktop alerts (**Windows** PowerShell Balloon / **macOS** `osascript` / **Linux** `notify-send`). Exports Windows Task Scheduler `.ps1` or Unix `crontab`. | `python run.py digest --profile small_20k --type auto --send`<br>`python run.py watch --profile small_20k --once`<br>`python run.py schedule show --platform auto`<br>`python run.py schedule export-ps1 --profile small_20k --out out/install_tasks.ps1` |
+| **11** | **Zero-Dependency Packaging, Security Hardening & Offline Tests** | Pure Python 3.12 stdlib (`0` third-party runtime packages), Poetry `options-lab` CLI, 3-OS CI matrix (`Windows`/`macOS`/`Linux`), strict `127.0.0.1` binding with `Host` DNS-rebinding & `Origin`/CSRF guards, CSP security headers, path-traversal protection, CSV formula neutralization, and **75 offline tests**. | `poetry install`<br>`poetry run options-lab profiles`<br>`python run.py test` *(runs all 75 unit, integration, security, discovery & E2E tests offline in ~10s)* |
+
+---
+
+## 2. Strategy Comparison & Validated Highlights
 
 | Dimension | Sleeve 1: Simon Black **TimeFlies** | Sleeve 2: **JDB (`@JDB_trading`)** | Sleeve 3: **Connors `RSI(2) + IBS`** |
 | :--- | :--- | :--- | :--- |
@@ -122,7 +143,7 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 
 ---
 
-## 2. JDB Execution Instrument Modes
+## 3. JDB Execution Instrument Modes
 
 Choose your JDB execution vehicle via `--instrument` / `--jdb-instrument` (or inside the Web UI's **Custom Strategy** modal):
 
@@ -146,7 +167,7 @@ Choose your JDB execution vehicle via `--instrument` / `--jdb-instrument` (or in
 
 ---
 
-## 3. Level 1 Signal-to-Entry Web App & Live Watcher
+## 4. Level 1 Signal-to-Entry Web App & Live Watcher
 
 Instead of manually running a static weekly Markdown report and risking missed mid-week `50%` retracement entries, `options_lab.app` runs a **Two-Clock Architecture** backed by SQLite (`data/signals.db`):
 
@@ -167,22 +188,24 @@ Every trade logged in `data/positions.json` is automatically watched on every Fa
 * **`HANDOFF_K1`** — price reached `K1` (close linear Cake, let Cherry options run).
 * **`TARGET_HIT`** — primary structural target (`MA200` / band expansion) reached.
 * **`EXIT_2DTE`** — TimeFlies `2 DTE` hard gamma exit date reached (holiday-adjusted to an open U.S. trading day).
+* **`EXIT_TIME`** — Connors `RSI(2)+IBS` `7`-trading-day max hold reached (or daily `Close > Prev High` / `Close > SMA(5)` / `RSI(2) > 70` exit).
 
 ### Local Web Desk (`http://127.0.0.1:8080`)
-* **4-Tab Matte Charcoal Trading Desk:** Clean, zero-dependency institutional workspace (**Action Desk**, **Watchlist Radar**, **Positions & Journal**, **Signal Feed**) with persistent tab state across 15s auto-refresh and `Escape` modal dismissal.
-* **Master–Detail Split Action Desk:** Compact sleeve-grouped left triage queue (**Sleeve 1 · TimeFlies** + **Sleeve 2 · JDB**, `↑`/`↓` keyboard navigation) paired with a sticky right **Trade Inspector** showing humanized setup labels, **Max Possible Return (`% on BP` / `$` / `R` / `% Acct`)**, **★ Most Efficient Vehicle** suggestion, inline piecewise **Mini-Viz + Simulated Strategy PnL**, multi-line **Execution Ticket** with **1-click Copy**, and **1-Click "Mark Filled"** (all 6 instrument types) + **Dismiss**.
-* **Hard Risk & Event Guards:** Always-on **`BLOCKED_HELD`** guard on already-open tickers, **Hard `VRP < 0` TimeFlies Guard** (`STAND DOWN — NEG VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **Custom Strategy Modal** (`Both`, `JDB Only`, `TimeFlies Only` + `auto`/`emini`/`mes`/`options`/`both`/`jdb_original`).
-* **Interactive Entry Visualizer & Broker Quote Auditor:** Click **Full Chart & Spread Audit** on any JDB setup for a pure-SVG candlestick chart (`EMA20`, `SMA50/200`, `BB20`, Risk/Reward zones) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
-* **Positions, Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live **Current Unrealized Return (`% on BP` / `$` / `R`)** and **Max Potential (`R/R`, `$`, `% on BP`)** across all open positions (exact mark for linear/micros/E-Minis, Black-Scholes/tent estimate for options), **Quick 50% TP** close suggestions, **Portfolio Net Beta & Cross-Sector Correlation Check** (`6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), **Open + Realized Sleeve Attribution**, inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv`).
-* **Automated Weekly Digests & Built-In Scheduler:** Auto-dispatches a **Thursday TimeFlies Digest** (`19:30 CET / 13:30 ET`) and runs a **Friday Post-Close Slow Sync + JDB Digest** (`22:15 CET / 16:15 ET`) while the app is running, plus an on-demand **Send Digest** button (`POST /api/actions/send-digest`) and `python run.py schedule` Windows Task Scheduler helper.
-* **Security:** Bound strictly to `127.0.0.1` with JSON-only + `X-OptionsLab-Client` + localhost `Origin` CSRF protection on all `POST /api/*` routes.
+* **5-Tab Matte Charcoal Trading Desk:** Clean, zero-dependency institutional workspace (**Action Desk**, **Watchlist Radar**, **Positions & Journal**, **Signal Feed**, **Global Discovery**) with persistent tab state across 15s auto-refresh and `Escape` modal dismissal.
+* **Master–Detail Split Action Desk:** Compact sleeve-grouped left triage queue (**Sleeve 1 · TimeFlies**, **Sleeve 2 · JDB**, **Sleeve 3 · Connors `RSI(2)+IBS`**, `↑`/`↓` keyboard navigation) paired with a sticky right **Trade Inspector** showing humanized setup labels, **Max Possible Return (`% on BP` / `$` / `R` / `% Acct`)**, **★ Most Efficient Vehicle** suggestion, inline piecewise **Mini-Viz + Simulated Strategy PnL**, multi-line **Execution Ticket** with **1-click Copy**, and **1-Click "Mark Filled"** (all instrument types including EU/UK linear shares) + **Dismiss**.
+* **Global Discovery Tab:** Search any global company or ticker (`"Rolls Royce"`, `RR.L`, `RHM.DE`, `ASML.AS`, `GEV`), run instant 3-lens inspection (Secular Breakout / JDB / `RSI(2)+IBS`), batch-scan any universe pack (`eu_uk_leaders`, `us_growth_leaders`, `global_all`, `jdb_50`) + live Yahoo screener, open interactive charts, and click **`+ Track`** to merge any ticker into your live Radar (`data/custom_tickers.json`).
+* **Hard Risk & Event Guards:** Always-on **`BLOCKED_HELD`** guard on already-open tickers, **Hard `VRP < 0` TimeFlies Guard** (`STAND DOWN — NEG VRP`), **Earnings & Macro Event Blackout Guard** (`FOMC`/`CPI`/`NFP` from `config/macro_events.json` + Yahoo single-stock earnings), and **Custom Strategy Modal** (`Both`, `JDB Only`, `TimeFlies Only` + `auto`/`emini`/`mes`/`options`/`both`/`jdb_original` + Watchlist Universe Pack selector).
+* **Strategy-Aware Entry & Open-Position Visualizer + Broker Quote Auditor:** Click **Full Chart & Spread Audit** on any signal or **Chart** on any open position row for a pure-SVG candlestick chart (`C2` exact Fibonacci Retracement with shaded gold `50–61.8%` Golden Pocket & `69.44% SL`, `C3` `BB(20,2)`, `C4` `RSI(14)` sub-panel, `RSI(2)+IBS` `SMA200+SMA5+RSI(2)` sub-panel, and vertical `ENTRY <date>` marker on open positions) plus an interactive **Broker Quote Auditor & Spread Narrower** (`Full JDB` / `Medium` / `Tight 1R-Fit` presets + live Bid/Ask R/R & spread `%` audit); click on TimeFlies for the 2-DTE 5-leg **Payoff Tent** with `+10% TP` / `-18% SL` lines and breakevens.
+* **Positions, Performance Journal, Net Beta Risk & EU Tax CSV Export:** Live **Current Unrealized Return (`% on BP` / `$` / `R`)**, **Max Potential (`R/R`, `$`, `% on BP`)**, and **DTE countdown** across all open positions (exact mark for linear/micros/E-Minis, Black-Scholes/tent estimate for options), **Quick 50% TP** close suggestions, **Portfolio Net Beta & Cross-Sector Correlation Check** (`6.0%` correlated equity directional cap bar + `⚠ Corr Cap` candidate badges), **3-Sleeve Open + Realized Attribution**, inline **Realized Equity Curve SVG**, and 1-click **Export Tax CSV** (`/api/journal/export.csv` with formula-injection neutralization).
+* **Automated Weekly Digests & Cross-Platform Scheduler:** Auto-dispatches a **Thursday TimeFlies Digest** (`19:30 CET / 13:30 ET`), **Mon–Thu Daily MR EOD sync**, and **Friday Post-Close Slow Sync + JDB Digest** (`22:15 CET / 16:15 ET`) while running, plus an on-demand **Send Digest** button (`POST /api/actions/send-digest`) and `python run.py schedule` Windows `.ps1` / Unix `crontab` helper.
+* **Security:** Bound strictly to `127.0.0.1` with exact `Host` DNS-rebinding enforcement, CSP/security headers, strict `config/watchlists/` path containment, `https://`-only webhooks, and JSON-only + `X-OptionsLab-Client` + exact localhost `Origin` CSRF protection on all `POST /api/*` routes.
 
 ### Push Notifications (Optional)
 Copy [`config/alerts.example.json`](config/alerts.example.json) to `config/alerts.json` (gitignored) or set environment variables (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DISCORD_WEBHOOK_URL`) to enable **Telegram**, **Discord**, **Windows Desktop Balloon**, and **Browser Push** alerts. Off-hours/weekend startup polls tag alerts `(Market Closed — Last Session)` and suppress noisy external pushes.
 
 ---
 
-## 4. Account Profiles (`config/profiles.json`)
+## 5. Account Profiles (`config/profiles.json`)
 
 | Profile | Mode | Account | TimeFlies Sleeve (Target BP) | JDB Risk (`1R`) | JDB Instrument |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -195,7 +218,7 @@ Copy [`config/alerts.example.json`](config/alerts.example.json) to `config/alert
 
 ---
 
-## 5. Live Open-Position Ledger (`data/positions.json`)
+## 6. Live Open-Position Ledger (`data/positions.json`)
 
 Your personal live trades live in `data/positions.json` (gitignored; see [`config/positions.example.json`](config/positions.example.json)). Both the **Barbell Markdown report** (Section `1B`) and the **Live Signal Engine** read this file automatically to:
 * Deduct active JDB risk from your `10%` open-risk ceiling and TimeFlies BP from your cash sleeve.
@@ -205,7 +228,7 @@ Your personal live trades live in `data/positions.json` (gitignored; see [`confi
 
 ---
 
-## 6. Complete CLI Reference (`run.py`)
+## 7. Complete CLI Reference (`run.py`)
 
 ### Signal-to-Entry Web App & Live Watcher
 ```powershell
@@ -242,6 +265,9 @@ python run.py timeflies --profile small_20k_rut --refresh-cache
 python run.py ddo --symbol ^GSPC --account 20000               # -> reports/ddo_weekly_action_plan.md
 python run.py mr --account 20000                               # -> reports/rsi2_ibs_action_plan.md (Connors RSI(2)+IBS)
 python run.py vix-curl --account 20000                         # -> reports/vix_curl_action_plan.md (VIX Panic Curl)
+python run.py discover --universe eu_uk_leaders --account 20000 # -> reports/global_discovery_plan.md (EU/UK + Global Discovery)
+python run.py scan RR.L RHM.DE GEV --account 20000             # Instant 3-lens scan of ANY global ticker(s)
+python run.py scan --search "Rolls Royce" --add                # Search company name globally & add to custom watchlist
 ```
 
 ### Live Position Tracking & Pre-Trade Option Quote Gate
@@ -254,13 +280,13 @@ python run.py positions close --id JDB-2026-12-13-IWM --pnl 650
 # Audit live broker Bid/Ask option quotes against JDB's >= 1:5 intrinsic R/R gate
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
 
-# Run full unit, integration & E2E test suite (58 tests)
+# Run full unit, integration, security, discovery & E2E test suite (75 tests)
 python run.py test
 ```
 
 ---
 
-## 7. Weekly Operating Workflow (EU Trader)
+## 8. Weekly Operating Workflow (EU Trader)
 
 1. **Daily / Intraday (`15:30–22:00 CET`):** Keep `python run.py app --profile small_20k` (or your chosen strategy) running. Act on **`ENTRY_SIGNAL`** cards (e.g., Tier 2 `C2 50%` bounces, `EXIT_SL`, `HANDOFF_K1`), verify live Bid/Ask in IBKR before sending limit orders, and click **Mark Filled** to keep `data/positions.json` synchronized.
 2. **Thursday Late Session (`19:30–22:00 CET` / `13:30–16:00 ET`) — TimeFlies Window:** If `^RVX <= 30%` / `^VIX <= 25%` and no TimeFlies trade is currently open, the app fires a TimeFlies `ENTRY_SIGNAL`. Enter **Combo A** (Put Diagonal) + **Combo B** (Call BWB) as mid-price limit orders, set `+10%` BP TP / `-18%` BP SL alerts, and mark filled so Wednesday `2 DTE` exit alerts fire automatically.
@@ -268,24 +294,28 @@ python run.py test
 
 ---
 
-## 8. Repository Structure
+## 9. Repository Structure
 
 ```text
 Options/
 ├── pyproject.toml                          # Poetry packaging, console script (`options-lab`), pytest / ruff / mypy config
 ├── .editorconfig                           # Consistent UTF-8 & LF/CRLF formatting across Windows, macOS & Linux
 ├── .github/workflows/ci.yml                # 3-OS GitHub Actions CI matrix (ubuntu-latest, macos-latest, windows-latest)
-├── run.py                                  # Zero-install CLI entry point (app, watch, digest, schedule, plan, barbell, jdb, timeflies, ddo, mr, vix-curl, positions, options-check, profiles, test)
+├── run.py                                  # Zero-install CLI entry point (app, watch, digest, schedule, plan, barbell, jdb, timeflies, ddo, mr, vix-curl, discover, scan, positions, options-check, profiles, test)
 ├── config/
 │   ├── profiles.json                       # Named presets: Barbell (<= $35k) vs. Pure JDB (> $35k)
 │   ├── macro_events.json                   # 2026-2027 FOMC / CPI / NFP blackout calendar for TimeFlies & Macro ETFs
-│   ├── alerts.example.json                 # Template for Telegram / Discord / Windows Balloon alerts (copy -> config/alerts.json, gitignored)
+│   ├── alerts.example.json                 # Template for Telegram / Discord / Desktop alerts (copy -> config/alerts.json, gitignored)
 │   ├── positions.example.json              # Template for live open-position tracking (copy -> data/positions.json, gitignored)
 │   └── watchlists/
-│       └── jdb_50.json                     # 50-ticker JDB watchlist (19 directly observed + 31 macro/sector peers)
+│       ├── jdb_50.json                     # Core 50-ticker JDB watchlist
+│       ├── eu_uk_leaders.json              # ~60 EU & UK liquid leaders (RR.L, RHM.DE, ENR.DE, ASML.AS, NOVO-B.CO)
+│       ├── us_growth_leaders.json          # ~85 US S&P 500 & mid-cap growth/breakout leaders (GEV, VST, VRT, APP)
+│       └── global_all.json                 # ~193 combined global multi-strategy universe pack
 ├── data/
 │   ├── cache/                              # Deduplicated 30y Yahoo Finance daily OHLC cache (auto-sliced in memory; gitignored)
 │   ├── quotes/                             # Live Yahoo Finance option-chain snapshots (audit trail)
+│   ├── custom_tickers.json                 # User-added global tickers merged automatically into live Radar & syncs (gitignored)
 │   ├── positions.json                      # Personal live trade ledger (gitignored)
 │   └── signals.db                          # SQLite state store for armed setups & alert history (gitignored)
 ├── docs/
@@ -296,12 +326,13 @@ Options/
 │   ├── mean_reversion/                     # Connors RSI(2)+IBS strategy report, quant spec, 15y backtest & validation report
 │   ├── vix_curl/                           # VIX Panic Curl strategy report, quant spec, 15y backtest & validation report
 │   └── research/                           # Cross-strategy comparative studies (small_account_20k_backtests.md)
-├── reports/                                # Generated Markdown action plans (barbell / jdb / jdb_original / timeflies / ddo / rsi2_ibs / vix_curl)
+├── reports/                                # Generated Markdown action plans (barbell / jdb / jdb_original / timeflies / ddo / rsi2_ibs / vix_curl / global_discovery_plan)
 ├── out/                                    # Generated machine-readable JSON outputs (gitignored)
 ├── src/
 │   └── options_lab/
-│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, events.py, visualizer.py, journal.py, scheduler.py, notifier.py, web.py, static/index.html
-│       ├── core/                           # Shared: pricing.py (Black-Scholes), data.py (smart cache), instruments.py (spreads + CME futures + JDB original), profiles.py
+│       ├── cli.py                          # Wheel-safe installable CLI (`options-lab` / delegated by `run.py`)
+│       ├── app/                            # Level 1 Signal-to-Entry App: db.py, market_feed.py, signal_engine.py, discovery.py, events.py, visualizer.py, journal.py, scheduler.py, notifier.py, web.py, static/{index.html,styles.css,app.js}
+│       ├── core/                           # Shared: pricing.py (Black-Scholes), data.py (smart cache), indicators.py (SMA/ATR/IBS), instruments.py, profiles.py
 │       ├── strategies/
 │       │   ├── jdb/                        # backtest.py, portfolio.py, advisor.py, options_check.py
 │       │   ├── timeflies/                  # backtest.py, advisor.py
@@ -309,12 +340,12 @@ Options/
 │       │   ├── mean_reversion/             # backtest.py, advisor.py, rsi2_ibs.py (Connors RSI(2)+IBS daily/weekly scanner & Sleeve 3)
 │       │   └── vix_curl/                   # backtest.py, advisor.py (VIX Panic Curl standalone scanner)
 │       └── portfolio/                      # barbell.py (small-account advisor) + positions.py (live risk/sector capacity ledger)
-└── tests/                                  # 58 unit, integration & CLI E2E tests covering core, all 5 strategies, barbell, positions & Level 1 app
+└── tests/                                  # 75 unit, integration, security, discovery & CLI E2E tests covering core, all 5 strategies, barbell, positions & Level 1 app
 ```
 
 ---
 
-## 9. Documentation Index
+## 10. Documentation Index
 
 * **Operator Guides (`docs/guides/`):**
   * [How to Read `barbell_live_action_plan.md`](docs/guides/how_to_read_barbell_action_plan.md)
@@ -331,6 +362,7 @@ Options/
   * [DataDrivenOptions Weekly Action Plan](reports/ddo_weekly_action_plan.md)
   * [Connors RSI(2)+IBS Mean-Reversion Action Plan](reports/rsi2_ibs_action_plan.md)
   * [VIX Panic Curl Action Plan](reports/vix_curl_action_plan.md)
+  * [Global Multi-Strategy Opportunity Discovery Plan](reports/global_discovery_plan.md)
 * **Research, Specs & Pre-Live Validation Reports:**
   * JDB (`docs/jdb/`): [Strategy Report](docs/jdb/strategy_report.md) · [Quant Spec](docs/jdb/quantitative_spec.md) · [Backtest Results](docs/jdb/backtest_results_and_interpretation.md) · [Validation Report](docs/jdb/validation_report.md)
   * TimeFlies (`docs/timeflies/`): [Strategy Report](docs/timeflies/strategy_report.md) · [Quant Spec](docs/timeflies/quantitative_spec.md) · [Backtest Results](docs/timeflies/backtest_results_and_interpretation.md) · [Validation Report](docs/timeflies/validation_report.md)
@@ -340,15 +372,22 @@ Options/
 
 ---
 
-## 10. Cross-Platform Setup (Windows / macOS / Linux), Poetry & SDLC
+## 11. Cross-Platform Setup (Windows / macOS / Linux), Poetry & SDLC
 
-* **Runtime:** Python **3.12+** standard library only — **zero third-party runtime dependencies**, tested across **Windows, macOS, and Linux** via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
-* **Option A — Zero-Install Direct Run (Windows / macOS / Linux):**
-  ```bash
-  python run.py test
-  python run.py app --profile small_20k
-  ```
-* **Option B — Poetry Packaging & Dev Tooling (`pyproject.toml`):**
+* **Prerequisites:**
+  * **Python 3.12+** (zero third-party runtime dependencies — tested across **Windows, macOS, and Linux** via [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+  * **Poetry (`>= 1.9`)** must be installed in your environment to use `pyproject.toml`, the `options-lab` CLI entry point, and dev tooling (`pytest`, `ruff`, `mypy`):
+    ```bash
+    # Windows (PowerShell) / macOS / Linux (quickest via pip):
+    python -m pip install --user poetry
+
+    # Or official isolated installer (macOS / Linux):
+    curl -sSL https://install.python-poetry.org | python3 -
+
+    # Verify installation (restart terminal if `poetry` is not yet on PATH, or use `python -m poetry`):
+    poetry --version
+    ```
+* **Option A — Poetry Packaging & Dev Tooling (`pyproject.toml`, Recommended):**
   ```bash
   poetry install                         # Installs `options-lab` CLI + dev tools (pytest, ruff, mypy)
   poetry run options-lab profiles
@@ -356,11 +395,16 @@ Options/
   poetry run pytest                      # Or: python run.py test
   poetry run ruff check src tests run.py # Lint check
   ```
+* **Option B — Zero-Install Direct Run (No Poetry Required):**
+  ```bash
+  python run.py test
+  python run.py app --profile small_20k
+  ```
 * **Cross-Platform Automation & Notifications:**
   * **Scheduler:** `python run.py schedule show --platform auto` auto-detects OS (Windows Task Scheduler `.ps1` vs. macOS/Linux `crontab`), or pass `--platform windows` / `--platform unix`.
   * **Desktop Alerts:** `desktop_notifications_enabled: true` in `config/alerts.json` dispatches native notifications via PowerShell Balloon (Windows), `osascript` (macOS), or `notify-send` (Linux).
   * **Headless Linux Safe:** Browser auto-open gracefully no-ops when no GUI display is attached (`--no-browser` also supported).
-* **Testing:** Run `python run.py test` (all **63** unit, integration, cross-platform, and CLI E2E tests execute offline).
+* **Testing:** Run `python run.py test` (all **75** unit, integration, security, discovery, cross-platform, and CLI E2E tests execute offline).
 * **Operational Caveats (Level 1):**
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).

@@ -19,7 +19,7 @@ from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
 from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.app.market_feed import is_us_market_holiday
-from options_lab.strategies.mean_reversion.backtest import compute_atr
+from options_lab.core.indicators import compute_atr
 from options_lab.strategies.vix_curl.backtest import (
     VixCurlConfig,
     _align_spy_and_vix,

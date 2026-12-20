@@ -19,7 +19,7 @@ from typing import Any, Optional
 from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.core.data import Bar
 from options_lab.core.instruments import CME_FUTURES_SPECS
-from options_lab.strategies.mean_reversion.backtest import compute_atr
+from options_lab.core.indicators import compute_atr
 
 
 @dataclasses.dataclass
@@ -86,6 +86,9 @@ def run_vix_curl_b1_backtest(
     trades: list[dict[str, Any]] = []
     pos: Optional[dict[str, Any]] = None
 
+    exit_trading_days = max(1, round(cfg.b1_exit_dte * 252.0 / 365.0))
+    entry_trading_days = max(exit_trading_days + 1, round(cfg.b1_dte * 252.0 / 365.0))
+
     for i in range(cfg.peak_lookback_days, len(bars)):
         b = bars[i]
         vix = vixes[i]
@@ -98,22 +101,21 @@ def run_vix_curl_b1_backtest(
             sp_px = bs_price(b.close, pos["k_short"], t_yr, cfg.risk_free_rate, iv + 0.02, "put")
             lp_px = bs_price(b.close, pos["k_long"], t_yr, cfg.risk_free_rate, iv + 0.03, "put")
             spread_val = max(0.0, sp_px - lp_px)
-            # Pay 1-tick exit slippage ($0.05/leg -> $0.10 spread) + $1.30/contract RT fee
-            pnl_per = (pos["credit"] - spread_val - 0.10) * 100.0
             hit_tp = spread_val <= pos["credit"] * (1.0 - cfg.b1_tp_pct)
             hit_sl = (spread_val - pos["credit"]) >= pos["credit"] * cfg.b1_sl_mult
-            hit_dte = dte_left <= cfg.b1_exit_dte
+            hit_dte = dte_left <= exit_trading_days
             if hit_tp or hit_sl or hit_dte:
                 fee = 2.60 * pos["qty"]
-                slip = 10.0 * pos["qty"]
-                pnl = (pos["credit"] - spread_val) * 100.0 * pos["qty"] - fee - slip
+                exit_slip = 10.0 * pos["qty"]
+                entry_slip = 10.0 * pos["qty"]
+                pnl = (pos["credit"] - spread_val) * 100.0 * pos["qty"] - fee - exit_slip
                 # Cap loss at defined spread max loss
                 max_loss = (cfg.b1_spread_width - pos["credit"]) * 100.0 * pos["qty"] + fee
                 pnl = max(pnl, -max_loss)
                 eq += pnl
                 pk = max(pk, eq)
                 mdd = max(mdd, (pk - eq) / pk * 100.0)
-                costs += fee + slip
+                costs += fee + entry_slip + exit_slip
                 trades.append({"pnl": pnl, "hold": i - pos["idx"]})
                 pos = None
 
@@ -130,10 +132,9 @@ def run_vix_curl_b1_backtest(
                     bpr_1 = max(100.0, (cfg.b1_spread_width - credit) * 100.0)
                     qty = max(1, int((eq * cfg.b1_max_bpr_pct) // bpr_1))
                     if bpr_1 * qty <= eq * (cfg.b1_max_bpr_pct * 1.15):
-                        # ~21 trading days per 30 calendar DTE
                         pos = {
                             "idx": i,
-                            "exp_idx": i + 21,
+                            "exp_idx": i + entry_trading_days,
                             "k_short": k_short,
                             "k_long": k_long,
                             "credit": credit,

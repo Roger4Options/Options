@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 import urllib.parse
@@ -13,6 +14,17 @@ from pathlib import Path
 from typing import Any, Optional
 
 from options_lab.app.db import SignalDB
+from options_lab.app.discovery import (
+    UNIVERSE_PACKS,
+    add_custom_ticker,
+    analyze_single_ticker,
+    list_universe_packs,
+    load_custom_tickers,
+    remove_custom_ticker,
+    run_global_discovery,
+    search_yahoo_tickers,
+    validate_symbol,
+)
 from options_lab.app.journal import export_positions_csv
 from options_lab.app.market_feed import is_us_market_hours
 from options_lab.app.notifier import AlertNotifier, load_alert_config
@@ -30,6 +42,43 @@ from options_lab.app.visualizer import (
 from options_lab.portfolio.positions import add_position, close_position, load_positions
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _finite_float(val: Any, name: str, min_val: Optional[float] = None, max_val: Optional[float] = None) -> float:
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"Invalid non-finite numeric value for '{name}'")
+    if min_val is not None and f < min_val:
+        raise ValueError(f"'{name}' must be >= {min_val}")
+    if max_val is not None and f > max_val:
+        raise ValueError(f"'{name}' must be <= {max_val}")
+    return f
+
+
+def _is_allowed_local_origin(origin: str) -> bool:
+    if not origin:
+        return True
+    parsed = urllib.parse.urlparse(origin)
+    return parsed.scheme == "http" and (parsed.hostname or "").lower() in ALLOWED_LOCAL_HOSTS
+
+
+def _is_allowed_local_host(host_header: str) -> bool:
+    if not host_header:
+        return True
+    parsed = urllib.parse.urlparse(f"http://{host_header.strip()}")
+    return (parsed.hostname or "").lower() in ALLOWED_LOCAL_HOSTS
+
+
+def _validate_watchlist_path(root_dir: Path, raw_watchlist: Any) -> str:
+    default_rel = "config/watchlists/jdb_50.json"
+    raw = str(raw_watchlist or default_rel).strip() or default_rel
+    base_dir = (root_dir / "config" / "watchlists").resolve()
+    cand = Path(raw)
+    resolved = (cand if cand.is_absolute() else (root_dir / cand)).resolve()
+    if not resolved.is_relative_to(base_dir):
+        raise ValueError("Invalid watchlist path: must stay inside config/watchlists/")
+    return str(resolved.relative_to(root_dir.resolve())).replace("\\", "/")
 
 
 class SignalAppController:
@@ -50,16 +99,27 @@ class SignalAppController:
         self.alerts_cfg_path = root_dir / "config" / "alerts.json"
         self.cache_dir = root_dir / "data" / "cache"
         self.positions_path = positions_path or (root_dir / "data" / "positions.json")
+        self.custom_tickers_path = self.positions_path.parent / "custom_tickers.json"
         self.db = SignalDB(db_path or (root_dir / "data" / "signals.db"))
         self.notifier = AlertNotifier(load_alert_config(self.alerts_cfg_path))
         self.poll_interval_sec = max(30, poll_interval_sec)
         self.market_hours_only = market_hours_only
         self.profile_override = profile_override
+        if self.profile_override is None:
+            saved_ov = self.db.get_meta("profile_override_json")
+            if saved_ov:
+                try:
+                    parsed_ov = json.loads(saved_ov)
+                    if isinstance(parsed_ov, dict) and parsed_ov.get("name"):
+                        self.profile_override = parsed_ov
+                except Exception:
+                    pass
         self._op_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
-        default_name = (profile_override.get("name") if profile_override else None) or profile_name or self.db.get_meta("active_profile") or "small_20k"
+        saved_active = self.db.get_meta("active_profile")
+        default_name = (profile_override.get("name") if profile_override else None) or profile_name or saved_active or "small_20k"
         self.active_profile = str(default_name)
         self.db.set_meta("active_profile", self.active_profile)
         self.db.set_meta("poll_interval_sec", str(self.poll_interval_sec))
@@ -96,12 +156,13 @@ class SignalAppController:
         }
         strategy_mode = mode_map.get(strat, "barbell")
         enable_mr = bool(body.get("enable_mean_reversion", strategy_mode == "mean_reversion_only"))
-        account = max(500.0, float(body.get("account", 20000.0)))
-        tf_cap = account if strategy_mode == "timeflies_only" else (0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else float(body.get("timeflies_capital", 3000.0)))
-        tf_bp = 0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else float(body.get("timeflies_bp", min(1000.0, tf_cap)))
-        jdb_risk = float(body.get("jdb_risk", 0.02))
+        account = _finite_float(body.get("account", 20000.0), "account", min_val=500.0, max_val=100_000_000.0)
+        tf_cap = account if strategy_mode == "timeflies_only" else (0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else _finite_float(body.get("timeflies_capital", 3000.0), "timeflies_capital", min_val=0.0))
+        tf_bp = 0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else _finite_float(body.get("timeflies_bp", min(1000.0, tf_cap)), "timeflies_bp", min_val=0.0)
+        jdb_risk = _finite_float(body.get("jdb_risk", 0.02), "jdb_risk", min_val=0.001, max_val=0.25)
         jdb_inst = str(body.get("jdb_instrument", "both"))
         refresh = bool(body.get("refresh_cache", False))
+        watchlist_rel = _validate_watchlist_path(self.root_dir, body.get("watchlist"))
         tag_inst = "tf" if strategy_mode == "timeflies_only" else ("mr" if strategy_mode == "mean_reversion_only" else jdb_inst)
         override = {
             "name": f"custom_{strategy_mode}_{int(account // 1000)}k_{tag_inst}",
@@ -112,11 +173,12 @@ class SignalAppController:
             "timeflies_bp": tf_bp,
             "jdb_risk": jdb_risk,
             "jdb_instrument": jdb_inst,
-            "jdb_watchlist": str(body.get("watchlist", "config/watchlists/jdb_50.json")),
+            "jdb_watchlist": watchlist_rel,
             "allow_large_barbell": True,  # User explicitly chose Both in Custom Setup UI
             "description": f"Custom UI ({strategy_mode}{' + MR' if enable_mr and strategy_mode != 'mean_reversion_only' else ''}): ${account:,.0f}",
         }
         self.profile_override = override
+        self.db.set_meta("profile_override_json", json.dumps(override))
         return self.sync_now(profile_name=override["name"], refresh_cache=refresh)
 
     def poll_now(self, market_closed_tag: Optional[bool] = None) -> dict[str, Any]:
@@ -159,78 +221,165 @@ class SignalAppController:
         return build_position_chart_payload(pos, self.cache_dir, live_price=live_px, matched_signal=matched)
 
     def get_state(self) -> dict[str, Any]:
-        return build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
+        snap = build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
+        snap["discovery_universes"] = list_universe_packs(self.root_dir)
+        snap["custom_tickers"] = load_custom_tickers(self.custom_tickers_path)
+        return snap
+
+    def discovery_search(self, query: str) -> list[dict[str, Any]]:
+        return search_yahoo_tickers(query, max_results=10)
+
+    def discovery_inspect_symbol(self, symbol: str, refresh_cache: bool = False) -> dict[str, Any]:
+        from options_lab.core.data import load_or_fetch_yahoo_bars
+
+        sym = validate_symbol(symbol)
+        bars = load_or_fetch_yahoo_bars(sym, years=15, cache_dir=self.cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=20.0)
+        cap_raw = self.db.get_meta("capital_summary_json") or "{}"
+        try:
+            cap = json.loads(cap_raw)
+        except Exception:
+            cap = {}
+        acct = float(cap.get("total_account_usd") or 20_000.0)
+        return analyze_single_ticker(sym, bars, category="OnDemand_Lookup", account_size=acct, risk_pct=0.02)
+
+    def discovery_scan(self, body: dict[str, Any]) -> dict[str, Any]:
+        universe = str(body.get("universe", "eu_uk_leaders")).strip()
+        if universe not in UNIVERSE_PACKS:
+            universe = "global_all"
+        include_scr = bool(body.get("include_live_screener", False))
+        refresh = bool(body.get("refresh_cache", False))
+        cap_raw = self.db.get_meta("capital_summary_json") or "{}"
+        try:
+            cap = json.loads(cap_raw)
+        except Exception:
+            cap = {}
+        acct = float(cap.get("total_account_usd") or 20_000.0)
+        return run_global_discovery(
+            self.root_dir,
+            universe_id=universe,
+            include_live_screener=include_scr,
+            account_size=acct,
+            risk_pct=0.02,
+            refresh_cache=refresh,
+            max_results=50,
+        )
+
+    def discovery_chart(self, symbol: str) -> dict[str, Any]:
+        from options_lab.core.data import load_or_fetch_yahoo_bars
+
+        sym = validate_symbol(symbol)
+        bars = load_or_fetch_yahoo_bars(sym, years=15, cache_dir=self.cache_dir, refresh_cache=False, max_cache_age_hours=20.0)
+        item = analyze_single_ticker(sym, bars, category="Discovery", account_size=20_000.0, risk_pct=0.02)
+        synth_sig = {
+            "signal_key": f"DISC:{sym}",
+            "sleeve": "mean_reversion" if item["primary_opportunity"] == "RSI2_IBS_ENTRY" else "jdb",
+            "symbol": sym,
+            "timeframe": "D" if item["primary_opportunity"] == "RSI2_IBS_ENTRY" else "W",
+            "tier": "DISCOVERY",
+            "setup_type": item["primary_opportunity"],
+            "direction": item["direction"],
+            "state": "DISCOVERY",
+            "trigger_price": item["entry_price"],
+            "stop_price": item["stop_price"],
+            "k1_price": 0.0,
+            "target_price": item["target_price"],
+            "last_price": item["close"],
+            "distance_pct": item["dist_52w_pct"],
+            "execution_summary": item["execution_ticket"],
+            "wait_note": f"{item['exchange']} ({item['display_ccy']}) · 1Y {item['ret_1y_pct']:+.1f}% · {item['summary']}",
+            "payload": {
+                "rsi2": item["rsi2"],
+                "ibs": item["ibs"],
+                "above_trend": item["above_daily_sma200"],
+                "default_risk_usd": 400.0,
+            },
+        }
+        chart = build_signal_chart_payload(synth_sig, self.cache_dir)
+        chart["is_open_position"] = True  # Hide Mark Filled button on ad-hoc discovery preview
+        return chart
+
+    def manage_custom_watchlist(self, action: str, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[dict[str, Any]]:
+        with self._op_lock:
+            if action == "remove":
+                return remove_custom_ticker(self.custom_tickers_path, symbol)
+            return add_custom_ticker(self.custom_tickers_path, symbol, category=category, notes=notes)
 
     def mark_filled(self, signal_key: str, body: dict[str, Any]) -> dict[str, Any]:
-        sig = self.db.get_signal(signal_key)
-        if sig is None:
-            raise KeyError(f"Signal not found: {signal_key}")
-        payload = sig.get("payload", {})
-        qty = int(body.get("qty", payload.get("recommended_qty", payload.get("recommended_lots", 1))))
-        combo_a_bp = float(body.get("combo_a_bp_usd") or 0.0)
-        combo_b_bp = float(body.get("combo_b_bp_usd") or 0.0)
-        if combo_a_bp > 0 or combo_b_bp > 0:
-            bp = round(combo_a_bp + combo_b_bp, 2)
-        else:
-            bp = float(body.get("buying_power_usd", payload.get("recommended_bp_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0)))))
-        default_risk = round(bp * 0.18, 2) if (sig["sleeve"] == "timeflies" and (combo_a_bp > 0 or combo_b_bp > 0)) else payload.get("recommended_risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0)))
-        risk = float(body.get("risk_usd", default_risk))
-        inst = str(body.get("instrument", payload.get("recommended_instrument", "option_5leg" if sig["sleeve"] == "timeflies" else "option_spread")))
-        notes = str(body.get("notes", sig.get("execution_summary", "")))
-        if (combo_a_bp > 0 or combo_b_bp > 0) and "Combo A BP:" not in notes:
-            notes = f"{notes} | Combo A BP: ${combo_a_bp:,.0f} + Combo B BP: ${combo_b_bp:,.0f}"
-        notes = notes[:240]
-        entry_px = float(body.get("entry_price", sig["last_price"] or sig["trigger_price"]))
-        stop_px = float(body.get("stop_price", sig["stop_price"])) if sig["stop_price"] else None
-        k1_px = float(body.get("k1_price", sig["k1_price"])) if sig["k1_price"] else None
-        target_px = float(body.get("target_price", sig["target_price"])) if sig["target_price"] else None
-        exit_by = payload.get("hard_exit_date") if sig["sleeve"] == "timeflies" else None
+        with self._op_lock:
+            sig = self.db.get_signal(signal_key)
+            if sig is None:
+                raise KeyError(f"Signal not found: {signal_key}")
+            payload = sig.get("payload", {})
+            qty = int(body.get("qty", payload.get("recommended_qty", payload.get("recommended_lots", 1))))
+            if qty < 1 or qty > 100_000:
+                raise ValueError("qty must be between 1 and 100000")
+            combo_a_bp = _finite_float(body.get("combo_a_bp_usd") or 0.0, "combo_a_bp_usd", min_val=0.0)
+            combo_b_bp = _finite_float(body.get("combo_b_bp_usd") or 0.0, "combo_b_bp_usd", min_val=0.0)
+            if combo_a_bp > 0 or combo_b_bp > 0:
+                bp = round(combo_a_bp + combo_b_bp, 2)
+            else:
+                bp = _finite_float(body.get("buying_power_usd", payload.get("recommended_bp_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0)))), "buying_power_usd", min_val=0.0)
+            default_risk = round(bp * 0.18, 2) if (sig["sleeve"] == "timeflies" and (combo_a_bp > 0 or combo_b_bp > 0)) else payload.get("recommended_risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0)))
+            risk = _finite_float(body.get("risk_usd", default_risk), "risk_usd", min_val=0.0)
+            inst = str(body.get("instrument", payload.get("recommended_instrument", "option_5leg" if sig["sleeve"] == "timeflies" else "option_spread")))
+            notes = str(body.get("notes", sig.get("execution_summary", "")))
+            if (combo_a_bp > 0 or combo_b_bp > 0) and "Combo A BP:" not in notes:
+                notes = f"{notes} | Combo A BP: ${combo_a_bp:,.0f} + Combo B BP: ${combo_b_bp:,.0f}"
+            notes = notes[:240]
+            entry_px = _finite_float(body.get("entry_price", sig["last_price"] or sig["trigger_price"]), "entry_price", min_val=0.0)
+            stop_px = _finite_float(body.get("stop_price", sig["stop_price"]), "stop_price", min_val=0.0) if sig["stop_price"] else None
+            k1_px = _finite_float(body.get("k1_price", sig["k1_price"]), "k1_price", min_val=0.0) if sig["k1_price"] else None
+            target_px = _finite_float(body.get("target_price", sig["target_price"]), "target_price", min_val=0.0) if sig["target_price"] else None
+            exit_by = payload.get("hard_exit_date") if sig["sleeve"] == "timeflies" else None
 
-        pos = add_position(
-            self.positions_path,
-            sleeve=sig["sleeve"],
-            symbol=sig["symbol"],
-            category=sig["category"],
-            instrument=inst,
-            direction=sig["direction"],
-            qty=qty,
-            buying_power_usd=bp,
-            risk_usd=risk,
-            notes=notes,
-            entry_price=entry_px,
-            stop_price=stop_px,
-            k1_price=k1_px,
-            target_price=target_px,
-            exit_by_date=exit_by,
-        )
-        self.db.set_signal_status(signal_key, "FILLED")
-        self.db.add_alert(
-            "INFO",
-            signal_key,
-            sig["symbol"],
-            "FILLED",
-            f"FILLED: {sig['symbol']} logged as {pos.id}",
-            f"Recorded {qty}x {inst} (BP=${bp:,.0f}, Risk=${risk:,.0f}) in {self.positions_path.name}",
-        )
-        return {"position_id": pos.id, "signal_key": signal_key, "status": "FILLED"}
+            pos = add_position(
+                self.positions_path,
+                sleeve=sig["sleeve"],
+                symbol=sig["symbol"],
+                category=sig["category"],
+                instrument=inst,
+                direction=sig["direction"],
+                qty=qty,
+                buying_power_usd=bp,
+                risk_usd=risk,
+                notes=notes,
+                entry_price=entry_px,
+                stop_price=stop_px,
+                k1_price=k1_px,
+                target_price=target_px,
+                exit_by_date=exit_by,
+            )
+            self.db.set_signal_status(signal_key, "FILLED")
+            self.db.add_alert(
+                "INFO",
+                signal_key,
+                sig["symbol"],
+                "FILLED",
+                f"FILLED: {sig['symbol']} logged as {pos.id}",
+                f"Recorded {qty}x {inst} (BP=${bp:,.0f}, Risk=${risk:,.0f}) in {self.positions_path.name}",
+            )
+            return {"position_id": pos.id, "signal_key": signal_key, "status": "FILLED"}
 
     def dismiss_signal(self, signal_key: str) -> dict[str, Any]:
-        ok = self.db.set_signal_status(signal_key, "DISMISSED")
-        if not ok:
-            raise KeyError(f"Signal not found: {signal_key}")
-        return {"signal_key": signal_key, "status": "DISMISSED"}
+        with self._op_lock:
+            ok = self.db.set_signal_status(signal_key, "DISMISSED")
+            if not ok:
+                raise KeyError(f"Signal not found: {signal_key}")
+            return {"signal_key": signal_key, "status": "DISMISSED"}
 
     def close_open_position(self, pos_id: str, realized_pnl: float) -> dict[str, Any]:
-        closed = close_position(self.positions_path, pos_id, realized_pnl_usd=realized_pnl)
-        self.db.add_alert(
-            "INFO",
-            pos_id,
-            closed.symbol,
-            "CLOSED",
-            f"CLOSED: {closed.symbol} ({pos_id}) PnL ${realized_pnl:+,.2f}",
-            f"Closed on {closed.exit_date} with realized net PnL ${realized_pnl:+,.2f}.",
-        )
-        return {"position_id": pos_id, "realized_pnl_usd": closed.realized_pnl_usd}
+        pnl_val = _finite_float(realized_pnl, "realized_pnl")
+        with self._op_lock:
+            closed = close_position(self.positions_path, pos_id, realized_pnl_usd=pnl_val)
+            self.db.add_alert(
+                "INFO",
+                pos_id,
+                closed.symbol,
+                "CLOSED",
+                f"CLOSED: {closed.symbol} ({pos_id}) PnL ${pnl_val:+,.2f}",
+                f"Closed on {closed.exit_date} with realized net PnL ${pnl_val:+,.2f}.",
+            )
+            return {"position_id": pos_id, "realized_pnl_usd": closed.realized_pnl_usd}
 
     def send_digest(self, digest_type: str = "auto", force: bool = True) -> dict[str, Any]:
         with self._op_lock:
@@ -264,9 +413,19 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:
             return  # Keep terminal clean for signal alerts
 
+        def _send_security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            )
+
         def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
+            self._send_security_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
@@ -274,28 +433,58 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(raw)
 
         def _read_json_body(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            if length <= 0:
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                return {}
+            if length <= 0 or length > 1_048_576:
                 return {}
             raw = self.rfile.read(length)
             try:
-                return json.loads(raw.decode("utf-8"))
-            except json.JSONDecodeError:
+                parsed = json.loads(raw.decode("utf-8"))
+                return parsed if isinstance(parsed, dict) else {}
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 return {}
 
         def do_GET(self) -> None:
+            if not _is_allowed_local_host(self.headers.get("Host") or ""):
+                self._send_json({"ok": False, "error": "Forbidden Host header."}, status=HTTPStatus.FORBIDDEN)
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             if path in ("/", "/index.html"):
                 html = (STATIC_DIR / "index.html").read_bytes()
                 self.send_response(HTTPStatus.OK)
+                self._send_security_headers()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html)))
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(html)
                 return
+            if path == "/styles.css":
+                css = (STATIC_DIR / "styles.css").read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self._send_security_headers()
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.send_header("Content-Length", str(len(css)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(css)
+                return
+            if path == "/app.js":
+                js = (STATIC_DIR / "app.js").read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self._send_security_headers()
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(js)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(js)
+                return
             if path == "/favicon.ico":
                 self.send_response(HTTPStatus.NO_CONTENT)
+                self._send_security_headers()
                 self.end_headers()
                 return
             if path == "/api/state":
@@ -304,6 +493,7 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             if path == "/api/journal/export.csv":
                 csv_bytes = export_positions_csv(load_positions(ctrl.positions_path)).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
+                self._send_security_headers()
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
                 self.send_header("Content-Disposition", 'attachment; filename="options_lab_journal.csv"')
                 self.send_header("Content-Length", str(len(csv_bytes)))
@@ -336,17 +526,38 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 except Exception as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
+            if path == "/api/discovery/search":
+                qs = urllib.parse.parse_qs(parsed.query)
+                q = (qs.get("q") or [""])[0]
+                self._send_json({"ok": True, "results": ctrl.discovery_search(q)})
+                return
+            if path == "/api/discovery/chart":
+                qs = urllib.parse.parse_qs(parsed.query)
+                sym = (qs.get("symbol") or [""])[0]
+                if not sym:
+                    self._send_json({"ok": False, "error": "Missing 'symbol' query parameter"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    self._send_json({"ok": True, "chart": ctrl.discovery_chart(sym)})
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if path == "/api/discovery/watchlist":
+                self._send_json({"ok": True, "tickers": load_custom_tickers(ctrl.custom_tickers_path)})
+                return
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def _check_csrf(self) -> bool:
-            """Reject cross-origin / non-JSON form POSTs (#14 CSRF hardening)."""
+            """Reject cross-origin / DNS-rebinding / non-JSON form POSTs."""
+            if not _is_allowed_local_host(self.headers.get("Host") or ""):
+                return False
             ctype = (self.headers.get("Content-Type") or "").lower()
             if not ctype.startswith("application/json"):
                 return False
             if self.headers.get("X-OptionsLab-Client") != "1":
                 return False
-            origin = (self.headers.get("Origin") or "").lower()
-            if origin and not (origin.startswith("http://127.0.0.1") or origin.startswith("http://localhost")):
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and not _is_allowed_local_origin(origin):
                 return False
             return True
 
@@ -401,6 +612,26 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/positions/close":
                     res = ctrl.close_open_position(str(body["id"]), float(body["pnl"]))
                     self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
+                    return
+                if path == "/api/discovery/inspect":
+                    sym = str(body.get("symbol", "")).strip()
+                    res = ctrl.discovery_inspect_symbol(sym, refresh_cache=bool(body.get("refresh_cache", False)))
+                    self._send_json({"ok": True, "item": res})
+                    return
+                if path == "/api/discovery/scan":
+                    res = ctrl.discovery_scan(body)
+                    self._send_json({"ok": True, "report": res})
+                    return
+                if path == "/api/discovery/watchlist":
+                    act = str(body.get("action", "add")).lower()
+                    sym = str(body.get("symbol", "")).strip()
+                    tickers = ctrl.manage_custom_watchlist(
+                        act,
+                        sym,
+                        category=str(body.get("category", "Custom_Discovery")),
+                        notes=str(body.get("notes", "")),
+                    )
+                    self._send_json({"ok": True, "tickers": tickers, "state": ctrl.get_state()})
                     return
                 if path == "/api/alerts/ack":
                     aid = body.get("id")
