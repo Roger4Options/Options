@@ -10,14 +10,50 @@
   let lastArmedCount = 0;
 
   const TAB_STORAGE_KEY = "options_lab_active_tab";
-  const VALID_TABS = ["action", "radar", "positions", "feed", "discovery"];
+  const EXPLORE_SUB_KEY = "options_lab_explore_sub";
+  const VALID_TABS = ["today", "portfolio", "explore"];
+  let activeExploreSub = (function () {
+    try {
+      const saved = sessionStorage.getItem(EXPLORE_SUB_KEY);
+      if (saved === "radar" || saved === "discovery") return saved;
+    } catch (_) {}
+    return "radar";
+  })();
   let activeTab = (function () {
     try {
       const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
       if (VALID_TABS.includes(saved)) return saved;
+      if (saved === "action" || saved === "feed") return "today";
+      if (saved === "positions") return "portfolio";
+      if (saved === "radar") { activeExploreSub = "radar"; return "explore"; }
+      if (saved === "discovery") { activeExploreSub = "discovery"; return "explore"; }
     } catch (_) {}
-    return "action";
+    return "today";
   })();
+
+  const GLOSSARY_TIPS = {
+    vrp: "Volatility Risk Premium (IV minus Realized Vol). Positive = options are priced richer than actual movement (good for sellers). Below 0 = hard stand-down.",
+    bp: "Buying Power: cash or margin locked by your broker while the trade is open. Return % is measured on this deployed capital.",
+    r1: "1R (Risk Unit): the exact dollar loss if your hard stop-loss is hit (1%–3% of JDB capital). Profits are measured in multiples of 1R.",
+    k1: "K1 Milestone: first profit checkpoint. For JDB Cake+Cherry, close linear shares at K1 and let the option ladder ride.",
+    dte: "Days to Expiration: calendar days left until option expiry. TimeFlies exits unconditionally at 2 DTE.",
+    ibs: "Internal Bar Strength = (Close - Low) / (High - Low). Below 0.25 means price closed near the bottom of the day's range.",
+    rsi2: "2-day Relative Strength Index (0–100). Below 10 inside an uptrend signals sharp short-term washout; above 70 signals bounce completion.",
+    beta: "Net Beta Risk: total open Long risk minus total open Short risk across your portfolio.",
+    corr: "Correlated Equity Cap (6%): max combined risk in the same direction across correlated stocks/indices.",
+    pf: "Profit Factor = gross winning dollars divided by gross losing dollars. Above 1.5 is strong; above 2.0 is excellent.",
+    secular: "Secular = multi-year structural trend (3–10+ years), like Rolls-Royce or Rheinmetall, rather than a short bounce.",
+    golden_pocket: "50%–61.8% Fibonacci bounce zone after a trend breakdown. Hard stop sits just above at 69.44%.",
+    quick_tp: "Quick 50% TP Rule: if unrealized profit reaches +50% of Buying Power with more than half of DTE remaining, consider taking profits early.",
+    live_rr: "Reward-to-Risk ratio recalculated from the current live price. JDB requires at least 5.0x at entry.",
+    breadth: "Percentage of watchlist stocks currently trading above their Weekly 20-EMA trend line.",
+  };
+  const tip = (key, align = "") => {
+    const text = GLOSSARY_TIPS[key];
+    if (!text) return "";
+    const cls = align ? ` tip-${align}` : "";
+    return `<span class="tip-icon${cls}" tabindex="0" data-tip="${esc(text)}" aria-label="${esc(text)}">?</span>`;
+  };
 
   const fmtUsd = (n) => {
     const v = Number(n || 0);
@@ -29,26 +65,58 @@
     return s === "M" ? "Monthly" : (s === "W" ? "Weekly" : (s === "D" ? "Daily" : s));
   };
   const humanTier = (t) => ({
-    TIER1: "Tier 1",
-    TIER2: "Tier 2 · 50% Limit",
-    POSSIBLE: "Possible",
-    TIMEFLIES: "TimeFlies",
-    MR_DAILY: "RSI(2)+IBS · Daily",
+    TIER1: "Confirmed (Tier 1)",
+    TIER2: "50% Fib Trap",
+    POSSIBLE: "Developing",
+    TIMEFLIES: "Weekly Income",
+    MR_DAILY: "2-Day Dip",
   }[t] || t);
   const humanSetup = (code) => ({
-    C1_MA_BREAK_LONG: "Dominant MA Breakout",
-    C1_MA_BREAK_SHORT: "Dominant MA Breakdown",
-    C2_FIB50_SHORT: "50% Fib Retracement",
-    C3_BB_BULL_LONG: "Bollinger Pullback",
-    C3_BB_BEAR_SHORT: "Bollinger Rejection",
-    C4_RSI_DIV_SHORT: "RSI Divergence",
-    TIMEFLIES_5LEG: "TimeFlies 5-Leg",
-    RSI2_IBS_LONG: "Connors RSI(2)+IBS",
-    SECULAR_BREAKOUT_LONG: "Secular 52w Breakout",
-    SECULAR_PULLBACK_LONG: "Secular Leader Pullback",
-    TURNAROUND_RECLAIM_LONG: "Stage-2 Turnaround Reclaim",
-    PARABOLIC_EXTENDED_WATCH: "Parabolic Extension Watch",
+    C1_MA_BREAK_LONG: "Trend MA Breakout",
+    C1_MA_BREAK_SHORT: "Trend MA Breakdown",
+    C2_FIB50_SHORT: "50% Fib Bounce Short",
+    C3_BB_BULL_LONG: "Lower Band Pullback",
+    C3_BB_BEAR_SHORT: "Upper Band Rejection",
+    C4_RSI_DIV_SHORT: "Momentum Divergence",
+    TIMEFLIES_5LEG: "Weekly Income Tent",
+    RSI2_IBS_LONG: "2-Day Dip Buy (RSI2+IBS)",
+    SECULAR_BREAKOUT_LONG: "Multi-Year Breakout",
+    SECULAR_PULLBACK_LONG: "Leader Pullback",
+    TURNAROUND_RECLAIM_LONG: "Turnaround Reclaim",
+    PARABOLIC_EXTENDED_WATCH: "Too Extended — Wait",
+    MONITOR: "Monitor Only",
   }[code] || String(code || "").replace(/_/g, " "));
+  const humanState = (st, s = null) => {
+    const pl = (s && s.payload) || {};
+    if (s && s.sleeve === "timeflies") {
+      if (st === "BLOCKED_NEG_VRP" || (pl.vrp_pts != null && Number(pl.vrp_pts) < 0)) return "Stand Down · Negative VRP";
+      if (st === "INVALIDATED") return "Stand Down · High IV";
+    }
+    if (s && s.sleeve === "mean_reversion" && st === "INVALIDATED" && pl.above_trend === false) {
+      return "Stand Down · Bear Trend";
+    }
+    return ({
+      ENTRY_SIGNAL: "Ready to Enter",
+      APPROACHING: "Near Trigger",
+      ARMED: "Watching",
+      INVALIDATED: "Cancelled",
+      FILLED: "Open / Filled",
+      DISMISSED: "Dismissed",
+      BLOCKED_HELD: "Blocked · Held",
+      BLOCKED_SECTOR: "Blocked · Sector Full",
+      BLOCKED_RISK: "Blocked · Risk Full",
+      BLOCKED_OPEN: "Blocked · Cycle Open",
+      BLOCKED_NEG_VRP: "Stand Down · Negative VRP",
+    }[st] || st);
+  };
+  const humanInstrument = (inst) => ({
+    option_spread: "EU Option Spread",
+    cme_micro_future: "CME Micro",
+    cme_emini_future: "CME E-Mini",
+    option_5leg: "TimeFlies 5-Leg",
+    linear_shares: "Linear Shares",
+    jdb_original: "JDB Cake+Cherry",
+  }[inst] || inst);
   const esc = (v) => String(v ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -67,8 +135,31 @@
     BLOCKED_OPEN: "b-approach", BLOCKED_NEG_VRP: "b-invalid"
   }[st] || "b-armed");
 
-  function switchTab(tabName) {
-    if (!VALID_TABS.includes(tabName)) tabName = "action";
+  function switchExploreSub(sub) {
+    activeExploreSub = (sub === "discovery") ? "discovery" : "radar";
+    try { sessionStorage.setItem(EXPLORE_SUB_KEY, activeExploreSub); } catch (_) {}
+    document.querySelectorAll("#exploreModeSwitch .seg-btn").forEach(btn => {
+      const on = btn.dataset.sub === activeExploreSub;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll(".explore-subpanel").forEach(p => {
+      p.classList.toggle("active", p.id === `explore-${activeExploreSub}`);
+    });
+    const hint = document.getElementById("exploreModeHint");
+    if (hint) {
+      hint.textContent = activeExploreSub === "discovery"
+        ? "Search any global company (like Rolls-Royce) or scan EU/UK & US leaders across all strategies"
+        : "Watching armed setups from your active universe + tracked global stocks";
+    }
+  }
+
+  function switchTab(tabName, exploreSub = null) {
+    if (tabName === "action") tabName = "today";
+    if (tabName === "positions") tabName = "portfolio";
+    if (tabName === "radar") { tabName = "explore"; exploreSub = "radar"; }
+    if (tabName === "discovery") { tabName = "explore"; exploreSub = "discovery"; }
+    if (!VALID_TABS.includes(tabName)) tabName = "today";
     activeTab = tabName;
     try { sessionStorage.setItem(TAB_STORAGE_KEY, tabName); } catch (_) {}
     document.querySelectorAll(".ws-tab").forEach(btn => {
@@ -79,26 +170,53 @@
     document.querySelectorAll(".tab-panel").forEach(panel => {
       panel.classList.toggle("active", panel.id === `panel-${tabName}`);
     });
+    if (tabName === "explore" && exploreSub) switchExploreSub(exploreSub);
   }
 
-  // Restore saved tab immediately on load
+  function openBellDrawer() {
+    const bd = document.getElementById("bellDrawerBackdrop");
+    if (bd) {
+      bd.classList.add("open");
+      bd.setAttribute("aria-hidden", "false");
+    }
+  }
+  function closeBellDrawer() {
+    const bd = document.getElementById("bellDrawerBackdrop");
+    if (bd) {
+      bd.classList.remove("open");
+      bd.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  // Restore saved tab & explore sub-view immediately on load
   switchTab(activeTab);
+  switchExploreSub(activeExploreSub);
   document.getElementById("workspaceTabs").addEventListener("click", (e) => {
     const btn = e.target.closest(".ws-tab");
     if (btn && btn.dataset.tab) switchTab(btn.dataset.tab);
   });
+  document.getElementById("exploreModeSwitch").addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (btn && btn.dataset.sub) switchExploreSub(btn.dataset.sub);
+  });
+  document.getElementById("btnBell").onclick = openBellDrawer;
+  document.getElementById("btnCloseDrawer").onclick = closeBellDrawer;
+  document.getElementById("bellDrawerBackdrop").addEventListener("click", (e) => {
+    if (e.target.id === "bellDrawerBackdrop") closeBellDrawer();
+  });
 
-  // Modal keyboard & backdrop UX
+  // Modal & drawer keyboard / backdrop UX
   function closeAllModals() {
     document.querySelectorAll(".modal-backdrop.open").forEach(m => m.classList.remove("open"));
+    closeBellDrawer();
   }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeAllModals();
       return;
     }
-    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && activeTab === "action" && currentActionQueue.length > 0) {
-      if (document.querySelector(".modal-backdrop.open")) return;
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && activeTab === "today" && currentActionQueue.length > 0) {
+      if (document.querySelector(".modal-backdrop.open") || document.getElementById("bellDrawerBackdrop").classList.contains("open")) return;
       const tag = (document.activeElement && document.activeElement.tagName) || "";
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || (document.activeElement && document.activeElement.isContentEditable)) return;
       e.preventDefault();
@@ -120,7 +238,7 @@
 
   // Sync initial Notification button label
   if ("Notification" in window && Notification.permission === "granted") {
-    document.getElementById("btnNotif").textContent = "Alerts ON";
+    document.getElementById("btnNotif").textContent = "Browser Alerts ON";
   }
 
   async function api(url, method = "GET", body = null) {
@@ -272,8 +390,12 @@
       inspEl.innerHTML = "";
       emptyHost.innerHTML = `
         <div class="empty-state">
-          <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;">No active ENTRY_SIGNAL or APPROACHING triggers right now</div>
-          <div>Watcher is actively monitoring <b>${lastArmedCount}</b> armed setups. <a href="#" onclick="event.preventDefault();switchTab('radar');" style="color:var(--text);text-decoration:underline;font-weight:600;">Inspect Watchlist Radar &rarr;</a></div>
+          <div style="font-size:14.5px;font-weight:700;color:var(--text);margin-bottom:5px;">All quiet today — nothing needs an order right now</div>
+          <div>Live watcher is monitoring <b>${lastArmedCount}</b> setups automatically.
+            <a href="#" onclick="event.preventDefault();switchTab('explore','radar');" style="color:var(--text);text-decoration:underline;font-weight:600;margin-left:4px;">Browse Watchlist &rarr;</a>
+            <span class="muted" style="margin:0 6px;">&middot;</span>
+            <a href="#" onclick="event.preventDefault();switchTab('explore','discovery');" style="color:var(--text);text-decoration:underline;font-weight:600;">Explore Global Stocks &rarr;</a>
+          </div>
         </div>`;
       return;
     }
@@ -327,8 +449,8 @@
 
       const pillCls = isEntry ? "entry" : (isStandDown ? "risk" : "appr");
       const pillTxt = isTf
-        ? (isEntry ? "ENTER" : (isStandDown ? "STAND DOWN" : "ARMED"))
-        : (isEntry ? "ENTRY" : "APPR");
+        ? (isEntry ? "ENTER" : (isStandDown ? "WAIT" : "WATCH"))
+        : (isEntry ? "READY" : "NEAR");
 
       return `
         <div class="q-row ${isEntry ? 'entry' : 'approaching'} ${isSel ? 'selected' : ''}"
@@ -355,15 +477,15 @@
     const mrQueue = currentActionQueue.filter(s => s.sleeve === "mean_reversion");
     let queueHtml = "";
     if (tfQueue.length) {
-      queueHtml += `<div class="queue-group-hdr"><span>Sleeve 1 &middot; TimeFlies</span><span class="mono">${tfQueue.length}</span></div>`;
+      queueHtml += `<div class="queue-group-hdr"><span>Weekly Income &middot; TimeFlies</span><span class="mono">${tfQueue.length}</span></div>`;
       queueHtml += tfQueue.map(renderQueueRow).join("");
     }
     if (jdbQueue.length) {
-      queueHtml += `<div class="queue-group-hdr"><span>Sleeve 2 &middot; JDB</span><span class="mono">${jdbQueue.length}</span></div>`;
+      queueHtml += `<div class="queue-group-hdr"><span>Big Swings &middot; JDB</span><span class="mono">${jdbQueue.length}</span></div>`;
       queueHtml += jdbQueue.map(renderQueueRow).join("");
     }
     if (mrQueue.length) {
-      queueHtml += `<div class="queue-group-hdr"><span>Sleeve 3 &middot; Connors RSI(2)+IBS</span><span class="mono">${mrQueue.length}</span></div>`;
+      queueHtml += `<div class="queue-group-hdr"><span>2-Day Dips &middot; RSI(2)+IBS</span><span class="mono">${mrQueue.length}</span></div>`;
       queueHtml += mrQueue.map(renderQueueRow).join("");
     }
     listEl.innerHTML = queueHtml;
@@ -383,9 +505,7 @@
     const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : "";
     const distCol = s.distance_pct <= 0 ? "var(--green)" : "var(--amber)";
 
-    const inspStateTxt = (s.sleeve === "timeflies" && (s.state === "BLOCKED_NEG_VRP" || ((s.payload || {}).vrp_pts != null && Number(s.payload.vrp_pts) < 0)))
-      ? "STAND DOWN — NEG VRP"
-      : (s.sleeve === "timeflies" && s.state === "INVALIDATED" ? "STAND DOWN — IV CAP" : s.state);
+    const inspStateTxt = humanState(s.state, s);
 
     inspEl.className = `inspector-pane ${isEntry ? "entry" : "approaching"}`;
     inspEl.innerHTML = `
@@ -397,25 +517,25 @@
           ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>` : ''}
           ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>` : ''}
         </div>
-        <span class="badge ${badgeClass(s.state)}">${inspStateTxt}</span>
+        <span class="badge ${badgeClass(s.state)}">${esc(inspStateTxt)}</span>
       </div>
 
       <div class="levels mono">
         ${s.sleeve === "timeflies" ? `
           <div><span>Spot</span><b>${s.last_price}</b></div>
           <div><span>ATM IV / Cap</span><b>${(s.payload || {}).atm_iv_pct ?? '—'}% / &le;${(s.payload || {}).max_iv_cap_pct ?? '—'}%</b></div>
-          <div><span>VRP (IV &minus; RV)</span><b style="color:${((s.payload || {}).vrp_pts ?? 0) < 0 ? 'var(--red)' : 'var(--green)'};">${(s.payload || {}).vrp_pts != null ? (Number(s.payload.vrp_pts) >= 0 ? '+' : '') + s.payload.vrp_pts + ' pts' : '—'}</b></div>
-          <div><span>2-DTE Breakevens</span><b style="color:#4ade80;">${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
+          <div><span>VRP ${tip("vrp")}</span><b style="color:${((s.payload || {}).vrp_pts ?? 0) < 0 ? 'var(--red)' : 'var(--green)'};">${(s.payload || {}).vrp_pts != null ? (Number(s.payload.vrp_pts) >= 0 ? '+' : '') + s.payload.vrp_pts + ' pts' : '—'}</b></div>
+          <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b style="color:#4ade80;">${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
         ` : (s.sleeve === "mean_reversion" ? `
           <div><span>Live / Micro</span><b>${s.last_price} <span class="muted">(${(s.payload || {}).micro || 'Micro'})</span></b></div>
-          <div><span>RSI(2) / IBS</span><b style="color:${Number((s.payload || {}).rsi2) < 10 && Number((s.payload || {}).ibs) < 0.25 ? 'var(--green)' : 'var(--amber)'};">${(s.payload || {}).rsi2 ?? '—'} / ${(s.payload || {}).ibs ?? '—'}</b></div>
-          <div><span>SMA200 Regime</span><b style="color:${(s.payload || {}).above_trend ? 'var(--green)' : 'var(--red)'};">${(s.payload || {}).above_trend ? 'ABOVE' : 'BELOW'} (${(s.payload || {}).trend_ma ?? '—'})</b></div>
-          <div><span>Stop (-3&times;ATR) / Target</span><b style="color:#f87171;">${s.stop_price || '—'}</b> <span style="display:inline;color:#4ade80;">/ ${s.target_price || '—'}</span></div>
+          <div><span>RSI(2) ${tip("rsi2")} / IBS ${tip("ibs")}</span><b style="color:${Number((s.payload || {}).rsi2) < 10 && Number((s.payload || {}).ibs) < 0.25 ? 'var(--green)' : 'var(--amber)'};">${(s.payload || {}).rsi2 ?? '—'} / ${(s.payload || {}).ibs ?? '—'}</b></div>
+          <div><span>Trend Filter</span><b style="color:${(s.payload || {}).above_trend ? 'var(--green)' : 'var(--red)'};">${(s.payload || {}).above_trend ? 'Bullish (> SMA200)' : 'Bearish (< SMA200)'}</b></div>
+          <div><span>Hard Stop / Exit</span><b style="color:#f87171;">${s.stop_price || '—'}</b> <span style="display:inline;color:#4ade80;">/ ${s.target_price || '—'}</span></div>
         ` : `
-          <div><span>Live</span><b>${s.last_price}</b></div>
-          <div><span>Trigger</span><b>${s.trigger_price}</b> <span style="display:inline;color:${distCol};font-size:11px;">(${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%)</span></div>
-          <div><span>Stop (-1R)</span><b style="color:#f87171;">${s.stop_price || '—'}</b></div>
-          <div><span>K1 / Target</span><b style="color:#4ade80;">${s.k1_price || '—'} / ${s.target_price || '—'}</b></div>
+          <div><span>Live Price</span><b>${s.last_price}</b></div>
+          <div><span>Entry Trigger ${s.tier === "TIER2" ? tip("golden_pocket") : ""}</span><b>${s.trigger_price}</b> <span style="display:inline;color:${distCol};font-size:11px;">(${s.distance_pct > 0 ? '+' : ''}${s.distance_pct}%)</span></div>
+          <div><span>Hard Stop (-1R) ${tip("r1")}</span><b style="color:#f87171;">${s.stop_price || '—'}</b></div>
+          <div><span>K1 ${tip("k1", "left")} / Target</span><b style="color:#4ade80;">${s.k1_price || '—'} / ${s.target_price || '—'}</b></div>
         `)}
       </div>
 
@@ -423,13 +543,13 @@
       <div class="highlight-row">
         ${hasMr ? `
         <div class="hl-pill return">
-          <span class="hl-k">Max Possible Return</span>
+          <span class="hl-k">Max Possible Return ${tip("bp", "right")}</span>
           <div class="num"><b style="color:var(--green);font-size:13.5px;">+${mr.return_on_bp_pct}% on BP</b> <span class="muted">(+${fmtUsd(mr.max_return_usd)} &middot; +${mr.max_r}R${acctTag})</span></div>
           <div class="muted">Risk ${fmtUsd(mr.risk_usd)} &middot; ${mr.basis || ''}</div>
         </div>` : ''}
         ${hasBest ? `
         <div class="hl-pill vehicle">
-          <span class="hl-k" style="color:var(--amber);">&#9733; Most Efficient Vehicle</span>
+          <span class="hl-k" style="color:var(--amber);">&#9733; Best Instrument</span>
           <div><b>${s.payload.best_label}</b></div>
           <div class="muted">${s.payload.best_reason || ''}</div>
         </div>` : ''}
@@ -439,15 +559,15 @@
 
       <div class="ticket-block">
         <div class="ticket-head">
-          <span class="ticket-label">Execution Ticket</span>
-          <button class="ghost sm" onclick="copyInspectorTicket(this)" title="Copy execution ticket to clipboard">Copy</button>
+          <span class="ticket-label">Order Ticket</span>
+          <button class="ghost sm" onclick="copyInspectorTicket(this)" title="Copy order ticket to clipboard">Copy</button>
         </div>
         <div class="ticket">${formatTicketHtml(s.execution_summary)}</div>
         ${s.wait_note ? `<div class="card-wait">${esc(s.wait_note)}</div>` : ''}
       </div>
 
       <div class="insp-actions">
-        <button class="primary sm" onclick="openVizModal('${encKey}')">Full Chart &amp; Spread Audit</button>
+        <button class="primary sm" onclick="openVizModal('${encKey}')">Chart &amp; Quote Audit</button>
         <button class="success sm" onclick="openFillModal('${encKey}')">Mark Filled &rarr; Log Trade</button>
         <button class="danger sm" onclick="dismissSig('${encKey}')">Dismiss</button>
       </div>
@@ -488,7 +608,7 @@
         : (isMr
           ? `SL ${s.stop_price} / Tgt ${s.target_price}<div class="muted">${pl.micro || 'Micro'} · Exit PrevHi/SMA5/7d</div>`
           : `${s.stop_price} / ${s.k1_price || '—'} / ${s.target_price}`);
-      const radarStateTxt = (isMr && s.state === "INVALIDATED" && !pl.above_trend) ? "STAND DOWN (BEAR)" : s.state;
+      const radarStateTxt = humanState(s.state, s);
       const mr = s.max_return || {};
       const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : '';
       const mrCell = (mr.max_return_usd > 0)
@@ -496,7 +616,7 @@
         : `<span class="muted">—</span>`;
       return `
       <tr>
-        <td><span class="badge ${badgeClass(s.state)}">${radarStateTxt}</span></td>
+        <td><span class="badge ${badgeClass(s.state)}">${esc(radarStateTxt)}</span></td>
         <td>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             <strong style="font-size:13.5px;color:#fff;">${s.symbol}</strong>
@@ -506,8 +626,8 @@
           <div class="muted">${s.category}</div>
         </td>
         <td>
-          <div><b>${s.tier}</b> <span class="muted">(${s.timeframe})</span></div>
-          <div class="muted">${s.setup_type} · ${s.direction.toUpperCase()}</div>
+          <div><b>${esc(humanSetup(s.setup_type))}</b> <span class="muted">(${humanTf(s.timeframe)})</span></div>
+          <div class="muted">${esc(humanTier(s.tier))} · ${s.direction.toUpperCase()}</div>
         </td>
         <td class="mono right"><b>${s.last_price}</b></td>
         <td class="mono right">${trigCell}</td>
@@ -543,17 +663,24 @@
     }
     if (alerts.length) lastSeenAlertId = Math.max(lastSeenAlertId, alerts[0].id);
 
-    // Topbar Heartbeat Pill
-    const hbPill = document.getElementById("heartbeatPill");
+    // Topbar Mode Pill & Live Heartbeat
+    const modePill = document.getElementById("activeModePill");
+    const modeText = document.getElementById("activeModeText");
     const hbText = document.getElementById("heartbeatText");
     const hasPoll = Boolean(meta.last_fast_poll_at && meta.last_fast_poll_at !== "—");
-    hbPill.classList.toggle("idle", !hasPoll);
-    hbText.textContent = hasPoll ? `Live · ${meta.last_fast_poll_at}` : "Watcher Idle";
-    hbPill.title = `Fast poll: ${meta.last_fast_poll_at || '—'} (${meta.last_quotes_count || 0} quotes) | Slow sync: ${meta.last_slow_sync_at || '—'}`;
+    const shortMode = cap.strategy_mode === "barbell"
+      ? "Barbell"
+      : (cap.strategy_mode === "timeflies_only" ? "TimeFlies" : (cap.strategy_mode === "mean_reversion_only" ? "2-Day Dips" : "JDB Only"));
+    if (modePill) {
+      modePill.classList.toggle("idle", !hasPoll);
+      modePill.title = `Profile: ${state.active_profile} | Last poll: ${meta.last_fast_poll_at || '—'} (${meta.last_quotes_count || 0} quotes) | Last sync: ${meta.last_slow_sync_at || '—'} — Click to open Settings`;
+    }
+    if (modeText) modeText.textContent = `${state.active_profile} · ${fmtUsd(cap.total_account_usd)} · ${shortMode}`;
+    if (hbText) hbText.textContent = hasPoll ? `· Live` : `· Idle`;
 
-    // Profile selector
+    // Profile selector (inside Settings modal)
     const sel = document.getElementById("profileSelect");
-    if (!sel.options.length || sel.value !== state.active_profile) {
+    if (sel && (!sel.options.length || sel.value !== state.active_profile)) {
       sel.innerHTML = (state.profiles || []).map(p => {
         const tag = p.strategy_mode === "barbell" ? "BARBELL" : (p.strategy_mode === "timeflies_only" ? "TIMEFLIES" : "JDB ONLY");
         const instPart = p.strategy_mode === "timeflies_only" ? "" : ` · ${p.jdb_instrument.toUpperCase()}`;
@@ -598,47 +725,42 @@
     const jdbUsedPct = Math.min(100, Math.round((jdbUsed / jdbCapTotal) * 100));
     const jdbBarCol = jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--text-secondary)");
 
-    // 5 Executive KPI Cards (Action Queue split cleanly by Sleeve 1: TF, Sleeve 2: JDB, Sleeve 3: MR)
+    // 4 Executive KPI Cards (Heartbeat now lives cleanly in the topbar pill)
     const tfQueued = queue.filter(s => s.sleeve === "timeflies");
     const jdbQueued = queue.filter(s => s.sleeve === "jdb");
     const mrQueued = queue.filter(s => s.sleeve === "mean_reversion");
     const tfKpiTag = tfQueued.length
-      ? (tfQueued[0].state === "ENTRY_SIGNAL" ? "ENTER" : ((tfQueued[0].state === "BLOCKED_NEG_VRP" || tfQueued[0].state === "INVALIDATED") ? "STAND DOWN" : "ARMED"))
-      : (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only" ? "OFF" : "0");
+      ? (tfQueued[0].state === "ENTRY_SIGNAL" ? "Ready" : ((tfQueued[0].state === "BLOCKED_NEG_VRP" || tfQueued[0].state === "INVALIDATED") ? "Stand Down" : "Watching"))
+      : (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only" ? "Off" : "0");
     const jdbEntryCnt = jdbQueued.filter(s => s.state === "ENTRY_SIGNAL").length;
     const jdbApprCnt = jdbQueued.filter(s => s.state === "APPROACHING").length;
-    const mrSubTag = cap.enable_mean_reversion ? ` · MR: <b>${mrQueued.length}</b>` : "";
+    const mrSubTag = cap.enable_mean_reversion ? ` · Dips: <b>${mrQueued.length}</b>` : "";
 
     document.getElementById("kpiGrid").innerHTML = `
       <div class="kpi" style="--accent: var(--border-strong);">
-        <div class="label">Active Account &amp; Mode</div>
+        <div class="label">Account &amp; Strategy</div>
         <div class="value">${fmtUsd(cap.total_account_usd)}</div>
-        <div class="sub">${modeLabel} · <b>${(cap.jdb_instrument_mode || "").toUpperCase()}</b></div>
+        <div class="sub">${shortMode} · <b>${(cap.jdb_instrument_mode || "").toUpperCase()}</b></div>
       </div>
       <div class="kpi" style="--accent: ${entries.length ? 'var(--green)' : (queue.length ? 'var(--amber)' : 'var(--border-strong)')};">
-        <div class="label">Action Queue (By Sleeve)</div>
-        <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${queue.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${entries.length} entry)</span></div>
-        <div class="sub">TF: <b>${tfQueued.length}</b> (${tfKpiTag}) · JDB: <b>${jdbQueued.length}</b> (${jdbEntryCnt}E / ${jdbApprCnt}A)${mrSubTag}</div>
+        <div class="label">Needs Attention Today</div>
+        <div class="value" style="color:${entries.length ? 'var(--green)' : 'var(--text)'}">${queue.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${entries.length} ready)</span></div>
+        <div class="sub">Income: <b>${tfKpiTag}</b> · Swings: <b>${jdbQueued.length}</b> (${jdbEntryCnt} ready / ${jdbApprCnt} near)${mrSubTag}</div>
       </div>
       <div class="kpi" style="--accent: ${totUnrl == null ? 'var(--border-strong)' : (totUnrl >= 0 ? 'var(--green)' : 'var(--red)')};">
-        <div class="label">Current Unrealized Return</div>
+        <div class="label">Open Return on BP ${tip("bp")}</div>
         <div class="value" style="color:${unrlCol};">${unrlPrimary} <span style="font-size:13px;font-weight:600;color:${unrlCol};opacity:0.88;">${totUnrl != null ? `(${totUnrl >= 0 ? '+' : ''}${fmtUsd(totUnrl)})` : ''}</span></div>
-        <div class="sub">${openPos.length} open · ${jrn.has_estimated_marks ? 'Includes BS/tent est.' : 'Live mark-to-market'}</div>
+        <div class="sub">${openPos.length} open · ${jrn.has_estimated_marks ? 'Includes option est.' : 'Live mark-to-market'}</div>
       </div>
       <div class="kpi" style="--accent: ${jdbUsedPct >= 90 ? 'var(--red)' : (jdbUsedPct >= 65 ? 'var(--amber)' : 'var(--border-strong)')};">
-        <div class="label">Remaining JDB Risk Budget</div>
+        <div class="label">Available Risk Budget ${tip("r1", "left")}</div>
         <div class="value">${fmtUsd(jdbRem)}</div>
         <div class="mini-bar"><div class="mini-bar-fill" style="width:${jdbUsedPct}%;background:${jdbBarCol};"></div></div>
         <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${pos.jdb_capacity_status || "OK"})</div>
       </div>
-      <div class="kpi" style="--accent: var(--border-strong);">
-        <div class="label">Watcher &amp; Sync Heartbeat</div>
-        <div class="value" style="font-size:16px;">${meta.last_fast_poll_at || "—"}</div>
-        <div class="sub">${meta.last_quotes_count ?? 0} live quotes · Sync ${meta.last_slow_sync_at || "—"}</div>
-      </div>
     `;
 
-    // Macro & Event Status Strip
+    // Compact Market Weather Strip
     const upMac = state.upcoming_macro_events || [];
     const macWarnHtml = upMac.length
       ? `<div class="macro-event-callout">
@@ -648,23 +770,32 @@
       : "";
     document.getElementById("macroBanner").innerHTML = `
       <div class="macro-chips">
-        <div class="macro-chip"><span class="k">JDB Macro</span><span class="v">${macro.jdb_macro_verdict || "—"}</span></div>
-        <div class="macro-chip"><span class="k">Breadth</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
-        <div class="macro-chip"><span class="k">TimeFlies Vol/VRP</span><span class="v">${String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")}</span></div>
-        ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">RSI(2)+IBS (MR)</span><span class="v">${macro.mr_verdict}</span></div>` : ""}
+        <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${macro.jdb_macro_verdict || "—"}</span></div>
+        <div class="macro-chip"><span class="k">Breadth ${tip("breadth")}</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
+        <div class="macro-chip"><span class="k">TimeFlies Vol / VRP ${tip("vrp")}</span><span class="v">${String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")}</span></div>
+        ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">2-Day Dips</span><span class="v">${macro.mr_verdict}</span></div>` : ""}
       </div>
       ${macWarnHtml}
     `;
 
-    // Update Workspace Tab Badges
-    const bAction = document.getElementById("tabBadgeAction");
-    bAction.textContent = queue.length;
-    bAction.className = "tab-pill" + (entries.length ? " hot-green" : (approaching.length ? " hot-amber" : ""));
-    document.getElementById("tabBadgeRadar").textContent = activeRadarCount;
-    document.getElementById("tabBadgePositions").textContent = openPos.length;
-    const bFeed = document.getElementById("tabBadgeFeed");
-    bFeed.textContent = unackAlerts;
-    bFeed.className = "tab-pill" + (unackAlerts > 0 ? " hot-amber" : "");
+    // Update 3-Tab & Bell Badges
+    const bToday = document.getElementById("tabBadgeToday");
+    if (bToday) {
+      bToday.textContent = queue.length;
+      bToday.className = "tab-pill" + (entries.length ? " hot-green" : (approaching.length ? " hot-amber" : ""));
+    }
+    const bPort = document.getElementById("tabBadgePortfolio");
+    if (bPort) bPort.textContent = openPos.length;
+    const bExp = document.getElementById("tabBadgeExplore");
+    if (bExp) bExp.textContent = activeRadarCount;
+    const bSubR = document.getElementById("subBadgeRadar");
+    if (bSubR) bSubR.textContent = activeRadarCount;
+
+    const bellBadge = document.getElementById("bellBadge");
+    if (bellBadge) {
+      bellBadge.textContent = String(unackAlerts);
+      bellBadge.style.display = unackAlerts > 0 ? "inline-flex" : "none";
+    }
     document.getElementById("unackCountBadge").textContent = `${unackAlerts} unread`;
 
     // TAB 1: Dedicated TimeFlies Weekly Sleeve Status Panel
@@ -735,9 +866,9 @@
             <div class="tf-status-metrics mono">
               <div><span>Symbol / Spot</span><b>${s.symbol} · ${s.last_price}</b></div>
               <div><span>ATM IV vs Cap</span><b>${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b></div>
-              <div><span>VRP (IV &minus; RV)</span><b style="color:${vrpColor};">${vrpVal != null ? (Number(vrpVal) >= 0 ? '+' : '') + vrpVal + ' pts' : '—'}</b></div>
-              <div><span>Deployed BP · Max Return</span><b>${fmtUsd(bpUsd)} · <span style="color:var(--green);">+${mr.return_on_bp_pct ?? 10}%${mr.max_return_usd ? ' (+' + fmtUsd(mr.max_return_usd) + ')' : ''}</span></b></div>
-              <div><span>2-DTE Breakevens</span><b>${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
+              <div><span>VRP ${tip("vrp")}</span><b style="color:${vrpColor};">${vrpVal != null ? (Number(vrpVal) >= 0 ? '+' : '') + vrpVal + ' pts' : '—'}</b></div>
+              <div><span>Deployed BP ${tip("bp")} · Max Return</span><b>${fmtUsd(bpUsd)} · <span style="color:var(--green);">+${mr.return_on_bp_pct ?? 10}%${mr.max_return_usd ? ' (+' + fmtUsd(mr.max_return_usd) + ')' : ''}</span></b></div>
+              <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b>${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
             </div>
             <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
               <div style="color:var(--text-secondary);">${esc(s.wait_note || macro.timeflies_vol_verdict || "")}</div>
@@ -762,8 +893,8 @@
     const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
     const exposureInnerHtml = `
       <div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:8px;align-items:center;">
-        <div><b>Net Beta Risk:</b> <span class="num" style="color:var(--green)">Long ${fmtUsd(exp.long_risk_usd)}</span> vs <span class="num" style="color:var(--red)">Short ${fmtUsd(exp.short_risk_usd)}</span> <span class="muted">(Net: <b style="color:var(--text)">${exp.net_direction || 'FLAT'} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b>)</span></div>
-        <div class="num"><b>Correlated Equity (${exp.equity_dominant_side || 'FLAT'}):</b> <b style="color:${capCol}">${exp.equity_dominant_pct ?? 0}%</b> / ${exp.cap_pct ?? 6}% cap (${fmtUsd(exp.cap_usd)})</div>
+        <div><b>Net Beta Risk ${tip("beta", "right")}:</b> <span class="num" style="color:var(--green)">Long ${fmtUsd(exp.long_risk_usd)}</span> vs <span class="num" style="color:var(--red)">Short ${fmtUsd(exp.short_risk_usd)}</span> <span class="muted">(Net: <b style="color:var(--text)">${exp.net_direction || 'FLAT'} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b>)</span></div>
+        <div class="num"><b>Correlated Equity ${tip("corr", "left")} (${exp.equity_dominant_side || 'FLAT'}):</b> <b style="color:${capCol}">${exp.equity_dominant_pct ?? 0}%</b> / ${exp.cap_pct ?? 6}% cap (${fmtUsd(exp.cap_usd)})</div>
       </div>
       <div class="exposure-bar"><div class="exposure-bar-fill" style="width:${pctFill}%;background:${capCol};"></div></div>
       ${exp.warning_message ? `<div style="color:${capCol};font-weight:600;font-size:12px;">&#9888; ${exp.warning_message}</div>` : ''}
@@ -849,7 +980,7 @@
       <tr style="${qtp.triggered ? 'background:rgba(34,197,94,0.06);' : ''}">
         <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(p.sleeve.toUpperCase())} · ${esc(p.entry_date)}</div></td>
         <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(p.category)}</div></td>
-        <td>${esc(p.instrument)} <span class="badge b-neutral">${esc(p.direction.toUpperCase())} x${p.qty}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${esc(mk.dte_label)}</span>` : ''}</td>
+        <td>${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(p.direction.toUpperCase())} x${p.qty}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${esc(mk.dte_label)}</span>` : ''}</td>
         <td class="mono right">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
         <td class="mono right">${markHtml}</td>
         <td class="mono right">${maxPotHtml}</td>
@@ -875,7 +1006,7 @@
         <div class="sub">${jrn.closed_count || 0} closed (${jrn.wins || 0}W / ${jrn.losses || 0}L)</div>
       </div>
       <div class="kpi" style="--accent: var(--border-strong);">
-        <div class="label">Win Rate / Profit Factor</div>
+        <div class="label">Win Rate &amp; Profit Factor ${tip("pf")}</div>
         <div class="value">${jrn.win_rate_pct || 0}% · PF ${jrn.profit_factor || 0}</div>
         <div class="sub">Avg R: ${(jrn.avg_r || 0) >= 0 ? '+' : ''}${jrn.avg_r || 0}R · Max DD: ${fmtUsd(jrn.max_drawdown_usd)}</div>
       </div>
@@ -1353,7 +1484,7 @@
     if (!sig) return;
     fillSignalKey = key;
     const pl = sig.payload || {};
-    document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${sig.setup_type})`;
+    document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${humanSetup(sig.setup_type)})`;
     document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
     const instVal = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
     document.getElementById("fInstrument").value = instVal;
@@ -1393,12 +1524,18 @@
     document.getElementById("rowJdbInst").style.display = (st === "both" || st === "jdb") ? "block" : "none";
     document.getElementById("rowEnableMr").style.display = st === "mean_reversion" ? "none" : "block";
   }
-  document.getElementById("cStrategy").onchange = updateCustomVisibility;
-  document.getElementById("btnCustom").onclick = () => {
+  function openSettingsModal() {
     updateCustomVisibility();
-    document.getElementById("customModal").classList.add("open");
-  };
-  document.getElementById("btnCancelCustom").onclick = () => document.getElementById("customModal").classList.remove("open");
+    document.getElementById("settingsModal").classList.add("open");
+  }
+  function closeSettingsModal() {
+    document.getElementById("settingsModal").classList.remove("open");
+  }
+  document.getElementById("cStrategy").onchange = updateCustomVisibility;
+  document.getElementById("btnSettings").onclick = openSettingsModal;
+  document.getElementById("activeModePill").onclick = openSettingsModal;
+  document.getElementById("btnCloseSettings").onclick = closeSettingsModal;
+  document.getElementById("btnCancelCustom").onclick = closeSettingsModal;
   document.getElementById("btnApplyCustom").onclick = async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true; btn.textContent = "Syncing...";
@@ -1415,10 +1552,10 @@
         watchlist: document.getElementById("cWatchlist").value,
         refresh_cache: document.getElementById("chkRefresh").checked,
       });
-      document.getElementById("customModal").classList.remove("open");
+      closeSettingsModal();
       renderAll(res.state);
     } catch (err) { alert(err.message); }
-    finally { btn.disabled = false; btn.textContent = "Apply & Sync"; }
+    finally { btn.disabled = false; btn.textContent = "Apply Custom Setup & Sync"; }
   };
 
   document.getElementById("btnCancelFill").onclick = () => document.getElementById("fillModal").classList.remove("open");
@@ -1458,6 +1595,7 @@
       const profile = document.getElementById("profileSelect").value;
       const refresh_cache = document.getElementById("chkRefresh").checked;
       renderAll((await api("/api/sync", "POST", { profile, refresh_cache })).state);
+      closeSettingsModal();
     } catch (err) { alert(err.message); }
     finally { btn.disabled = false; btn.textContent = "Sync Setups"; }
   };
@@ -1468,6 +1606,7 @@
     try {
       await api("/api/sync", "POST", { profile, refresh_cache: false });
       renderAll((await api("/api/poll", "POST")).state);
+      closeSettingsModal();
     } catch (err) { alert(err.message); }
     finally { document.getElementById("btnSync").disabled = false; }
   };
@@ -1482,7 +1621,6 @@
     } catch (err) { alert(err.message); }
     finally { btn.disabled = false; btn.textContent = orig; }
   }
-  document.getElementById("btnDigest").onclick = (e) => runSendDigest(e.currentTarget);
   document.getElementById("btnFeedDigest").onclick = (e) => runSendDigest(e.currentTarget);
 
   document.getElementById("btnAckAll").onclick = async () => {
@@ -1492,7 +1630,7 @@
   document.getElementById("btnNotif").onclick = async () => {
     if (!("Notification" in window)) return alert("Browser notifications unavailable.");
     const perm = await Notification.requestPermission();
-    document.getElementById("btnNotif").textContent = perm === "granted" ? "Alerts ON" : "Alerts Blocked";
+    document.getElementById("btnNotif").textContent = perm === "granted" ? "Browser Alerts ON" : "Browser Alerts Blocked";
   };
 
   document.getElementById("filterTabs").onclick = (e) => {
@@ -1617,6 +1755,12 @@
     const q = document.getElementById("discQuery").value.trim();
     if (q) inspectGlobalSymbol(q);
   };
+  document.getElementById("discQuery").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btnDiscSearch").click();
+    }
+  });
 
   document.getElementById("btnRunDiscovery").onclick = async (e) => {
     const btn = e.currentTarget;
@@ -1632,8 +1776,9 @@
       });
       const rep = res.report;
       const opps = rep.opportunities || [];
-      document.getElementById("tabBadgeDiscovery").textContent = String(rep.counts.opportunities || opps.length);
-      hint.textContent = `Scanned ${rep.scanned_count}/${rep.total_candidates} · ${rep.counts.secular_leaders} Secular · ${rep.counts.jdb_setups} JDB · ${rep.counts.rsi2_ibs_entries} RSI(2)+IBS`;
+      const bSubD = document.getElementById("subBadgeDiscovery");
+      if (bSubD) bSubD.textContent = String(rep.counts.opportunities || opps.length);
+      hint.textContent = `Scanned ${rep.scanned_count}/${rep.total_candidates} · ${rep.counts.secular_leaders} Multi-Year Leaders · ${rep.counts.jdb_setups} JDB · ${rep.counts.rsi2_ibs_entries} 2-Day Dips`;
       document.getElementById("discBody").innerHTML = opps.map(r => {
         const enc = encodeURIComponent(r.symbol);
         return `<tr>

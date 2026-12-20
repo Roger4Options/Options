@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Sticky Two-Zone Command Bar -->
+  <!-- Clean 3-Control Command Bar -->
   <header class="topbar">
     <div class="nav-left">
       <div class="brand">
@@ -20,76 +20,66 @@
         </div>
         <div class="brand-text">
           <span class="brand-title">Options Lab</span>
-          <span class="brand-sub">Signal-to-Entry Desk</span>
+          <span class="brand-sub">Personal Trading Desk</span>
         </div>
       </div>
 
-      <div class="heartbeat-pill" id="heartbeatPill" title="Watcher heartbeat status">
+      <button class="mode-pill" id="activeModePill" title="Click to change profile, strategies, or watchlist universe">
         <span class="dot" id="watcherDot"></span>
-        <span id="heartbeatText">Live Watcher</span>
-      </div>
-
-      <span class="nav-divider" aria-hidden="true"></span>
-
-      <select id="profileSelect" title="Account Profile" aria-label="Account Profile"></select>
-      <button id="btnCustom" class="ghost">Custom Strategy</button>
+        <span id="activeModeText">Loading...</span>
+        <span class="muted" id="heartbeatText" style="font-size:11px;"></span>
+      </button>
     </div>
 
     <div class="nav-right">
-      <button id="btnPoll" class="primary">
+      <button id="btnPoll" class="primary" title="Fetch latest live market quotes right now">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-        Poll Live Prices
+        Refresh
       </button>
 
-      <div class="sync-group" title="Sync weekly setups (optionally refresh Yahoo Finance cache)">
-        <label>
-          <input type="checkbox" id="chkRefresh" />
-          Yahoo
-        </label>
-        <button id="btnSync">Sync Setups</button>
-      </div>
+      <button id="btnBell" class="ghost icon-btn" title="Open Signal Feed &amp; Alerts drawer" aria-label="Open Alerts Drawer">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span>Alerts</span>
+        <span class="bell-badge" id="bellBadge" style="display:none;">0</span>
+      </button>
 
-      <button id="btnDigest" class="ghost" title="Push Thursday TimeFlies / Friday JDB digest to alerts &amp; Telegram/Discord">Send Digest</button>
-      <button id="btnNotif" class="ghost" title="Enable desktop push alerts for ENTRY_SIGNAL events">Alerts</button>
+      <button id="btnSettings" class="ghost icon-btn" title="Desk Settings: Profile, Strategies, Sync &amp; Watchlist Universe" aria-label="Open Settings">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
     </div>
   </header>
 
   <main>
-    <!-- Executive 5-Card KPI Strip -->
-    <section class="kpi-grid" id="kpiGrid" aria-label="Portfolio KPIs"></section>
+    <!-- Executive 4-Card KPI Strip -->
+    <section class="kpi-grid kpi-grid-4" id="kpiGrid" aria-label="Portfolio KPIs"></section>
 
-    <!-- Macro & Event Status Strip -->
-    <section class="macro-strip" id="macroBanner" aria-label="Macro and Volatility Regime">
-      <div class="muted">Loading live desk state...</div>
+    <!-- Compact Market Weather Strip -->
+    <section class="macro-strip" id="macroBanner" aria-label="Market Conditions">
+      <div class="muted">Loading live market state...</div>
     </section>
 
-    <!-- Top-Level Workspace Tab Navigation -->
+    <!-- Focused 3-Tab Workspace Navigation -->
     <nav class="workspace-tabs" id="workspaceTabs" role="tablist" aria-label="Desk Workspaces">
-      <button class="ws-tab active" role="tab" data-tab="action" aria-selected="true">
-        Action Desk <span class="tab-pill" id="tabBadgeAction">0</span>
+      <button class="ws-tab active" role="tab" data-tab="today" aria-selected="true">
+        Today <span class="tab-pill" id="tabBadgeToday">0</span>
       </button>
-      <button class="ws-tab" role="tab" data-tab="radar" aria-selected="false">
-        Watchlist Radar <span class="tab-pill" id="tabBadgeRadar">0</span>
+      <button class="ws-tab" role="tab" data-tab="portfolio" aria-selected="false">
+        Portfolio <span class="tab-pill" id="tabBadgePortfolio">0</span>
       </button>
-      <button class="ws-tab" role="tab" data-tab="positions" aria-selected="false">
-        Positions &amp; Journal <span class="tab-pill" id="tabBadgePositions">0</span>
-      </button>
-      <button class="ws-tab" role="tab" data-tab="feed" aria-selected="false">
-        Signal Feed <span class="tab-pill" id="tabBadgeFeed">0</span>
-      </button>
-      <button class="ws-tab" role="tab" data-tab="discovery" aria-selected="false">
-        Global Discovery <span class="tab-pill" id="tabBadgeDiscovery">0</span>
+      <button class="ws-tab" role="tab" data-tab="explore" aria-selected="false">
+        Explore <span class="tab-pill" id="tabBadgeExplore">0</span>
       </button>
     </nav>
 
-    <!-- ══ TAB 1: ACTION DESK ═════════════════════════════════════════════ -->
-    <section class="tab-panel active" id="panel-action" role="tabpanel">
-      <!-- Dedicated TimeFlies Weekly Sleeve Status Panel (visible whenever TimeFlies is enabled) -->
+    <!-- ══ TAB 1: TODAY (ACTION & RISK AT A GLANCE) ═══════════════════════ -->
+    <section class="tab-panel active" id="panel-today" role="tabpanel">
+      <!-- Dedicated TimeFlies Weekly Sleeve Status Panel (shown when not in Action Queue) -->
       <div id="tfStatusHost"></div>
 
       <div class="sec-head">
         <h2 class="sec-title">
-          Action Queue — Entry Signals &amp; Approaching Triggers
+          Needs Attention Today
           <span class="badge b-entry" id="actionCount">0</span>
         </h2>
         <span class="muted" id="armedSummaryHint"></span>
@@ -100,71 +90,33 @@
       <div class="split-desk" id="actionSplitDesk" style="display:none;">
         <div class="queue-pane">
           <div class="queue-pane-head">
-            <span>Setup / Triage</span>
+            <span>Setup</span>
             <span style="display:inline-flex;align-items:center;gap:8px;">
-              <span>Price &middot; Max / Sim</span>
-              <span class="kbd-hint" title="Use Up/Down arrow keys to navigate queue"><kbd>&uarr;</kbd><kbd>&darr;</kbd></span>
+              <span>Price &middot; Upside / Sim</span>
+              <span class="kbd-hint" title="Use Up/Down arrow keys to move through setups"><kbd>&uarr;</kbd><kbd>&darr;</kbd></span>
             </span>
           </div>
-          <div class="queue-list" id="actionQueueList" role="listbox" aria-label="Action Queue"></div>
+          <div class="queue-list" id="actionQueueList" role="listbox" aria-label="Today's Action Queue"></div>
         </div>
         <aside class="inspector-pane" id="actionInspector" aria-live="polite"></aside>
       </div>
 
-      <!-- Compact Open Positions & Net Beta Exposure Snapshot -->
+      <!-- Compact Open Positions & Exposure Snapshot -->
       <div class="quick-risk-card" id="quickRiskCard">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <strong style="font-size:13.5px;">Open Risk &amp; Beta Snapshot</strong>
+            <strong style="font-size:13.5px;">Open Positions &amp; Exposure</strong>
             <span class="muted" id="quickPosSummary">No open positions</span>
           </div>
-          <button class="ghost sm" onclick="switchTab('positions')">Open Positions &amp; Journal &rarr;</button>
+          <button class="ghost sm" onclick="switchTab('portfolio')">Open Portfolio &rarr;</button>
         </div>
         <div id="quickBetaStrip"></div>
         <div class="quick-pos-pills" id="quickPosPills"></div>
       </div>
     </section>
 
-    <!-- ══ TAB 2: WATCHLIST RADAR ═════════════════════════════════════════ -->
-    <section class="tab-panel" id="panel-radar" role="tabpanel">
-      <div class="radar-toolbar">
-        <div class="filter-pills" id="filterTabs">
-          <span class="tab active" data-filter="ALL">All Active</span>
-          <span class="tab" data-filter="TIER1">JDB Tier 1</span>
-          <span class="tab" data-filter="TIER2">JDB Tier 2 (50% Limit)</span>
-          <span class="tab" data-filter="POSSIBLE">Possible</span>
-          <span class="tab" data-filter="TIMEFLIES">TimeFlies</span>
-          <span class="tab" data-filter="MR_DAILY">RSI(2)+IBS</span>
-          <span class="tab" data-filter="DONE">Filled / Invalidated</span>
-        </div>
-        <div class="search-box">
-          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="search" id="radarSearch" placeholder="Filter ticker, category, setup..." aria-label="Filter watchlist" />
-        </div>
-      </div>
-
-      <div class="table-wrap scrollable">
-        <table>
-          <thead>
-            <tr>
-              <th>State</th>
-              <th>Symbol</th>
-              <th>Tier / Setup</th>
-              <th class="right">Live Price</th>
-              <th class="right">Trigger (Dist)</th>
-              <th class="right">Stop / K1 / Target</th>
-              <th class="right">Max Return (%)</th>
-              <th>Execution Ticket</th>
-              <th class="right">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="radarBody"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ══ TAB 3: POSITIONS & JOURNAL ═════════════════════════════════════ -->
-    <section class="tab-panel" id="panel-positions" role="tabpanel">
+    <!-- ══ TAB 2: PORTFOLIO (OPEN POSITIONS & JOURNAL) ════════════════════ -->
+    <section class="tab-panel" id="panel-portfolio" role="tabpanel">
       <div class="sec-head">
         <h2 class="sec-title">
           Open Live Positions (<span id="posCount">0</span>)
@@ -179,13 +131,13 @@
         <table>
           <thead>
             <tr>
-              <th>ID / Sleeve</th>
+              <th>Trade / Sleeve</th>
               <th>Symbol</th>
-              <th>Instrument</th>
-              <th class="right">BP / Risk</th>
-              <th class="right">Live Mark / Unrl Return (%)</th>
-              <th class="right">Max Potential (R/R)</th>
-              <th class="right">SL / K1 / Target</th>
+              <th>Instrument &amp; DTE</th>
+              <th class="right">Capital / Risk</th>
+              <th class="right">Live Return</th>
+              <th class="right">Max Potential</th>
+              <th class="right">Stop / K1 / Target</th>
               <th class="right">Action</th>
             </tr>
           </thead>
@@ -194,7 +146,7 @@
       </div>
 
       <div class="sec-head">
-        <h2 class="sec-title">Performance Journal &amp; Realized Equity Curve</h2>
+        <h2 class="sec-title">Trade Journal &amp; Equity Curve</h2>
         <a href="/api/journal/export.csv" download="options_lab_journal.csv" style="text-decoration:none;">
           <button class="ghost sm">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -215,7 +167,7 @@
                 <th>Symbol (Sleeve)</th>
                 <th>Instrument</th>
                 <th class="right">Risk</th>
-                <th class="right">Return % (PnL)</th>
+                <th class="right">Return (PnL)</th>
               </tr>
             </thead>
             <tbody id="closedBody"></tbody>
@@ -224,139 +176,218 @@
       </div>
     </section>
 
-    <!-- ══ TAB 4: SIGNAL FEED ═════════════════════════════════════════════ -->
-    <section class="tab-panel" id="panel-feed" role="tabpanel">
-      <div class="sec-head">
-        <h2 class="sec-title">
-          Real-Time Signal &amp; Digest Feed
-          <span class="badge b-armed" id="unackCountBadge">0 unread</span>
-        </h2>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btnFeedDigest" class="ghost sm">Send Digest Now</button>
-          <button id="btnAckAll" class="primary sm">Acknowledge All</button>
+    <!-- ══ TAB 3: EXPLORE (UNIFIED RADAR + GLOBAL DISCOVERY) ══════════════ -->
+    <section class="tab-panel" id="panel-explore" role="tabpanel">
+      <div class="explore-subbar">
+        <div class="seg-control" id="exploreModeSwitch" role="tablist" aria-label="Explore Views">
+          <button class="seg-btn active" data-sub="radar" role="tab" aria-selected="true">
+            My Watchlist Radar <span class="tab-pill" id="subBadgeRadar">0</span>
+          </button>
+          <button class="seg-btn" data-sub="discovery" role="tab" aria-selected="false">
+            Global Discovery <span class="tab-pill" id="subBadgeDiscovery">0</span>
+          </button>
         </div>
+        <span class="muted" id="exploreModeHint">Watching armed setups from your active universe + tracked global stocks</span>
       </div>
-      <div class="alert-list" id="alertList"></div>
-    </section>
 
-    <!-- ══ TAB 5: GLOBAL DISCOVERY ════════════════════════════════════════ -->
-    <section class="tab-panel" id="panel-discovery" role="tabpanel">
-      <div class="quick-risk-card" style="margin-bottom:18px;">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
-          <div>
-            <strong style="font-size:14px;">Global Any-Ticker Search &amp; Opportunity Inspector</strong>
-            <div class="muted">Search any global stock or ETF by company name or symbol (e.g. <code>Rolls Royce</code>, <code>RR.L</code>, <code>RHM.DE</code>, <code>GEV</code>) across Secular Breakouts, JDB (C1–C4), and Connors RSI(2)+IBS.</div>
+      <!-- SUB-VIEW A: WATCHLIST RADAR -->
+      <div class="explore-subpanel active" id="explore-radar">
+        <div class="radar-toolbar">
+          <div class="filter-pills" id="filterTabs">
+            <span class="tab active" data-filter="ALL">All Active</span>
+            <span class="tab" data-filter="TIER1">Confirmed (Tier 1)</span>
+            <span class="tab" data-filter="TIER2">50% Fib Traps</span>
+            <span class="tab" data-filter="POSSIBLE">Developing</span>
+            <span class="tab" data-filter="TIMEFLIES">TimeFlies</span>
+            <span class="tab" data-filter="MR_DAILY">2-Day Dip (RSI2+IBS)</span>
+            <span class="tab" data-filter="DONE">History</span>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input id="discQuery" type="search" placeholder="Search company or ticker (e.g. Rolls Royce, RR.L)..." style="min-width:260px;padding:7px 10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--panel-2);color:var(--text);" />
-            <button id="btnDiscSearch" class="ghost sm">Search</button>
-            <button id="btnDiscInspect" class="primary sm">Inspect Symbol</button>
+          <div class="search-box">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="radarSearch" placeholder="Filter ticker, sector, setup..." aria-label="Filter watchlist" />
           </div>
         </div>
-        <div id="discSearchHits" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
-        <div id="discInspectCard" style="margin-top:10px;"></div>
-      </div>
 
-      <div class="radar-toolbar" style="margin-bottom:12px;">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
-          <select id="discUniverse" style="padding:7px 10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--panel-2);color:var(--text);">
-            <option value="eu_uk_leaders">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE, ASML.AS)</option>
-            <option value="us_growth_leaders">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
-            <option value="global_all">Global All (~193 US + EU/UK Leaders)</option>
-            <option value="jdb_50">Core JDB 50 Watchlist</option>
-          </select>
-          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;">
-            <input id="chkDiscScreener" type="checkbox" style="width:auto;" />
-            + Live Yahoo Screener
-          </label>
-          <button id="btnRunDiscovery" class="primary sm">Run Global Discovery</button>
-          <span class="muted" id="discStatusHint"></span>
+        <div class="table-wrap scrollable">
+          <table>
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Symbol</th>
+                <th>Setup</th>
+                <th class="right">Live Price</th>
+                <th class="right">Trigger (Dist)</th>
+                <th class="right">Stop / K1 / Target</th>
+                <th class="right">Max Return</th>
+                <th>Order Summary</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="radarBody"></tbody>
+          </table>
         </div>
       </div>
 
-      <div class="table-wrap scrollable" style="margin-bottom:18px;">
-        <table>
-          <thead>
-            <tr>
-              <th>Score</th>
-              <th>Ticker / Exchange</th>
-              <th>Primary Opportunity</th>
-              <th class="right">Price</th>
-              <th class="right">1Y / vs 52wH</th>
-              <th class="right">RSI(2)</th>
-              <th>Execution Proposal</th>
-              <th class="right">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="discBody">
-            <tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">Pick a universe above and click <b>Run Global Discovery</b>, or search any global ticker (like <b>RR.L</b>) above.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="quick-risk-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-          <strong style="font-size:13px;">Your Custom Tracked Watchlist (<span id="customWlCount">0</span>)</strong>
-          <span class="muted">Automatically merged into your live Slow Clock sync &amp; 5-min watcher</span>
+      <!-- SUB-VIEW B: GLOBAL DISCOVERY -->
+      <div class="explore-subpanel" id="explore-discovery">
+        <div class="quick-risk-card" style="margin-bottom:16px;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+            <div>
+              <strong style="font-size:14px;">Inspect Any Global Stock or ETF</strong>
+              <div class="muted">Search by company name or symbol (e.g. <code>Rolls Royce</code>, <code>RR.L</code>, <code>RHM.DE</code>, <code>GEV</code>) across Multi-Year Trends, JDB, and 2-Day Dips.</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="discQuery" type="search" placeholder="Search company or ticker (e.g. Rolls Royce, RR.L)..." style="min-width:260px;" />
+              <button id="btnDiscSearch" class="ghost sm">Search</button>
+              <button id="btnDiscInspect" class="primary sm">Inspect</button>
+            </div>
+          </div>
+          <div id="discSearchHits" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+          <div id="discInspectCard" style="margin-top:10px;"></div>
         </div>
-        <div id="customWlChips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+
+        <div class="radar-toolbar" style="margin-bottom:12px;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+            <select id="discUniverse">
+              <option value="eu_uk_leaders">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE, ASML.AS)</option>
+              <option value="us_growth_leaders">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
+              <option value="global_all">Global All (~193 US + EU/UK Leaders)</option>
+              <option value="jdb_50">Core JDB 50 Watchlist</option>
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;">
+              <input id="chkDiscScreener" type="checkbox" style="width:auto;" />
+              + Live Yahoo Screener
+            </label>
+            <button id="btnRunDiscovery" class="primary sm">Scan Market</button>
+            <span class="muted" id="discStatusHint"></span>
+          </div>
+        </div>
+
+        <div class="table-wrap scrollable" style="margin-bottom:16px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Score</th>
+                <th>Ticker / Exchange</th>
+                <th>Opportunity</th>
+                <th class="right">Price</th>
+                <th class="right">1Y / vs High</th>
+                <th class="right">RSI(2)</th>
+                <th>Suggested Order</th>
+                <th class="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="discBody">
+              <tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">Choose a market above and click <b>Scan Market</b>, or search any global company like <b>Rolls Royce</b>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="quick-risk-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <strong style="font-size:13px;">Your Tracked Global Stocks (<span id="customWlCount">0</span>)</strong>
+            <span class="muted">Automatically included in your Watchlist Radar &amp; 5-min price watcher</span>
+          </div>
+          <div id="customWlChips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
       </div>
     </section>
   </main>
 
-  <!-- ══ MODAL: CUSTOM STRATEGY ═══════════════════════════════════════════ -->
-  <div class="modal-backdrop" id="customModal" role="dialog" aria-modal="true" aria-labelledby="customModalTitle">
+  <!-- ══ SLIDE-OUT BELL DRAWER (SIGNAL FEED & ALERTS) ═════════════════════ -->
+  <div class="drawer-backdrop" id="bellDrawerBackdrop" aria-hidden="true">
+    <aside class="drawer" id="bellDrawer" role="dialog" aria-modal="true" aria-labelledby="bellDrawerTitle">
+      <div class="drawer-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h3 id="bellDrawerTitle" style="margin:0;font-size:15.5px;">Alerts &amp; Signal Feed</h3>
+          <span class="badge b-armed" id="unackCountBadge">0 unread</span>
+        </div>
+        <button id="btnCloseDrawer" class="ghost sm" aria-label="Close Alerts">Close (Esc)</button>
+      </div>
+      <div class="drawer-toolbar">
+        <button id="btnFeedDigest" class="ghost sm" title="Send Thursday TimeFlies / Friday JDB digest now">Send Digest</button>
+        <button id="btnNotif" class="ghost sm" title="Enable browser desktop alerts">Browser Alerts</button>
+        <button id="btnAckAll" class="primary sm" style="margin-left:auto;">Mark All Read</button>
+      </div>
+      <div class="drawer-body">
+        <div class="alert-list" id="alertList"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ══ MODAL: DESK SETTINGS (PROFILE + SYNC + CUSTOM STRATEGY) ══════════ -->
+  <div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal">
       <div class="modal-head">
         <div>
-          <h3 id="customModalTitle">Custom Strategy Setup</h3>
-          <div class="muted" style="margin-top:2px;">Run JDB only, TimeFlies only, or Both (Barbell) with your own capital &amp; instrument settings.</div>
+          <h3 id="settingsModalTitle">Desk Settings &amp; Strategy</h3>
+          <div class="muted" style="margin-top:2px;">Switch saved presets, refresh weekly market data, or customize sleeves &amp; universe.</div>
         </div>
+        <button id="btnCloseSettings" class="ghost sm">Close</button>
       </div>
-      <div class="form-row">
-        <label for="cStrategy">Strategy to Run</label>
-        <select id="cStrategy">
-          <option value="both">Both (Barbell: TimeFlies + JDB)</option>
-          <option value="jdb">JDB Only (@JDB_trading)</option>
-          <option value="timeflies">TimeFlies Only (Simon Black)</option>
-          <option value="mean_reversion">Connors RSI(2)+IBS Only (CME Micros)</option>
-        </select>
-      </div>
-      <div class="form-row" id="rowEnableMr" style="margin-top:6px;">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
-          <input id="cEnableMr" type="checkbox" checked style="width:auto;" />
-          Include Sleeve 3: Connors RSI(2)+IBS (MES/MYM/MGC/MNQ/M2K)
+
+      <!-- Quick Saved Profile & Sync Section -->
+      <div class="settings-section">
+        <div class="settings-label">Saved Account Profile</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select id="profileSelect" style="flex:1;min-width:200px;" aria-label="Account Profile"></select>
+          <button id="btnSync" class="primary sm">Sync Setups</button>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);margin-top:8px;cursor:pointer;">
+          <input type="checkbox" id="chkRefresh" style="width:auto;" />
+          Refresh Yahoo Finance OHLC cache on sync (slower, pulls fresh candles)
         </label>
       </div>
-      <div class="form-grid">
-        <div class="form-row"><label for="cAccount">Total Account ($)</label><input id="cAccount" type="number" step="1000" value="20000" /></div>
-        <div class="form-row" id="rowTfCap"><label for="cTfCap">TimeFlies Cash Sleeve ($)</label><input id="cTfCap" type="number" step="500" value="3000" /></div>
-        <div class="form-row" id="rowTfBp"><label for="cTfBp">TimeFlies Target BP ($)</label><input id="cTfBp" type="number" step="100" value="1000" /></div>
-        <div class="form-row" id="rowJdbRisk"><label for="cJdbRisk">JDB Risk per Trade (%)</label><input id="cJdbRisk" type="number" step="0.5" value="2.0" /></div>
-        <div class="form-row" id="rowJdbInst" style="grid-column: 1 / -1;">
-          <label for="cJdbInst">JDB Instrument</label>
-          <select id="cJdbInst">
-            <option value="auto">All Instruments (Auto-Suggest Most Efficient)</option>
-            <option value="both">EU Spreads + CME Micro &amp; E-Mini Futures</option>
-            <option value="options">EU Vertical Option Spreads</option>
-            <option value="mes">CME Micro Futures (MES/MNQ/M2K/MYM/MGC)</option>
-            <option value="emini">CME Full E-Mini Futures (ES/NQ/RTY/YM/GC)</option>
-            <option value="jdb_original">Original JDB (2/3 Cake + 1/3 K1/K2/K3)</option>
+
+      <!-- Custom Strategy & Universe Section -->
+      <div class="settings-section">
+        <div class="settings-label">Custom Strategy &amp; Watchlist Universe</div>
+        <div class="form-row">
+          <label for="cStrategy">Active Sleeves</label>
+          <select id="cStrategy">
+            <option value="both">Both — Weekly Income (TimeFlies) + Big Swings (JDB)</option>
+            <option value="jdb">Big Swings Only (JDB)</option>
+            <option value="timeflies">Weekly Income Only (TimeFlies)</option>
+            <option value="mean_reversion">2-Day Dips Only (Connors RSI(2)+IBS)</option>
           </select>
         </div>
-        <div class="form-row" id="rowWatchlist" style="grid-column: 1 / -1;">
-          <label for="cWatchlist">Watchlist Universe Pack</label>
-          <select id="cWatchlist">
-            <option value="config/watchlists/jdb_50.json">Core JDB 50 Watchlist</option>
-            <option value="config/watchlists/eu_uk_leaders.json">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE)</option>
-            <option value="config/watchlists/us_growth_leaders.json">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
-            <option value="config/watchlists/global_all.json">Global All (~193 US + EU/UK Leaders)</option>
-          </select>
+        <div class="form-row" id="rowEnableMr" style="margin-top:8px;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--text-secondary);">
+            <input id="cEnableMr" type="checkbox" checked style="width:auto;" />
+            Also run 2-Day Dip Overlay (Connors RSI(2)+IBS on CME Micros)
+          </label>
+        </div>
+        <div class="form-grid" style="margin-top:10px;">
+          <div class="form-row"><label for="cAccount">Total Account ($)</label><input id="cAccount" type="number" step="1000" value="20000" /></div>
+          <div class="form-row" id="rowTfCap"><label for="cTfCap">TimeFlies Cash Sleeve ($)</label><input id="cTfCap" type="number" step="500" value="3000" /></div>
+          <div class="form-row" id="rowTfBp"><label for="cTfBp">TimeFlies Target BP ($)</label><input id="cTfBp" type="number" step="100" value="1000" /></div>
+          <div class="form-row" id="rowJdbRisk"><label for="cJdbRisk">Risk per Trade — 1R (%)</label><input id="cJdbRisk" type="number" step="0.5" value="2.0" /></div>
+          <div class="form-row" id="rowJdbInst" style="grid-column: 1 / -1;">
+            <label for="cJdbInst">Preferred Instrument</label>
+            <select id="cJdbInst">
+              <option value="auto">Auto-Suggest Most Efficient Instrument</option>
+              <option value="both">EU Spreads + CME Micro &amp; E-Mini Futures</option>
+              <option value="options">EU Vertical Option Spreads</option>
+              <option value="mes">CME Micro Futures (MES/MNQ/M2K/MYM/MGC)</option>
+              <option value="emini">CME Full E-Mini Futures (ES/NQ/RTY/YM/GC)</option>
+              <option value="jdb_original">Original JDB (2/3 Shares + 1/3 Option Ladder)</option>
+            </select>
+          </div>
+          <div class="form-row" id="rowWatchlist" style="grid-column: 1 / -1;">
+            <label for="cWatchlist">Watchlist Universe Pack</label>
+            <select id="cWatchlist">
+              <option value="config/watchlists/jdb_50.json">Core JDB 50 Watchlist</option>
+              <option value="config/watchlists/eu_uk_leaders.json">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE)</option>
+              <option value="config/watchlists/us_growth_leaders.json">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
+              <option value="config/watchlists/global_all.json">Global All (~193 US + EU/UK Leaders)</option>
+            </select>
+          </div>
         </div>
       </div>
+
       <div class="modal-foot">
         <button id="btnCancelCustom" class="ghost">Cancel</button>
-        <button id="btnApplyCustom" class="primary">Apply &amp; Sync</button>
+        <button id="btnApplyCustom" class="primary">Apply Custom Setup &amp; Sync</button>
       </div>
     </div>
   </div>
@@ -366,7 +397,7 @@
     <div class="modal wide">
       <div class="modal-head">
         <div>
-          <h3 id="vizTitle">Entry Visualizer</h3>
+          <h3 id="vizTitle">Trade Chart</h3>
           <div class="muted" id="vizSubtitle" style="margin-top:2px;">Loading chart...</div>
         </div>
         <div style="display:flex;gap:8px;flex-shrink:0;">
@@ -382,8 +413,8 @@
 
       <div id="spreadAuditPanel" class="audit-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-          <strong style="font-size:13px;">Broker Quote Auditor &amp; Spread Narrower (1R Fit)</strong>
-          <span class="muted">Click a width preset below or enter live broker Bid/Ask</span>
+          <strong style="font-size:13px;">Broker Quote Auditor &amp; Spread Width Helper</strong>
+          <span class="muted">Pick a spread width preset or type live broker Bid/Ask to verify R/R &amp; liquidity</span>
         </div>
         <div id="spreadPresets" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;"></div>
         <div class="form-grid-6">
@@ -415,12 +446,12 @@
         <div class="form-row" style="grid-column: 1 / -1;">
           <label for="fInstrument">Instrument</label>
           <select id="fInstrument">
-            <option value="option_spread">EU Vertical Option Spread (option_spread)</option>
-            <option value="cme_micro_future">CME Micro Future — MES/MNQ/M2K/MYM/MGC (cme_micro_future)</option>
-            <option value="cme_emini_future">CME Full E-Mini Future — ES/NQ/RTY/YM/GC (cme_emini_future)</option>
-            <option value="jdb_original">Original JDB Cake+Cherry (jdb_original)</option>
-            <option value="linear_shares">Linear Shares / ETF (linear_shares)</option>
-            <option value="option_5leg">TimeFlies 5-Leg Index (option_5leg)</option>
+            <option value="option_spread">EU Vertical Option Spread</option>
+            <option value="cme_micro_future">CME Micro Future (MES/MNQ/M2K/MYM/MGC)</option>
+            <option value="cme_emini_future">CME Full E-Mini Future (ES/NQ/RTY/YM/GC)</option>
+            <option value="jdb_original">Original JDB (2/3 Shares + 1/3 Option Ladder)</option>
+            <option value="linear_shares">Linear Shares / ETF</option>
+            <option value="option_5leg">TimeFlies 5-Leg Index</option>
           </select>
         </div>
         <div class="form-row" id="tfComboBpBox" style="grid-column: 1 / -1; display:none; background:var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
@@ -442,7 +473,7 @@
       <div class="form-row"><label for="fNotes">Notes</label><input id="fNotes" /></div>
       <div class="modal-foot">
         <button id="btnCancelFill" class="ghost">Cancel</button>
-        <button id="btnConfirmFill" class="success">Save to positions.json</button>
+        <button id="btnConfirmFill" class="success">Save Trade</button>
       </div>
     </div>
   </div>
