@@ -29,6 +29,7 @@ A modular, **zero-dependency Python 3.12** quantitative research, backtesting, a
 9. [Repository Structure](#9-repository-structure)
 10. [Documentation Index](#10-documentation-index)
 11. [Cross-Platform Setup (Windows / macOS / Linux), Poetry & SDLC](#11-cross-platform-setup-windows--macos--linux-poetry--sdlc)
+12. [Roadmap (Level 1 → Level 4)](#12-roadmap-level-1--level-4)
 
 ---
 
@@ -417,3 +418,14 @@ Options/
   * Intraday quotes use Yahoo Finance's public chart endpoint (fine for 5-minute signal monitoring; not a guaranteed institutional feed).
   * Option prices in automated scans are conservative Black-Scholes estimates with skew/spread haircuts — always verify live broker Bid/Ask spreads (`< 5%` half-spread) before transmitting limit orders (broker API integration is planned for Level 2/3).
   * This software is for quantitative research, education, and disciplined decision support — **not financial advice**.
+
+---
+
+## 12. Roadmap (Level 1 → Level 4)
+
+| Level | Milestone | Key Capabilities | Status |
+| :---: | :--- | :--- | :---: |
+| **Level 1** | **Local Signal-to-Entry Desk** | 3-tab matte-charcoal Web UI (`Today`, `Portfolio`, `Explore`), 5-min Yahoo watcher, 3 live sleeves + Global Discovery (`~193` US/EU/UK) + `@JDB_trading` feed comparator, SVG charts, risk/VRP/event guards, Tax CSV, 79 offline tests | **Complete** |
+| **Level 2** | **Broker API Integration (IBKR TWS / Client Portal — Read & Stage)** | Real-time IBKR option chains, exact Bid/Ask spreads & Greeks, live portfolio/margin sync (no manual `Mark Filled`), and untransmitted draft limit orders staged in TWS for 1-click human **Transmit** | Planned |
+| **Level 3** | **Guarded Automated Execution (Paper → Live)** | Auto-transmission when live Bid/Ask (`< 5%` half-spread) and `>= 5x` R/R pass, automatic OCO stop/target brackets, automated `2 DTE` / `Quick 50% TP` / `7d` exits, daily max-loss kill switch, and mandatory Paper Account soak testing | Planned |
+| **Level 4** | **Mobile Companion App (iOS / Android)** | Mobile-first PWA / native companion connecting securely over encrypted tunnel (`Tailscale` / VPN + token/biometric auth): real-time push alerts for `ENTRY_SIGNAL` & exits, mobile-optimized **Today** / **Portfolio** cards, 1-tap Chart preview, quick `@JDB_trading` share-sheet import, and biometric approval for Level 2/3 staged orders | Planned |
