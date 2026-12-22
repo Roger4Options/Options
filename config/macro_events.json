@@ -1,23 +1,23 @@
 {
-  "notes": "Key U.S. macro volatility events (FOMC decisions, CPI releases, NFP payrolls) for TimeFlies & JDB blackout warnings. FOMC dates verified against Federal Reserve schedule.",
+  "notes": "Key U.S. macro volatility events (FOMC decisions, CPI releases, NFP payrolls) for TimeFlies & JDB blackout warnings. 2026-2027 FOMC dates verified against Federal Reserve schedule; 2027 CPI/NFP dates are tentative estimates until BLS publishes the official 2027 schedule.",
   "valid_until": "2027-06-30",
   "events": [
     {"date": "2026-12-16", "type": "FOMC", "label": "FOMC Rate Decision & SEP"},
-    {"date": "2027-01-08", "type": "NFP", "label": "US Non-Farm Payrolls"},
-    {"date": "2027-01-13", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-01-08", "type": "NFP", "label": "US Non-Farm Payrolls (est.)", "estimated": true},
+    {"date": "2027-01-13", "type": "CPI", "label": "US CPI Inflation (est.)", "estimated": true},
     {"date": "2027-01-27", "type": "FOMC", "label": "FOMC Rate Decision"},
-    {"date": "2027-02-05", "type": "NFP", "label": "US Non-Farm Payrolls"},
-    {"date": "2027-02-10", "type": "CPI", "label": "US CPI Inflation"},
-    {"date": "2027-03-05", "type": "NFP", "label": "US Non-Farm Payrolls"},
-    {"date": "2027-03-10", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-02-05", "type": "NFP", "label": "US Non-Farm Payrolls (est.)", "estimated": true},
+    {"date": "2027-02-10", "type": "CPI", "label": "US CPI Inflation (est.)", "estimated": true},
+    {"date": "2027-03-05", "type": "NFP", "label": "US Non-Farm Payrolls (est.)", "estimated": true},
+    {"date": "2027-03-10", "type": "CPI", "label": "US CPI Inflation (est.)", "estimated": true},
     {"date": "2027-03-17", "type": "FOMC", "label": "FOMC Rate Decision & SEP"},
-    {"date": "2027-04-02", "type": "NFP", "label": "US Non-Farm Payrolls"},
-    {"date": "2027-04-13", "type": "CPI", "label": "US CPI Inflation"},
+    {"date": "2027-04-02", "type": "NFP", "label": "US Non-Farm Payrolls (est.)", "estimated": true},
+    {"date": "2027-04-13", "type": "CPI", "label": "US CPI Inflation (est.)", "estimated": true},
     {"date": "2027-04-28", "type": "FOMC", "label": "FOMC Rate Decision"},
-    {"date": "2027-05-07", "type": "NFP", "label": "US Non-Farm Payrolls"},
-    {"date": "2027-05-12", "type": "CPI", "label": "US CPI Inflation"},
-    {"date": "2027-06-04", "type": "NFP", "label": "US Non-Farm Payrolls"},
+    {"date": "2027-05-07", "type": "NFP", "label": "US Non-Farm Payrolls (est.)", "estimated": true},
+    {"date": "2027-05-12", "type": "CPI", "label": "US CPI Inflation (est.)", "estimated": true},
+    {"date": "2027-06-04", "type": "NFP", "label": "US Non-Farm Payrolls (est.)", "estimated": true},
     {"date": "2027-06-09", "type": "FOMC", "label": "FOMC Rate Decision & SEP (June 8-9)"},
-    {"date": "2027-06-10", "type": "CPI", "label": "US CPI Inflation"}
+    {"date": "2027-06-10", "type": "CPI", "label": "US CPI Inflation (est.)", "estimated": true}
   ]
 }

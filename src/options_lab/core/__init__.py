@@ -38,8 +38,8 @@ from options_lab.core.indicators import (
 )
 from options_lab.core.instruments import (
     CME_FUTURES_SPECS,
-    InstrumentMode,
     VALID_INSTRUMENT_MODES,
+    InstrumentMode,
     build_futures_proposal,
     build_jdb_original_proposal,
     build_vertical_spread_proposal,

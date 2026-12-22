@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
 
@@ -41,7 +41,7 @@ def load_profiles_config(profiles_path: Path) -> dict[str, Any]:
     return data
 
 
-def load_profile(name: Optional[str], profiles_path: Path) -> tuple[str, dict[str, Any]]:
+def load_profile(name: str | None, profiles_path: Path) -> tuple[str, dict[str, Any]]:
     data = load_profiles_config(profiles_path)
     prof_name = name or data.get("default_profile", "small_20k")
     profiles = data.get("profiles", {})

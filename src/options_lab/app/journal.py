@@ -12,7 +12,7 @@ import csv
 import datetime as dt
 import io
 import re
-from typing import Any
+from typing import Any, Literal
 
 from options_lab.app.market_feed import LiveQuote
 from options_lab.core.instruments import CME_FUTURES_SPECS
@@ -155,8 +155,8 @@ def compute_signal_simulated_pnl(
             "note": "Waiting for live price",
         }
 
-    pos_sleeve: Literal["timeflies", "jdb", "mr"] = (
-        "timeflies" if sleeve == "timeflies" else ("mr" if sleeve == "mr" else "jdb")
+    pos_sleeve: Literal["timeflies", "jdb", "mean_reversion"] = (
+        "timeflies" if sleeve == "timeflies" else ("mean_reversion" if sleeve in ("mr", "mean_reversion") else "jdb")
     )
     pos_dir: Literal["long", "short", "neutral"] = (
         "short" if direction == "short" else ("neutral" if direction == "neutral" else "long")
@@ -374,7 +374,7 @@ def _estimate_open_unrealized(
         t_now = max(7.0 / 365.0, (180.0 - days_held) / 365.0)
         sigma = 0.30
         r_rate = 0.045
-        opt_type = "call" if sign > 0 else "put"
+        opt_type: Literal["call", "put"] = "call" if sign > 0 else "put"
         k_long = ep
         k_short = float(pos.target_price) if (pos.target_price and pos.target_price > 0) else (ep * (1.20 if sign > 0 else 0.80))
         if (sign > 0 and k_short <= k_long) or (sign < 0 and k_short >= k_long):

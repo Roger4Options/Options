@@ -39,7 +39,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.app.discovery import (
     UNIVERSE_PACKS,
@@ -67,7 +67,11 @@ from options_lab.app.scheduler import (
 from options_lab.app.web import SignalAppController, run_headless_watcher, run_web_app
 from options_lab.core.profiles import (
     DEFAULT_BARBELL_MAX_ACCOUNT_USD,
+)
+from options_lab.core.profiles import (
     list_profiles as _list_profiles_core,
+)
+from options_lab.core.profiles import (
     load_profile as _load_profile_core,
 )
 from options_lab.portfolio import barbell as barbell_mod
@@ -105,7 +109,7 @@ PROFILES_PATH = ROOT / "config" / "profiles.json"
 DEFAULT_POSITIONS_PATH = ROOT / "data" / "positions.json"
 
 
-def load_profile(name: Optional[str], profiles_path: Path = PROFILES_PATH) -> tuple[str, dict[str, Any]]:
+def load_profile(name: str | None, profiles_path: Path = PROFILES_PATH) -> tuple[str, dict[str, Any]]:
     try:
         return _load_profile_core(name, profiles_path)
     except ValueError as exc:
@@ -145,6 +149,11 @@ def _cmd_plan(argv: list[str]) -> int:
     return _cmd_jdb(["--profile", prof_name] + extra)
 
 
+def _resolve_root_path(raw: str) -> str:
+    p = Path(raw)
+    return str(p if p.is_absolute() else (ROOT / p))
+
+
 def _cmd_barbell(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="options-lab barbell", add_help=True)
     p.add_argument("--profile", type=str, default=None, help="Named small-account profile from config/profiles.json")
@@ -170,10 +179,11 @@ def _cmd_barbell(argv: list[str]) -> int:
         "--timeflies-bp", str(prof["timeflies_bp"]),
         "--jdb-risk", str(prof["jdb_risk"]),
         "--jdb-instrument", str(prof["jdb_instrument"]),
-        "--jdb-watchlist", str(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json")),
-        "--positions", str(prof.get("positions_file", "data/positions.json")),
-        "--md-out", str(prof.get("md_out", "reports/barbell_live_action_plan.md")),
-        "--json-out", str(prof.get("json_out", "out/barbell_live_action_plan.json")),
+        "--jdb-watchlist", _resolve_root_path(str(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json"))),
+        "--positions", _resolve_root_path(str(prof.get("positions_file", "data/positions.json"))),
+        "--cache-dir", _resolve_root_path("data/cache"),
+        "--md-out", _resolve_root_path(str(prof.get("md_out", "reports/barbell_live_action_plan.md"))),
+        "--json-out", _resolve_root_path(str(prof.get("json_out", "out/barbell_live_action_plan.json"))),
     ] + extra
     return barbell_mod.main(forwarded)
 
@@ -194,10 +204,16 @@ def _cmd_jdb(argv: list[str]) -> int:
             "--account", str(jdb_cap),
             "--risk", str(prof["jdb_risk"]),
             "--instrument", str(prof["jdb_instrument"]),
-            "--watchlist", str(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json")),
-            "--md-out", str(default_md),
-            "--json-out", str(default_json),
+            "--watchlist", _resolve_root_path(str(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json"))),
+            "--cache-dir", _resolve_root_path("data/cache"),
+            "--md-out", _resolve_root_path(str(default_md)),
+            "--json-out", _resolve_root_path(str(default_json)),
         ]
+    else:
+        if "--watchlist" not in extra:
+            forwarded += ["--watchlist", _resolve_root_path("config/watchlists/jdb_50.json")]
+        if "--cache-dir" not in extra:
+            forwarded += ["--cache-dir", _resolve_root_path("data/cache")]
     return jdb_advisor_mod.main(forwarded + extra)
 
 
@@ -220,9 +236,12 @@ def _cmd_timeflies(argv: list[str]) -> int:
         forwarded = [
             "--account", str(tf_cap),
             "--max-util", "1.0",
-            "--md-out", "reports/timeflies_live_action_plan.md",
-            "--json-out", "out/timeflies_live_action_plan.json",
+            "--cache-dir", _resolve_root_path("data/cache"),
+            "--md-out", _resolve_root_path("reports/timeflies_live_action_plan.md"),
+            "--json-out", _resolve_root_path("out/timeflies_live_action_plan.json"),
         ]
+    elif "--cache-dir" not in extra:
+        forwarded = ["--cache-dir", _resolve_root_path("data/cache")]
     return tf_advisor_mod.main(forwarded + extra)
 
 
@@ -318,7 +337,7 @@ def _add_custom_setup_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--force-barbell", action="store_true", help="Force Barbell mode even above $35k")
 
 
-def _build_profile_override(args: argparse.Namespace) -> Optional[dict[str, Any]]:
+def _build_profile_override(args: argparse.Namespace) -> dict[str, Any] | None:
     has_custom = any(
         x is not None
         for x in (args.strategy, args.account, args.jdb_risk, args.jdb_instrument, args.timeflies_capital, args.timeflies_bp, args.watchlist)
@@ -628,7 +647,7 @@ def _cmd_test() -> int:
     return 0 if result.wasSuccessful() else 1
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     log_level = os.environ.get("OPTIONS_LAB_LOG_LEVEL", "WARNING").upper()
     logging.basicConfig(
         level=getattr(logging, log_level, logging.WARNING),

@@ -6,13 +6,38 @@ from typing import Any, Literal
 
 from options_lab.core.pricing import black_scholes_price, round_exchange_strike
 
-
 # CME Micro & Full E-Mini Futures Mapping (100% EU-tradable LONG & SHORT, zero PRIIPs/short-borrow block)
 # D9: Hardcoded initial margins are estimates as of CME_MARGIN_SPEC_AS_OF; always verify live broker margin in IBKR.
 InstrumentMode = Literal["auto", "options", "mes", "emini", "both", "jdb_original"]
 VALID_INSTRUMENT_MODES: frozenset[str] = frozenset({"auto", "options", "mes", "emini", "both", "jdb_original"})
 
 CME_MARGIN_SPEC_AS_OF = "2026-12-15"
+
+# Reference USD value per 1 Yahoo raw quote unit (LSE `.L` is quoted in GBp pence -> GBP/100 * 1.27 USD)
+_SUFFIX_USD_PER_QUOTE_UNIT: dict[str, float] = {
+    ".L": 1.27 / 100.0,
+    ".DE": 1.08,
+    ".PA": 1.08,
+    ".AS": 1.08,
+    ".MI": 1.08,
+    ".MC": 1.08,
+    ".SW": 1.13,
+    ".CO": 0.145,
+    ".ST": 0.095,
+    ".OL": 0.092,
+    ".TO": 0.72,
+    ".HK": 0.128,
+    ".T": 0.0066,
+}
+
+
+def quote_price_to_usd_multiplier(symbol: str) -> float:
+    """Return USD value per 1 raw Yahoo Finance quote unit (handles LSE `.L` GBp pence and FX)."""
+    s = str(symbol or "").strip().upper()
+    for suffix, mult in _SUFFIX_USD_PER_QUOTE_UNIT.items():
+        if s.endswith(suffix):
+            return mult
+    return 1.0
 CME_FUTURES_SPECS: dict[str, dict[str, Any]] = {
     "SPY": {
         "micro": "MES", "full": "ES", "ratio": 10,
@@ -271,6 +296,7 @@ def build_jdb_original_proposal(
     account_size: float,
     risk_usd: float,
     acfg: Any,
+    symbol: str = "",
 ) -> dict[str, Any]:
     """
     Build the authentic original @JDB_trading Cake + Cherry execution proposal:
@@ -284,16 +310,21 @@ def build_jdb_original_proposal(
     if entry_price <= 0 or target_price <= 0 or stop_dist <= 0 or target_dist <= 0 or risk_usd <= 0:
         return {}
 
+    # M4 fix: convert raw quote currency (e.g. LSE `.L` GBp pence or EUR) into USD before share sizing
+    px_usd_mult = quote_price_to_usd_multiplier(symbol)
+    entry_usd = entry_price * px_usd_mult
+    stop_dist_usd = stop_dist * px_usd_mult
+
     cake_risk_usd = risk_usd * (2.0 / 3.0)
     cherry_risk_usd = risk_usd * (1.0 / 3.0)
 
-    # Linear Cake shares (respecting 50% max notional cap)
+    # Linear Cake shares (respecting 50% max notional cap in USD)
     max_notional = account_size * 0.50
-    raw_cake_shares = cake_risk_usd / stop_dist
-    cake_shares = int(min(raw_cake_shares, max_notional / entry_price))
-    cake_notional = cake_shares * entry_price
-    actual_cake_risk = cake_shares * stop_dist
-    notional_capped = (raw_cake_shares * entry_price) > max_notional
+    raw_cake_shares = cake_risk_usd / stop_dist_usd
+    cake_shares = int(min(raw_cake_shares, max_notional / entry_usd))
+    cake_notional = cake_shares * entry_usd
+    actual_cake_risk = cake_shares * stop_dist_usd
+    notional_capped = (raw_cake_shares * entry_usd) > max_notional
 
     # 3-Strike OTM Option Ladder (K1 = 1/3 way, K2 = 2/3 way, K3 = Target)
     sign = 1.0 if direction == "long" else -1.0
@@ -324,7 +355,7 @@ def build_jdb_original_proposal(
     # Realistic strike skew across K1/K2/K3 (deeper OTM puts carry steeper skew)
     iv_mults = (1.00, 0.97, 0.95) if direction == "long" else (1.05, 1.12, 1.20)
     est_asks: list[float] = []
-    for k, ivm in zip((k1, k2, k3), iv_mults):
+    for k, ivm in zip((k1, k2, k3), iv_mults, strict=False):
         theo = black_scholes_price(entry_price, k, t_years, rfr, iv_base * ivm, opt_type)
         est_asks.append(max(0.05, theo * (1.0 + slip)))
 
@@ -336,12 +367,12 @@ def build_jdb_original_proposal(
 
     # M3 fix: only compute Cake+Cherry staged payoff when >= 1 full 3-strike ladder set is actually affordable!
     # Never fabricate fractional ladder R/R or clamp 0 unaffordable sets up to 1.
-    cake_profit_at_k1 = abs(k1 - entry_price) * cake_shares
+    cake_profit_at_k1 = abs(k1 - entry_price) * px_usd_mult * cake_shares
     min_rr_gate = float(getattr(acfg, "min_rr", 5.0))
     linear_rr = target_dist / stop_dist if stop_dist > 0 else 0.0
-    full_linear_shares = int(min(risk_usd / stop_dist, max_notional / entry_price))
-    full_linear_notional = full_linear_shares * entry_price
-    full_linear_risk = full_linear_shares * stop_dist
+    full_linear_shares = int(min(risk_usd / stop_dist_usd, max_notional / entry_usd))
+    full_linear_notional = full_linear_shares * entry_usd
+    full_linear_risk = full_linear_shares * stop_dist_usd
 
     if ladder_affordable:
         k1_payoff_at_k2 = abs(k2 - k1) * 100.0 * ladder_sets

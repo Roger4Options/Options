@@ -17,6 +17,9 @@ jobs:
   test:
     name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +49,7 @@ jobs:
 
       - name: Syntax-check & run frontend JS unit tests (zero npm deps)
         run: |
+          set -euo pipefail
           node --check src/options_lab/app/static/app.js
           node --check src/options_lab/app/static/js/formatters.js
           node --check src/options_lab/app/static/js/api.js
@@ -57,6 +61,7 @@ jobs:
 
       - name: Install Poetry and verify packaging, lint, types & console script
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip "poetry==1.8.5"
           poetry check
           poetry install --no-interaction
@@ -64,5 +69,6 @@ jobs:
           poetry run mypy src
           poetry run pytest -q
           poetry build
+          python -c "import pathlib, tarfile, zipfile; dist = pathlib.Path('dist'); bad = [n for p in dist.glob('*.whl') for n in zipfile.ZipFile(p).namelist() if n.endswith(('alerts.json', 'social.json', 'positions.json'))] + [n for p in dist.glob('*.tar.gz') for n in tarfile.open(p).getnames() if n.endswith(('alerts.json', 'social.json', 'positions.json'))]; assert not bad, f'Leaked secret/local files in dist: {bad}'; print('Packaging secret-leak check passed')"
           poetry run options-lab --help
           poetry run options-lab profiles

@@ -10,14 +10,44 @@ Zero-dependency event risk checks:
 from __future__ import annotations
 
 import datetime as dt
+import http.cookiejar
 import json
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.app.db import SignalDB
+
+_YAHOO_CRUMB_LOCK = threading.Lock()
+_YAHOO_CRUMB_STATE: dict[str, Any] = {"opener": None, "crumb": "", "ts": 0.0}
+_YAHOO_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+def _get_yahoo_crumb_opener(timeout: float = 5.0) -> tuple[urllib.request.OpenerDirector, str]:
+    """Acquire and cache a Yahoo Finance cookie + crumb pair using pure stdlib CookieJar (30m TTL)."""
+    now_ts = dt.datetime.now(dt.UTC).timestamp()
+    with _YAHOO_CRUMB_LOCK:
+        if _YAHOO_CRUMB_STATE["opener"] is not None and _YAHOO_CRUMB_STATE["crumb"] and (now_ts - float(_YAHOO_CRUMB_STATE["ts"])) < 1800.0:
+            return _YAHOO_CRUMB_STATE["opener"], str(_YAHOO_CRUMB_STATE["crumb"])
+        cj = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+        try:
+            opener.open(urllib.request.Request("https://fc.yahoo.com", headers={"User-Agent": _YAHOO_BROWSER_UA}), timeout=timeout)
+        except Exception:
+            pass  # fc.yahoo.com intentionally returns 404 while setting the A3 consent cookie
+        req_c = urllib.request.Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers={"User-Agent": _YAHOO_BROWSER_UA})
+        with opener.open(req_c, timeout=timeout) as resp_c:
+            crumb = resp_c.read(256).decode("utf-8", errors="replace").strip()
+        if not crumb:
+            raise ValueError("Empty Yahoo crumb returned")
+        _YAHOO_CRUMB_STATE.update({"opener": opener, "crumb": crumb, "ts": now_ts})
+        return opener, crumb
 
 # Indices & ETFs do not have single-stock quarterly earnings releases
 NON_EARNINGS_SYMBOLS: set[str] = {
@@ -27,7 +57,7 @@ NON_EARNINGS_SYMBOLS: set[str] = {
 }
 
 
-def load_macro_events(path: Optional[Path] = None) -> list[dict[str, str]]:
+def load_macro_events(path: Path | None = None) -> list[dict[str, str]]:
     if path is None or not path.exists():
         return []
     try:
@@ -38,8 +68,8 @@ def load_macro_events(path: Optional[Path] = None) -> list[dict[str, str]]:
 
 
 def get_macro_calendar_status(
-    as_of: Optional[dt.date] = None,
-    macro_path: Optional[Path] = None,
+    as_of: dt.date | None = None,
+    macro_path: Path | None = None,
 ) -> dict[str, Any]:
     """Check whether `config/macro_events.json` is expired or nearing expiry (S5)."""
     ref = as_of or dt.date.today()
@@ -72,9 +102,9 @@ def get_macro_calendar_status(
 
 
 def get_upcoming_macro_events(
-    as_of: Optional[dt.date] = None,
+    as_of: dt.date | None = None,
     window_days: int = 8,
-    macro_path: Optional[Path] = None,
+    macro_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     ref = as_of or dt.date.today()
     out: list[dict[str, Any]] = []
@@ -108,7 +138,7 @@ def get_upcoming_macro_events(
 
 def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, Any]:
     """
-    3-state earnings lookup (M8 fix — never confuse HTTP 401/error with 'no earnings'!):
+    3-state earnings lookup (M8 fix — uses Yahoo cookie+crumb handshake AND never confuses error with 'clear'):
       - `not_applicable`: index/ETF with no earnings
       - `known_event`: verified upcoming ISO date returned
       - `known_clear`: Yahoo responded 200 OK with empty upcoming earnings list
@@ -118,18 +148,29 @@ def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, A
     if sym in NON_EARNINGS_SYMBOLS or sym.startswith("^"):
         return {"status": "not_applicable", "date": None, "error": None}
     enc = urllib.parse.quote(sym, safe="")
-    url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc}?modules=calendarEvents"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLab/2.0)"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        try:
+            opener, crumb = _get_yahoo_crumb_opener(timeout=timeout)
+            url = (
+                f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc}"
+                f"?modules=calendarEvents&crumb={urllib.parse.quote(crumb, safe='')}"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_BROWSER_UA})
+            with opener.open(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read(512_000).decode("utf-8"))
+        except Exception:
+            # Fallback to direct request (also preserves unit-test mocks on urllib.request.urlopen)
+            url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc}?modules=calendarEvents"
+            req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_BROWSER_UA})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read(512_000).decode("utf-8"))
         res = (payload.get("quoteSummary", {}).get("result") or [{}])[0]
         dates = res.get("calendarEvents", {}).get("earnings", {}).get("earningsDate") or []
         if dates and isinstance(dates[0], dict) and dates[0].get("raw"):
             ts = int(dates[0]["raw"])
             return {
                 "status": "known_event",
-                "date": dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date().isoformat(),
+                "date": dt.datetime.fromtimestamp(ts, tz=dt.UTC).date().isoformat(),
                 "error": None,
             }
         return {"status": "known_clear", "date": None, "error": None}
@@ -137,13 +178,13 @@ def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, A
         return {"status": "unknown", "date": None, "error": str(exc)[:160]}
 
 
-def fetch_next_earnings_date(symbol: str, timeout: float = 5.0) -> Optional[str]:
+def fetch_next_earnings_date(symbol: str, timeout: float = 5.0) -> str | None:
     """Backwards-compatible wrapper returning ISO date or None."""
     return fetch_next_earnings_status(symbol, timeout=timeout).get("date")
 
 
 def get_cached_earnings_status(
-    db: Optional[SignalDB],
+    db: SignalDB | None,
     symbol: str,
     allow_network: bool = True,
     ttl_hours: float = 24.0,
@@ -177,11 +218,11 @@ def get_cached_earnings_status(
 
 
 def get_cached_earnings_date(
-    db: Optional[SignalDB],
+    db: SignalDB | None,
     symbol: str,
     allow_network: bool = True,
     ttl_hours: float = 24.0,
-) -> Optional[str]:
+) -> str | None:
     """Backwards-compatible helper returning cached ISO earnings date or None."""
     return get_cached_earnings_status(db, symbol, allow_network=allow_network, ttl_hours=ttl_hours).get("date")
 
@@ -189,11 +230,11 @@ def get_cached_earnings_date(
 def evaluate_signal_event_risk(
     symbol: str,
     sleeve: str,
-    as_of: Optional[dt.date] = None,
-    earnings_date: Optional[str] = None,
-    upcoming_macro: Optional[list[dict[str, Any]]] = None,
+    as_of: dt.date | None = None,
+    earnings_date: str | None = None,
+    upcoming_macro: list[dict[str, Any]] | None = None,
     earnings_blackout_days: int = 14,
-    earnings_status: Optional[str] = None,
+    earnings_status: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate event blackout risk for a JDB or TimeFlies signal (explicitly flags 'unknown' earnings!)."""
     ref = as_of or dt.date.today()

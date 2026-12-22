@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import statistics
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_atr, compute_ibs, compute_rsi, compute_sma
@@ -60,7 +60,7 @@ def run_rsi2_ibs_backtest(
     mdd = 0.0
     trades: list[dict[str, Any]] = []
     costs = 0.0
-    pos: Optional[dict[str, Any]] = None
+    pos: dict[str, Any] | None = None
     start_idx = max(trend_len, 20)
 
     for i in range(start_idx, len(bars)):
@@ -71,13 +71,14 @@ def run_rsi2_ibs_backtest(
         if tr_ma is None or s5 is None or atr is None:
             continue
 
+        r2_val = rsi2[i]
         if pos is not None:
             hold = i - pos["idx"]
             hit_sl = b.low <= pos["stop"]
             exit_sig = (
                 (b.close > bars[i - 1].high)
                 or (b.close > s5)
-                or (rsi2[i] is not None and float(rsi2[i]) > 70.0)
+                or (r2_val is not None and float(r2_val) > 70.0)
                 or (hold >= max_hold)
             )
             if hit_sl or exit_sig:
@@ -96,7 +97,7 @@ def run_rsi2_ibs_backtest(
                 pk = max(pk, mtm_eq)
                 mdd = max(mdd, (pk - mtm_eq) / pk * 100.0)
 
-        if pos is None and b.close > tr_ma and rsi2[i] is not None and float(rsi2[i]) < rsi_thr:
+        if pos is None and b.close > tr_ma and r2_val is not None and float(r2_val) < rsi_thr:
             if compute_ibs(b) < ibs_thr:
                 stop_px = b.close - cfg.stop_atr_mult * atr
                 risk_1 = (b.close - stop_px) * pt_val

@@ -617,8 +617,10 @@ let activeTab = (function () {
     const sel = document.getElementById("profileSelect");
     if (sel && (!sel.options.length || sel.value !== state.active_profile)) {
       sel.innerHTML = (state.profiles || []).map(p => {
-        const tag = p.strategy_mode === "barbell" ? "BARBELL" : (p.strategy_mode === "timeflies_only" ? "TIMEFLIES" : "JDB ONLY");
-        const instPart = p.strategy_mode === "timeflies_only" ? "" : ` · ${p.jdb_instrument.toUpperCase()}`;
+        const tag = p.strategy_mode === "barbell"
+          ? "BARBELL"
+          : (p.strategy_mode === "timeflies_only" ? "TIMEFLIES" : (p.strategy_mode === "mean_reversion_only" ? "2-DAY DIPS" : "JDB ONLY"));
+        const instPart = (p.strategy_mode === "timeflies_only" || p.strategy_mode === "mean_reversion_only") ? "" : ` · ${p.jdb_instrument.toUpperCase()}`;
         return `<option value="${esc(p.name)}" ${p.name === state.active_profile ? "selected" : ""}>${esc(p.name)} [${tag} · ${fmtUsd(p.account)}${esc(instPart)}]</option>`;
       }).join("");
     }
@@ -706,6 +708,13 @@ let activeTab = (function () {
           <span>${upMac.map(e => `${esc(e.type)} ${esc(e.date)} (${e.days_away === 0 ? 'TODAY' : 'in ' + esc(e.days_away) + 'd'})`).join('  ·  ')}</span>
         </div>`
       : "";
+    const staleEntries = Object.entries(state.stale_cache_warnings || {});
+    const staleWarnHtml = staleEntries.length
+      ? `<div class="macro-event-callout" id="staleCacheBanner">
+          <span>&#9888; Stale Historical Cache (${staleEntries.length}):</span>
+          <span>${staleEntries.slice(0, 6).map(([sym, msg]) => `${esc(sym)} (${esc(msg)})`).join(' · ')}${staleEntries.length > 6 ? ` +${staleEntries.length - 6} more` : ''} — Retry Sync when online.</span>
+        </div>`
+      : "";
     document.getElementById("macroBanner").innerHTML = `
       <div class="macro-chips">
         <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${esc(cleanCopy(macro.jdb_macro_verdict || "—"))}</span></div>
@@ -714,6 +723,7 @@ let activeTab = (function () {
         ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">2-Day Dips</span><span class="v">${esc(macro.mr_verdict)}</span></div>` : ""}
       </div>
       ${macWarnHtml}
+      ${staleWarnHtml}
     `;
 
     // Update 3-Tab & Bell Badges
@@ -743,7 +753,7 @@ let activeTab = (function () {
 
     // TAB 1: Dedicated TimeFlies Weekly Sleeve Status Panel
     const tfHost = document.getElementById("tfStatusHost");
-    if (cap.strategy_mode === "jdb_only") {
+    if (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only") {
       tfHost.innerHTML = "";
     } else {
       const tfSigs = sigs.filter(s => s.sleeve === "timeflies");
@@ -1554,7 +1564,11 @@ let activeTab = (function () {
     document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
     const instVal = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
     document.getElementById("fInstrument").value = instVal;
-    document.getElementById("fQty").value = pl.recommended_qty || pl.recommended_lots || 1;
+    const rawRecQty = pl.recommended_qty != null ? Number(pl.recommended_qty) : (pl.recommended_lots != null ? Number(pl.recommended_lots) : 1);
+    document.getElementById("fQty").value = Number.isFinite(rawRecQty) ? rawRecQty : 1;
+    if (rawRecQty <= 0) {
+      document.getElementById("fillTicketPreview").textContent = `⚠ WARNING: Recommended size is 0 (1 share/contract exceeds your 1R risk budget). ${sig.execution_summary}`;
+    }
     document.getElementById("fBp").value = Math.round(pl.recommended_bp_usd || pl.deployed_bp_usd || pl.default_risk_usd || 500);
     document.getElementById("fRisk").value = Math.round(pl.recommended_risk_usd || pl.risk_usd || pl.default_risk_usd || 500);
     document.getElementById("fComboABp").value = "";

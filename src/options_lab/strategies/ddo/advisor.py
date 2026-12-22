@@ -19,9 +19,10 @@ import dataclasses
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-from options_lab.core.calendar import is_us_market_holiday, snap_occ_friday_expiry as _snap_to_trading_friday
+from options_lab.core.calendar import is_us_market_holiday
+from options_lab.core.calendar import snap_occ_friday_expiry as _snap_to_trading_friday
 from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_realized_vol
 from options_lab.strategies.ddo.backtest import (
@@ -120,7 +121,7 @@ def run_ddo_weekly_advisor(
             verdict = "ENTER_WEEKLY_TRANCHE"
             reasons.append(f"All guards passed (VRP {vrp_pts:+.1f}, IV {atm_iv_pct:.1f}%, Fee drag {fee_drag_pct:.1f}%)")
 
-        bt_summary: Optional[dict[str, Any]] = None
+        bt_summary: dict[str, Any] | None = None
         if include_backtest:
             bt_cfg = DDOBacktestConfig(
                 strategy=strat,
@@ -196,8 +197,8 @@ def render_ddo_weekly_markdown(report: dict[str, Any]) -> str:
         "",
         "## 1. Current Market & Volatility Regime",
         "",
-        f"| Underlying | Spot | `SMA200` Trend | ATM IV | 20d RVol | **VRP (`IV − RV`)** | IV Cap |",
-        f"| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Underlying | Spot | `SMA200` Trend | ATM IV | 20d RVol | **VRP (`IV − RV`)** | IV Cap |",
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         f"| **`{report['symbol']}`** | `{reg['spot']:,.2f}` | `{'ABOVE' if reg['above_ma200'] else 'BELOW'}` (`{reg['sma200']}`) | `{reg['atm_iv_pct']:.1f}%` | `{reg['rvol_20d_pct']:.1f}%` | **`{reg['vrp_pts']:+.1f} pts`** | `<= {reg['max_iv_cap_pct']:.0f}%` |",
         "",
         "---",
@@ -251,7 +252,7 @@ def render_ddo_weekly_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="run.py ddo", description="DataDrivenOptions Top-3 Weekly Plan Advisor")
     p.add_argument("--symbol", choices=["XSP", "^GSPC", "^RUT"], default="XSP", help="Underlying index (default: XSP for $20k)")
     p.add_argument("--account", type=float, default=20_000.0, help="Account size in USD (default: 20000)")

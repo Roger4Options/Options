@@ -13,7 +13,7 @@ import argparse
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.core.calendar import snap_occ_friday_expiry as _snap_friday_expiry
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
@@ -27,7 +27,6 @@ from options_lab.strategies.vix_curl.backtest import (
     run_vix_curl_b1_backtest,
     run_vix_curl_b2_backtest,
 )
-
 
 # Friday expiry snapping imported cleanly from options_lab.core.calendar (_snap_friday_expiry)
 
@@ -210,7 +209,7 @@ def render_vix_curl_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="run.py vix-curl", description="VIX Panic Spike Curl Scanner & Backtester")
     p.add_argument("--account", type=float, default=20_000.0, help="Account size in USD (default: 20000)")
     p.add_argument("--vix-threshold", type=float, default=25.0, help="VIX 5-day peak threshold (25.0 or 28.0)")

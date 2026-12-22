@@ -7,8 +7,9 @@ import datetime as dt
 import json
 import sqlite3
 import threading
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any
 
 
 class SignalDB:
@@ -235,7 +236,7 @@ class SignalDB:
                     removed += 1
             return removed
 
-    def list_signals(self, profile: Optional[str] = None) -> list[dict[str, Any]]:
+    def list_signals(self, profile: str | None = None) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             if profile:
                 rows = conn.execute(
@@ -254,7 +255,7 @@ class SignalDB:
                 out.append(d)
             return out
 
-    def get_signal(self, signal_key: str) -> Optional[dict[str, Any]]:
+    def get_signal(self, signal_key: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM armed_signals WHERE signal_key = ?", (signal_key,)).fetchone()
             if not row:
@@ -288,7 +289,7 @@ class SignalDB:
         day_low: float,
         distance_pct: float,
         new_state: str,
-        notified_state: Optional[str] = None,
+        notified_state: str | None = None,
     ) -> None:
         now = dt.datetime.now().isoformat(timespec="seconds")
         with self._lock, self._connect() as conn:
@@ -360,7 +361,7 @@ class SignalDB:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def acknowledge_alerts(self, alert_id: Optional[int] = None) -> int:
+    def acknowledge_alerts(self, alert_id: int | None = None) -> int:
         with self._lock, self._connect() as conn:
             if alert_id is not None:
                 cur = conn.execute("UPDATE alert_events SET acknowledged = 1 WHERE id = ?", (alert_id,))

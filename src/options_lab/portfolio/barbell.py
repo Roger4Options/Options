@@ -30,7 +30,7 @@ import math
 import statistics
 import sys
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.data import Bar
 from options_lab.core.instruments import format_execution_cell
@@ -89,7 +89,7 @@ def _pearson(xs: list[float], ys: list[float]) -> float:
     if len(xs) < 2 or len(xs) != len(ys):
         return 0.0
     mx, my = statistics.mean(xs), statistics.mean(ys)
-    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=False))
     den = math.sqrt(sum((x - mx) ** 2 for x in xs) * sum((y - my) ** 2 for y in ys))
     return num / den if den > 0 else 0.0
 
@@ -167,7 +167,7 @@ def run_combined_barbell_backtest(
 
     jdb_vec = [jdb_yr.get(y, 0.0) for y in common_years]
     tf_vec = [tf_yr.get(y, 0.0) for y in common_years]
-    comb_vec = [j + t for j, t in zip(jdb_vec, tf_vec)]
+    comb_vec = [j + t for j, t in zip(jdb_vec, tf_vec, strict=False)]
 
     # Compute combined equity progression by year & yearly max drawdown
     eq = bcfg.total_account
@@ -175,7 +175,7 @@ def run_combined_barbell_backtest(
     max_yr_dd = 0.0
     yearly_table: list[dict[str, Any]] = []
     green_years = 0
-    for y, j_pnl, t_pnl, c_pnl in zip(common_years, jdb_vec, tf_vec, comb_vec):
+    for y, j_pnl, t_pnl, c_pnl in zip(common_years, jdb_vec, tf_vec, comb_vec, strict=False):
         eq += c_pnl
         peak = max(peak, eq)
         dd = (peak - eq) / peak * 100.0 if peak > 0 else 0.0
@@ -241,9 +241,9 @@ def run_barbell_advisor(
     jdb_bars_m: dict[str, list[Bar]],
     cat_map: dict[str, str],
     tf_data_map: dict[str, tuple[list[Bar], dict[dt.date, float], dict[str, Any]]],
-    bcfg: Optional[BarbellConfig] = None,
+    bcfg: BarbellConfig | None = None,
     include_backtest: bool = True,
-    positions: Optional[list[Position]] = None,
+    positions: list[Position] | None = None,
 ) -> dict[str, Any]:
     bcfg = bcfg or BarbellConfig()
     if not bcfg.allow_large_barbell and bcfg.total_account > bcfg.max_barbell_account_usd:
@@ -289,7 +289,7 @@ def run_barbell_advisor(
     jdb_report = run_advisor(jdb_bars_w, jdb_bars_m, cat_map, jdb_acfg, include_backtest=include_backtest)
 
     # 3. Combined Barbell Historical Backtest (exact $tf_cap + $jdb_cap split)
-    barbell_bt: Optional[dict[str, Any]] = None
+    barbell_bt: dict[str, Any] | None = None
     if include_backtest and tf_selected is not None:
         bt_sym = tf_selected["symbol"]
         if bt_sym in tf_data_map:
@@ -654,7 +654,7 @@ def print_terminal_summary(report: dict[str, Any]) -> None:
         print(f"    [{p['status']:<24}] {p['ticker']:<5} {p['timeframe']} {p['setup_type']:<16} ({p['distance_pct']:+.1f}%) | {_fmt_term_exec(p)}")
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Unified EU Barbell Advisor (Simon Black TimeFlies + JDB EU Spreads)")
     parser.add_argument("--demo", action="store_true", help="Run offline synthetic demo")
     parser.add_argument("--account", type=float, default=20_000.0, help="Total portfolio equity in USD (default: 20000)")

@@ -11,11 +11,11 @@ import argparse
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
-from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.indicators import compute_rsi
+from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.strategies.mean_reversion.backtest import (
     DEFAULT_MR_SYMBOLS,
     RSI2IBSConfig,
@@ -46,7 +46,8 @@ def evaluate_ticker_snapshot(
     tr_ma = sma_trend[i]
     s5 = sma5[i]
     atr = atr14[i] or (b.close * 0.015)
-    r2 = float(rsi2[i]) if rsi2[i] is not None else 50.0
+    r2_cur = rsi2[i]
+    r2 = float(r2_cur) if r2_cur is not None else 50.0
     ibs_val = round(compute_ibs(b), 3)
     above_trend = (tr_ma is None) or (b.close > tr_ma)
 
@@ -208,7 +209,7 @@ def render_rsi2_ibs_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="run.py mr", description="Connors RSI(2)+IBS Daily & Weekly Mean-Reversion Scanner")
     p.add_argument("--account", type=float, default=20_000.0, help="Account size in USD (default: 20000)")
     p.add_argument("--risk", type=float, default=0.03, help="Max risk fraction per trade (default: 0.03)")

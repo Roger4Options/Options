@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
@@ -46,11 +45,12 @@ def _observed_fixed_holiday(d: dt.date) -> dt.date:
 
 
 def is_us_market_holiday(d: dt.date) -> bool:
-    """True on standard NYSE market holidays (pure stdlib, year-independent)."""
+    """True on standard NYSE market holidays (pure stdlib, year-independent; NYSE Rule 7.2 never closes Dec 31)."""
     y = d.year
+    nyd = dt.date(y, 1, 1)
+    # Per NYSE Rule 7.2, if Jan 1 falls on Saturday, the Exchange does NOT close on Friday Dec 31
+    nyd_obs = (nyd + dt.timedelta(days=1)) if nyd.weekday() == 6 else (nyd if nyd.weekday() < 5 else None)
     holidays = {
-        _observed_fixed_holiday(dt.date(y, 1, 1)),          # New Year's Day
-        _observed_fixed_holiday(dt.date(y + 1, 1, 1)),      # Dec 31 when next Jan 1 falls on Saturday
         _nth_weekday(y, 1, 0, 3),                           # MLK Jr. Day
         _nth_weekday(y, 2, 0, 3),                           # Presidents' Day
         _easter_sunday(y) - dt.timedelta(days=2),           # Good Friday
@@ -61,6 +61,8 @@ def is_us_market_holiday(d: dt.date) -> bool:
         _nth_weekday(y, 11, 3, 4),                          # Thanksgiving
         _observed_fixed_holiday(dt.date(y, 12, 25)),        # Christmas
     }
+    if nyd_obs is not None:
+        holidays.add(nyd_obs)
     return d in holidays
 
 
@@ -135,21 +137,21 @@ def next_weekly_fridays(as_of: dt.date) -> tuple[dt.date, dt.date, dt.date]:
     return front_exp, back_exp, hard_exit
 
 
-def to_ny_time(now_utc: Optional[dt.datetime] = None) -> dt.datetime:
+def to_ny_time(now_utc: dt.datetime | None = None) -> dt.datetime:
     """Convert UTC datetime to exact US Eastern time (handles EDT/EST DST cleanly on Windows without tzdata)."""
-    t = now_utc or dt.datetime.now(dt.timezone.utc)
+    t = now_utc or dt.datetime.now(dt.UTC)
     if t.tzinfo is None:
-        t = t.replace(tzinfo=dt.timezone.utc)
+        t = t.replace(tzinfo=dt.UTC)
     else:
-        t = t.astimezone(dt.timezone.utc)
+        t = t.astimezone(dt.UTC)
     y = t.year
-    dst_start_utc = dt.datetime.combine(_nth_weekday(y, 3, 6, 2), dt.time(7, 0), tzinfo=dt.timezone.utc)
-    dst_end_utc = dt.datetime.combine(_nth_weekday(y, 11, 6, 1), dt.time(6, 0), tzinfo=dt.timezone.utc)
+    dst_start_utc = dt.datetime.combine(_nth_weekday(y, 3, 6, 2), dt.time(7, 0), tzinfo=dt.UTC)
+    dst_end_utc = dt.datetime.combine(_nth_weekday(y, 11, 6, 1), dt.time(6, 0), tzinfo=dt.UTC)
     offset = dt.timedelta(hours=-4) if (dst_start_utc <= t < dst_end_utc) else dt.timedelta(hours=-5)
     return t.astimezone(dt.timezone(offset))
 
 
-def is_us_market_hours(now_utc: Optional[dt.datetime] = None) -> bool:
+def is_us_market_hours(now_utc: dt.datetime | None = None) -> bool:
     """True during regular NYSE/CBOE session (09:25-16:05 ET normally; 09:25-13:05 ET on early-close half-days)."""
     ny = to_ny_time(now_utc)
     if ny.weekday() >= 5 or is_us_market_holiday(ny.date()):
@@ -159,7 +161,7 @@ def is_us_market_hours(now_utc: Optional[dt.datetime] = None) -> bool:
     return (9 * 60 + 25) <= mins <= (close_mins + 5)
 
 
-def is_timeflies_entry_window(now_utc: Optional[dt.datetime] = None) -> bool:
+def is_timeflies_entry_window(now_utc: dt.datetime | None = None) -> bool:
     """True on Thursday late U.S. session (13:30-16:00 ET; 11:00-13:00 ET on early-close Thursdays like Dec 24)."""
     ny = to_ny_time(now_utc)
     if ny.weekday() != 3 or is_us_market_holiday(ny.date()):

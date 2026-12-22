@@ -19,25 +19,25 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from options_lab.app.db import SignalDB
-from options_lab.app.discovery import (
+from options_lab.app.db import SignalDB  # noqa: E402
+from options_lab.app.discovery import (  # noqa: E402
     ADR_CANONICAL_MAP,
     analyze_single_ticker,
     deduplicate_cross_listed_symbols,
 )
-from options_lab.app.web import SignalAppController, _make_handler
-from options_lab.core.calendar import is_us_market_holiday, snap_occ_friday_expiry
-from options_lab.core.data import Bar
-from options_lab.core.http import validate_public_https_url
-from options_lab.core.instruments import build_vertical_spread_proposal, select_most_efficient_instrument
-from options_lab.core.metrics import compute_max_drawdown_pct, compute_profit_factor
-from options_lab.core.pricing import black_scholes_price
-from options_lab.core.profiles import load_profiles_config, validate_profile_dict
-from options_lab.core.storage import atomic_write_json, file_lock
-from options_lab.portfolio.barbell import BarbellConfig, render_markdown_report
-from options_lab.portfolio.positions import add_position
-from options_lab.strategies.jdb.advisor import AdvisorConfig
-from options_lab.strategies.jdb.options_check import load_setups_from_json
+from options_lab.app.web import SignalAppController, _make_handler  # noqa: E402
+from options_lab.core.calendar import is_us_market_holiday, snap_occ_friday_expiry  # noqa: E402
+from options_lab.core.data import Bar  # noqa: E402
+from options_lab.core.http import validate_public_https_url  # noqa: E402
+from options_lab.core.instruments import build_vertical_spread_proposal, select_most_efficient_instrument  # noqa: E402
+from options_lab.core.metrics import compute_max_drawdown_pct, compute_profit_factor  # noqa: E402
+from options_lab.core.pricing import black_scholes_price  # noqa: E402
+from options_lab.core.profiles import load_profiles_config, validate_profile_dict  # noqa: E402
+from options_lab.core.storage import atomic_write_json, file_lock  # noqa: E402
+from options_lab.portfolio.barbell import BarbellConfig, render_markdown_report  # noqa: E402
+from options_lab.portfolio.positions import add_position  # noqa: E402
+from options_lab.strategies.jdb.advisor import AdvisorConfig  # noqa: E402
+from options_lab.strategies.jdb.options_check import load_setups_from_json  # noqa: E402
 
 
 class TestBestPracticesReviewFixes(unittest.TestCase):
@@ -172,9 +172,12 @@ class TestBestPracticesReviewFixes(unittest.TestCase):
             "https://rss.app/feeds/abc.xml",
         )
 
-    def test_calendar_dec31_observed_nyd_metrics_and_sqlite_transaction_rollback(self) -> None:
-        # 2028-01-01 is Saturday -> NYSE observes New Year's Day on Friday 2027-12-31
-        self.assertTrue(is_us_market_holiday(dt.date(2027, 12, 31)))
+    def test_calendar_nyse_rule_7_2_nyd_metrics_and_sqlite_transaction_rollback(self) -> None:
+        # NYSE Rule 7.2: when Jan 1 falls on Saturday (2028-01-01, 2022-01-01), NYSE stays OPEN on Friday Dec 31
+        self.assertFalse(is_us_market_holiday(dt.date(2027, 12, 31)))
+        self.assertFalse(is_us_market_holiday(dt.date(2021, 12, 31)))
+        # When Jan 1 falls on Sunday (2023-01-01), NYSE observes Monday Jan 2 as a holiday
+        self.assertTrue(is_us_market_holiday(dt.date(2023, 1, 2)))
         self.assertEqual(snap_occ_friday_expiry(dt.date(2026, 12, 18), 7), dt.date(2026, 12, 24))
         self.assertEqual(compute_max_drawdown_pct([100.0, 120.0, 90.0, 110.0]), 25.0)
         self.assertEqual(compute_profit_factor([100.0, 0.0]), 99.9)

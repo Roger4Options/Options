@@ -29,7 +29,7 @@ import datetime as dt
 import json
 import sys
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.data import Bar
 from options_lab.core.instruments import (
@@ -38,6 +38,7 @@ from options_lab.core.instruments import (
     build_jdb_original_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
+    quote_price_to_usd_multiplier,
 )
 from options_lab.strategies.jdb.backtest import (
     Component2State,
@@ -110,15 +111,18 @@ def _compute_sizing(
     target: float,
     direction: Literal["long", "short"],
     max_notional_pct: float = 0.50,
+    symbol: str = "",
 ) -> dict[str, Any]:
     risk_usd = account * risk_pct
-    stop_dist = abs(entry - stop)
-    if stop_dist <= 0 or entry <= 0:
+    px_usd_mult = quote_price_to_usd_multiplier(symbol)
+    entry_usd = entry * px_usd_mult
+    stop_dist_usd = abs(entry - stop) * px_usd_mult
+    if stop_dist_usd <= 0 or entry_usd <= 0:
         return {}
-    raw_linear_units = risk_usd / stop_dist
-    max_units = (account * max_notional_pct) / entry
+    raw_linear_units = risk_usd / stop_dist_usd
+    max_units = (account * max_notional_pct) / entry_usd
     linear_units = min(raw_linear_units, max_units)
-    cake_units = min((risk_usd * (2.0 / 3.0)) / stop_dist, max_units)
+    cake_units = min((risk_usd * (2.0 / 3.0)) / stop_dist_usd, max_units)
     cherry_budget = risk_usd * (1.0 / 3.0)
     dist = abs(target - entry)
     sign = 1.0 if direction == "long" else -1.0
@@ -130,7 +134,7 @@ def _compute_sizing(
     return {
         "risk_usd": round(risk_usd, 2),
         "linear_only_shares": round(linear_units, 1),
-        "linear_notional_usd": round(linear_units * entry, 2),
+        "linear_notional_usd": round(linear_units * entry_usd, 2),
         "cake_shares_2_3": round(cake_units, 1),
         "cherry_budget_1_3_usd": round(cherry_budget, 2),
         "suggested_strikes_K1_K2_K3": strikes,
@@ -148,7 +152,7 @@ def analyze_macro_regime(
     above_ma200 = 0
     semi_below_ema20 = 0
     semi_total = 0
-    latest_date: Optional[dt.date] = None
+    latest_date: dt.date | None = None
 
     for sym, bars in bars_weekly.items():
         if len(bars) < 205:
@@ -331,7 +335,7 @@ def _scan_timeframe(
                     "tags": extra_tags,
                     "hist_jdb_record": f"{hist_trades} trades, AvgR={hist_avg_r:+.2f}R" if hist_trades else "no prior trades",
                     "sizing": _compute_sizing(
-                        acfg.account_size, acfg.risk_per_trade, last_close, effective_stop, sig.target_price, sig.direction
+                        acfg.account_size, acfg.risk_per_trade, last_close, effective_stop, sig.target_price, sig.direction, symbol=sym
                     ),
                     "option_spread": build_vertical_spread_proposal(
                         sig.direction, last_close, sig.target_price, rvol, acfg.account_size * acfg.risk_per_trade, acfg
@@ -342,7 +346,7 @@ def _scan_timeframe(
                     ),
                     "jdb_original_proposal": build_jdb_original_proposal(
                         sig.direction, last_close, effective_stop, sig.target_price, rvol,
-                        acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
+                        acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg, symbol=sym,
                     ),
                     "execution_guidance": _instrument_guidance(
                         sig.direction, rvol, sig.low_iv_regime, pct_from_entry,
@@ -396,7 +400,7 @@ def _scan_timeframe(
                                 "realized_vol_pct": round(rvol * 100.0, 1),
                                 "hist_jdb_record": f"{hist_trades} trades, AvgR={hist_avg_r:+.2f}R" if hist_trades else "no prior trades",
                                 "sizing": _compute_sizing(
-                                    acfg.account_size, acfg.risk_per_trade, ref_entry, stop_70, ma200, "short"
+                                    acfg.account_size, acfg.risk_per_trade, ref_entry, stop_70, ma200, "short", symbol=sym
                                 ),
                                 "option_spread": build_vertical_spread_proposal(
                                     "short", ref_entry, ma200, rvol, acfg.account_size * acfg.risk_per_trade, acfg
@@ -407,7 +411,7 @@ def _scan_timeframe(
                                 ),
                                 "jdb_original_proposal": build_jdb_original_proposal(
                                     "short", entry_50, stop_70, ma200, rvol,
-                                    acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg,
+                                    acfg.account_size, acfg.account_size * acfg.risk_per_trade, acfg, symbol=sym,
                                 ),
                                 "execution_guidance": (
                                     "Original JDB Cake+Cherry: When price bounces to 50% Entry (low IV), short 2/3 Cake shares (SL @ 69.44%, close @ K1) + buy 1/3 Cherry 3-strike OTM Put Ladder K1/K2/K3 (verify live Ask via `python run.py options-check`)"
@@ -549,6 +553,7 @@ def scan_possible_setups_now(
                     acfg.account_size,
                     acfg.account_size * acfg.risk_per_trade,
                     acfg,
+                    symbol=str(item["ticker"]),
                 )
             possible.append(item)
 
@@ -596,7 +601,8 @@ def scan_possible_setups_now(
 
     # 2. Scan Weekly & Monthly for near-R/R armed C2s, developing C3/C4 band setups, and C1 MA crosses
     scfg_relaxed = StrategyConfig(min_rr=3.0, use_cake_cherry=False)
-    for tf, bars_map in (("W", bars_weekly), ("M", bars_monthly)):
+    tf_maps: tuple[tuple[Literal["W", "M"], dict[str, list[Bar]]], ...] = (("W", bars_weekly), ("M", bars_monthly))
+    for tf, bars_map in tf_maps:
         for sym, bars in bars_map.items():
             if len(bars) < 206:
                 continue
@@ -863,15 +869,15 @@ def run_advisor(
     bars_weekly: dict[str, list[Bar]],
     bars_monthly: dict[str, list[Bar]],
     cat_map: dict[str, str],
-    acfg: Optional[AdvisorConfig] = None,
+    acfg: AdvisorConfig | None = None,
     include_backtest: bool = True,
 ) -> dict[str, Any]:
     acfg = acfg or AdvisorConfig()
     macro = analyze_macro_regime(bars_weekly, cat_map, acfg)
 
     # Run validated baseline portfolio backtest (MaxCat=2 + ShortRegime) to attach historical context
-    bt_linear: Optional[dict[str, Any]] = None
-    bt_stressed_cc: Optional[dict[str, Any]] = None
+    bt_linear: dict[str, Any] | None = None
+    bt_stressed_cc: dict[str, Any] | None = None
     hist_by_ticker: dict[str, dict[str, Any]] = {}
 
     if include_backtest:
@@ -1088,7 +1094,7 @@ def print_terminal_report(report: dict[str, Any]) -> None:
 
     if bt.get("linear_only") and bt.get("stressed_cake_cherry"):
         bl, bc = bt["linear_only"], bt["stressed_cake_cherry"]
-        print(f"\nValidated 15y Weekly Baseline (same risk/regime rules):")
+        print("\nValidated 15y Weekly Baseline (same risk/regime rules):")
         print(f"  Linear Only         : ${bl['final_equity']:,.0f} ({bl['total_return_pct']:+.1f}% | CAGR {bl['cagr_pct']:+.2f}% | DD {bl['max_drawdown_pct']:.1f}% | PF {bl['profit_factor']})")
         print(f"  Stressed Cake+Cherry: ${bc['final_equity']:,.0f} ({bc['total_return_pct']:+.1f}% | CAGR {bc['cagr_pct']:+.2f}% | DD {bc['max_drawdown_pct']:.1f}% | PF {bc['profit_factor']})")
 
@@ -1146,7 +1152,7 @@ def print_terminal_report(report: dict[str, Any]) -> None:
         )
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="JDB (@JDB_trading) Unified Backtest & Live Ticker Advisor")
     parser.add_argument("--watchlist", type=Path, default=Path("config/watchlists/jdb_50.json"), help="Watchlist JSON/TXT path")
     parser.add_argument("--demo", action="store_true", help="Run offline synthetic multi-ticker demo")

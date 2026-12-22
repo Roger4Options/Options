@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from options_lab.app.db import SignalDB  # noqa: E402
 from options_lab.app.events import evaluate_signal_event_risk, get_upcoming_macro_events  # noqa: E402
-from options_lab.app.journal import (
+from options_lab.app.journal import (  # noqa: E402
     check_candidate_correlation_cap,
     compute_directional_exposure,
     compute_portfolio_analytics,
@@ -22,18 +22,18 @@ from options_lab.app.journal import (
     compute_signal_simulated_pnl,
     export_positions_csv,
 )
-from options_lab.app.scheduler import (
-    build_weekly_digest,
-    build_windows_scheduler_spec,
-    maybe_run_scheduled_jobs,
-    render_windows_tasks_ps1,
-    send_weekly_digest,
-)  # noqa: E402
 from options_lab.app.market_feed import (  # noqa: E402
     LiveQuote,
     is_timeflies_entry_window,
     is_us_market_holiday,
     is_us_market_hours,
+)
+from options_lab.app.scheduler import (  # noqa: E402
+    build_weekly_digest,
+    build_windows_scheduler_spec,
+    maybe_run_scheduled_jobs,
+    render_windows_tasks_ps1,
+    send_weekly_digest,
 )
 from options_lab.app.signal_engine import evaluate_fast_tick  # noqa: E402
 from options_lab.app.visualizer import evaluate_custom_broker_spread, suggest_narrowed_spreads  # noqa: E402
@@ -45,17 +45,17 @@ from options_lab.portfolio.positions import add_position, load_positions  # noqa
 class TestSignalApp(unittest.TestCase):
     def test_market_hours_and_timeflies_window_helpers(self) -> None:
         # Wednesday 16:00 UTC -> inside U.S. regular hours, not TimeFlies Thu window
-        wed = dt.datetime(2026, 12, 16, 16, 0, tzinfo=dt.timezone.utc)
+        wed = dt.datetime(2026, 12, 16, 16, 0, tzinfo=dt.UTC)
         self.assertTrue(is_us_market_hours(wed))
         self.assertFalse(is_timeflies_entry_window(wed))
 
         # Thursday 19:30 UTC (20:30 CET) -> inside both
-        thu = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.timezone.utc)
+        thu = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.UTC)
         self.assertTrue(is_us_market_hours(thu))
         self.assertTrue(is_timeflies_entry_window(thu))
 
         # Saturday -> closed
-        sat = dt.datetime(2026, 12, 12, 16, 0, tzinfo=dt.timezone.utc)
+        sat = dt.datetime(2026, 12, 12, 16, 0, tzinfo=dt.UTC)
         self.assertFalse(is_us_market_hours(sat))
 
     def test_c2_state_machine_deduplicates_alerts_and_invalidates(self) -> None:
@@ -160,7 +160,7 @@ class TestSignalApp(unittest.TestCase):
                 exit_by_date="2026-12-17",
             )
 
-            thu_utc = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.timezone.utc)
+            thu_utc = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.UTC)
             quotes = {
                 "XSP": LiveQuote("XSP", 707.0, 708.0, 705.0, 706.6, 0.05, "REGULAR", "2026-12-17T19:30:00+00:00"),
                 "^VIX": LiveQuote("^VIX", 21.5, 22.0, 21.0, 22.0, -2.2, "REGULAR", "2026-12-17T19:30:00+00:00"),
@@ -249,14 +249,14 @@ class TestSignalApp(unittest.TestCase):
         self.assertTrue(is_us_market_holiday(dt.date(2026, 11, 26)))
         self.assertTrue(is_us_market_holiday(dt.date(2026, 12, 25)))
         self.assertTrue(is_us_market_holiday(dt.date(2026, 7, 3)))  # July 4 Sat -> observed Fri
-        thx = dt.datetime(2026, 11, 26, 19, 30, tzinfo=dt.timezone.utc)
+        thx = dt.datetime(2026, 11, 26, 19, 30, tzinfo=dt.UTC)
         self.assertFalse(is_us_market_hours(thx))
         self.assertFalse(is_timeflies_entry_window(thx))
         # Summer EDT: Thu Jul 16, 2026 20:30 UTC = 16:30 EDT (after 16:00 close -> False!)
-        summer_after_close = dt.datetime(2026, 7, 16, 20, 30, tzinfo=dt.timezone.utc)
+        summer_after_close = dt.datetime(2026, 7, 16, 20, 30, tzinfo=dt.UTC)
         self.assertFalse(is_timeflies_entry_window(summer_after_close))
         # Summer EDT: Thu Jul 16, 2026 19:00 UTC = 15:00 EDT (inside 13:30-16:00 ET -> True!)
-        summer_in_window = dt.datetime(2026, 7, 16, 19, 0, tzinfo=dt.timezone.utc)
+        summer_in_window = dt.datetime(2026, 7, 16, 19, 0, tzinfo=dt.UTC)
         self.assertTrue(is_timeflies_entry_window(summer_in_window))
 
         # #7: drop_incomplete drops unfinished Wednesday weekly bar
@@ -287,7 +287,7 @@ class TestSignalApp(unittest.TestCase):
             db.upsert_armed_signal(dict(base_tf, signal_key=k_w2))
             pruned = db.prune_stale_profile_signals("small_20k", {k_w2})
             self.assertEqual(pruned, 1)
-            thu = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.timezone.utc)
+            thu = dt.datetime(2026, 12, 17, 19, 30, tzinfo=dt.UTC)
             q_tf = {"XSP": LiveQuote("XSP", 700, 701, 699, 700, 0, "R", ""), "^VIX": LiveQuote("^VIX", 18, 18, 18, 18, 0, "R", "")}
             r_tf = evaluate_fast_tick(db, "small_20k", q_tf, pos_path, now_utc=thu)
             self.assertEqual(db.get_signal(k_w2)["state"], "ENTRY_SIGNAL")
@@ -501,7 +501,7 @@ class TestSignalApp(unittest.TestCase):
                 db_path=Path(tmp) / "signals.db",
                 positions_path=pfile,
             )
-            thu_utc = dt.datetime(2026, 12, 17, 19, 0, tzinfo=dt.timezone.utc)  # Thu 14:00 ET (20:00 CET)
+            thu_utc = dt.datetime(2026, 12, 17, 19, 0, tzinfo=dt.UTC)  # Thu 14:00 ET (20:00 CET)
             d = build_weekly_digest(ctrl, digest_type="auto", now_utc=thu_utc)
             self.assertEqual(d["digest_type"], "thursday_timeflies")
             self.assertIn("TimeFlies Digest", d["title"])
@@ -666,6 +666,7 @@ class TestSignalApp(unittest.TestCase):
     def test_monthly_dominant_ma_priority_over_weekly(self) -> None:
         # When both M and W exist for the same (ticker, direction), M must take priority over W
         from unittest.mock import patch
+
         from options_lab.app.signal_engine import sync_armed_setups
 
         fake_jdb = {
@@ -736,6 +737,7 @@ class TestSignalApp(unittest.TestCase):
 
     def test_cme_emini_support_and_auto_most_efficient_selector(self) -> None:
         from types import SimpleNamespace
+
         from options_lab.core.instruments import (
             build_futures_proposal,
             build_vertical_spread_proposal,
@@ -848,7 +850,7 @@ class TestSignalApp(unittest.TestCase):
                     },
                 }
             )
-            now_t = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.timezone.utc)
+            now_t = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.UTC)
 
             # 1. Live price above stop -> stays ENTRY_SIGNAL
             q_ok = {"SPY": LiveQuote("SPY", 580.5, 581.0, 579.0, 580.0, 0.09, "REGULAR", now_t.isoformat())}

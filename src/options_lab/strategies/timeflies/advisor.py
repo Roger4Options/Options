@@ -28,7 +28,7 @@ import datetime as dt
 import json
 import sys
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.calendar import previous_us_trading_day as _previous_us_trading_day
 from options_lab.core.data import Bar
@@ -44,7 +44,6 @@ from options_lab.strategies.timeflies.backtest import (
     load_symbol_and_vol_series,
     surface_iv,
 )
-
 
 DEFAULT_CANDIDATES = ["^GSPC", "^RUT", "XSP", "SPY", "QQQ", "IWM"]
 
@@ -62,7 +61,7 @@ DEFAULT_MAX_IV_BY_SYMBOL: dict[str, float] = {
 class TimeFliesAdvisorConfig:
     account_size: float = 20_000.0
     max_utilization_pct: float = 0.30           # Max fraction of account reserved as cash sleeve for TimeFlies
-    target_buying_power_usd: Optional[float] = None  # If set (e.g. $1,000), size position BP <= target inside cash sleeve
+    target_buying_power_usd: float | None = None  # If set (e.g. $1,000), size position BP <= target inside cash sleeve
     min_front_dte: int = 6                      # Minimum calendar days to front Friday expiry
     profit_target_pct: float = 0.10             # +10% of deployed buying power (or lot capital if no target BP)
     stop_loss_pct: float = 0.18                 # -18% hard stop of deployed buying power
@@ -303,14 +302,14 @@ def build_live_friday_ticket(
         "downside_adjustment_trigger": f"Spot < {k_ps:g} with >=4 DTE remaining -> add +1 Back / -1 Front {k_pl:g}P calendar",
         "legs": [
             {
-                "label": l.label,
-                "qty_total": l.qty * display_lots,
-                "type": l.option_type.upper(),
-                "strike": l.strike,
-                "expiry": l.expiry_date.isoformat(),
-                "est_mid": round(l.entry_price, 2),
+                "label": leg.label,
+                "qty_total": leg.qty * display_lots,
+                "type": leg.option_type.upper(),
+                "strike": leg.strike,
+                "expiry": leg.expiry_date.isoformat(),
+                "est_mid": round(leg.entry_price, 2),
             }
-            for l in legs
+            for leg in legs
         ],
         "payoff_curve_2dte": curve_rows,
     }
@@ -341,7 +340,7 @@ def evaluate_candidate(
     ticket = build_live_friday_ticket(symbol, last_b.date, spot, atm_iv, profile, acfg)
 
     # Optional 12y validated fixed-1-lot backtest context (with Max-IV gate)
-    bt_ctx: Optional[dict[str, Any]] = None
+    bt_ctx: dict[str, Any] | None = None
     if include_backtest and len(bars) >= 60:
         bt_cfg = TimeFliesConfig(
             initial_capital=acfg.account_size,
@@ -463,7 +462,7 @@ def evaluate_candidate(
 
 def run_timeflies_advisor(
     data_map: dict[str, tuple[list[Bar], dict[dt.date, float], dict[str, Any]]],
-    acfg: Optional[TimeFliesAdvisorConfig] = None,
+    acfg: TimeFliesAdvisorConfig | None = None,
     include_backtest: bool = True,
 ) -> dict[str, Any]:
     acfg = acfg or TimeFliesAdvisorConfig()
@@ -544,9 +543,9 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                 "| Qty | Expiry | Strike | Type | Role | Est Mid |",
                 "| :---: | :---: | :---: | :---: | :--- | :---: |",
             ])
-            for l in t["legs"]:
+            for leg in t["legs"]:
                 lines.append(
-                    f"| `{l['qty_total']:+d}x` | `{l['expiry']}` | `{l['strike']:g}` | `{l['type']}` | `{l['label']}` | `${l['est_mid']}` |"
+                    f"| `{leg['qty_total']:+d}x` | `{leg['expiry']}` | `{leg['strike']:g}` | `{leg['type']}` | `{leg['label']}` | `${leg['est_mid']}` |"
                 )
 
             lines.extend([
@@ -599,7 +598,7 @@ def print_terminal_report(report: dict[str, Any]) -> None:
         print(f"  Greeks / BEs      : Delta={g['delta']:+.1f} Theta=+${g['theta_per_day_usd']:.1f}/d Vega=+${g['vega_per_1pct_iv_usd']:.1f} | 2-DTE BEs: {be['downside']} ({be['downside_pct']}%) to {be['upside']} (+{be['upside_pct']}%)")
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Simon Black TimeFlies Weekly Live Options Advisor")
     parser.add_argument("--demo", action="store_true", help="Run offline synthetic demo")
     parser.add_argument("--symbols", type=str, default=",".join(DEFAULT_CANDIDATES), help="Comma-separated candidate symbols")

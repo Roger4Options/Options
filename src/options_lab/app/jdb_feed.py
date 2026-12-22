@@ -23,7 +23,6 @@ import html
 import json
 import os
 import re
-import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,7 +38,8 @@ from options_lab.app.discovery import (
 )
 from options_lab.core.data import load_or_fetch_yahoo_bars
 from options_lab.core.http import safe_http_get_text, validate_public_https_url
-from options_lab.core.storage import atomic_write_json as _core_atomic_write_json, file_lock
+from options_lab.core.storage import atomic_write_json as _core_atomic_write_json
+from options_lab.core.storage import file_lock
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
 
 _HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
@@ -440,6 +440,7 @@ def compare_ticker_jdb_vs_engine(
             years=15,
             cache_dir=root_dir / "data" / "cache",
             refresh_cache=refresh_cache,
+            max_cache_age_hours=20.0,
         )
         eng = analyze_single_ticker(
             sym,
@@ -797,7 +798,7 @@ def sync_remote_jdb_feed(
 
     with file_lock(store_path):
         store = load_jdb_posts_store(store_path)
-        store["last_sync_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        store["last_sync_at"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         store["last_sync_note"] = fetched.get("note", "")
         save_jdb_posts_store(store_path, store)
     return {

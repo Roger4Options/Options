@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import math
 import os
 import tempfile
 import threading
@@ -16,7 +15,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from options_lab.app.db import SignalDB
-from options_lab.app.discovery import analyze_single_ticker, currency_to_usd_rate
+from options_lab.app.discovery import currency_to_usd_rate
 from options_lab.app.events import (
     evaluate_signal_event_risk,
     get_cached_earnings_status,
@@ -196,11 +195,11 @@ class TestAuditFindings(unittest.TestCase):
         xmas_eve = dt.date(2026, 12, 24)
         self.assertTrue(is_us_early_close_day(xmas_eve))
         # 14:30 ET on 2026-12-24 = 19:30 UTC (EST = UTC-5) -> market CLOSED!
-        t_1430_et = dt.datetime(2026, 12, 24, 19, 30, tzinfo=dt.timezone.utc)
+        t_1430_et = dt.datetime(2026, 12, 24, 19, 30, tzinfo=dt.UTC)
         self.assertFalse(is_us_market_hours(t_1430_et))
         self.assertFalse(is_timeflies_entry_window(t_1430_et))
         # 12:00 ET on 2026-12-24 = 17:00 UTC -> early-close TimeFlies window IS open
-        t_1200_et = dt.datetime(2026, 12, 24, 17, 0, tzinfo=dt.timezone.utc)
+        t_1200_et = dt.datetime(2026, 12, 24, 17, 0, tzinfo=dt.UTC)
         self.assertTrue(is_us_market_hours(t_1200_et))
         self.assertTrue(is_timeflies_entry_window(t_1200_et))
 
@@ -266,7 +265,10 @@ class TestAuditFindings(unittest.TestCase):
     def test_m8_earnings_http_401_flags_unverified_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = SignalDB(Path(tmp) / "signals.db")
-            with patch("options_lab.app.events.urllib.request.urlopen", side_effect=urllib.error.URLError("401 Unauthorized")):
+            with (
+                patch("options_lab.app.events._get_yahoo_crumb_opener", side_effect=urllib.error.URLError("401 Unauthorized")),
+                patch("options_lab.app.events.urllib.request.urlopen", side_effect=urllib.error.URLError("401 Unauthorized")),
+            ):
                 st = get_cached_earnings_status(db, "PLTR", allow_network=True)
             self.assertEqual(st["status"], "unknown")
             ev = evaluate_signal_event_risk("PLTR", "jdb", earnings_date=st["date"], earnings_status=st["status"])
@@ -281,13 +283,13 @@ class TestAuditFindings(unittest.TestCase):
             Bar(dt.date(2026, 12, 18), 101, 104, 100, 103),  # Friday
         ]
         # Friday 11:00 ET (= 16:00 UTC in EST) -> market still open -> Friday weekly bar MUST be dropped!
-        fri_midday_utc = dt.datetime(2026, 12, 18, 16, 0, tzinfo=dt.timezone.utc)
+        fri_midday_utc = dt.datetime(2026, 12, 18, 16, 0, tzinfo=dt.UTC)
         w_mid = resample_bars(bars, "W", drop_incomplete=True, now_utc=fri_midday_utc)
         self.assertEqual(len(w_mid), 1)
         self.assertEqual(w_mid[-1].date, dt.date(2026, 12, 11))
 
         # Friday 16:30 ET (= 21:30 UTC in EST) -> market closed -> Friday weekly bar is KEPT!
-        fri_after_close_utc = dt.datetime(2026, 12, 18, 21, 30, tzinfo=dt.timezone.utc)
+        fri_after_close_utc = dt.datetime(2026, 12, 18, 21, 30, tzinfo=dt.UTC)
         w_closed = resample_bars(bars, "W", drop_incomplete=True, now_utc=fri_after_close_utc)
         self.assertEqual(len(w_closed), 2)
 
@@ -325,8 +327,8 @@ class TestAuditFindings(unittest.TestCase):
 
     # S2: Daily change uses previous trading session close, NOT 5-day chartPreviousClose
     def test_s2_live_quote_uses_previous_session_close_not_chart_previous_close(self) -> None:
-        t_day1 = int(dt.datetime(2026, 12, 17, 20, 55, tzinfo=dt.timezone.utc).timestamp())
-        t_day2 = int(dt.datetime(2026, 12, 18, 20, 55, tzinfo=dt.timezone.utc).timestamp())
+        t_day1 = int(dt.datetime(2026, 12, 17, 20, 55, tzinfo=dt.UTC).timestamp())
+        t_day2 = int(dt.datetime(2026, 12, 18, 20, 55, tzinfo=dt.UTC).timestamp())
         mock_payload = {
             "chart": {
                 "result": [
@@ -386,7 +388,7 @@ class TestAuditFindings(unittest.TestCase):
                 "XSP": LiveQuote("XSP", 600.0, 601.0, 599.0, 600.0, 0.0, "REGULAR", "2026-12-17T18:00:00"),
                 "^VIX": LiveQuote("^VIX", 28.0, 29.0, 24.0, 22.0, 27.0, "REGULAR", "2026-12-17T18:00:00"),
             }
-            thu_window = dt.datetime(2026, 12, 17, 19, 0, tzinfo=dt.timezone.utc)
+            thu_window = dt.datetime(2026, 12, 17, 19, 0, tzinfo=dt.UTC)
             evaluate_fast_tick(db, "small_20k", q_hi, pos_path, now_utc=thu_window)
             self.assertEqual(db.get_signal(tf_key)["state"], "BLOCKED_IV_CAP")
 

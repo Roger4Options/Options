@@ -64,6 +64,7 @@ class TestCrossPlatformSDLC(unittest.TestCase):
         import datetime as dt
         import json
         import tempfile
+
         from options_lab.app.db import SignalDB
         from options_lab.app.journal import compute_directional_exposure
         from options_lab.app.market_feed import LiveQuote
@@ -114,7 +115,7 @@ class TestCrossPlatformSDLC(unittest.TestCase):
 
             # Bug #3: MR open position emits EXIT_TIME (>= 7 trading days) and NEVER bogus HANDOFF_K1!
             db = SignalDB(db_path)
-            now_t = dt.datetime(2026, 12, 18, 16, 0, tzinfo=dt.timezone.utc)
+            now_t = dt.datetime(2026, 12, 18, 16, 0, tzinfo=dt.UTC)
             quotes = {
                 "SPY": LiveQuote("SPY", 591.0, 592.0, 580.0, 585.0, 1.0, "REGULAR", now_t.isoformat()),
                 "GLD": LiveQuote("GLD", 332.0, 333.0, 330.0, 331.0, 0.3, "REGULAR", now_t.isoformat()),
@@ -130,7 +131,7 @@ class TestCrossPlatformSDLC(unittest.TestCase):
             ctrl.db.set_meta("capital_summary_json", json.dumps({"enable_mean_reversion": True}))
             with mock.patch.object(ctrl, "sync_now", return_value={"ok": True}) as m_sync:
                 # Tuesday 2026-12-15 16:20 ET = 21:20 UTC
-                tue_close = dt.datetime(2026, 12, 15, 21, 20, tzinfo=dt.timezone.utc)
+                tue_close = dt.datetime(2026, 12, 15, 21, 20, tzinfo=dt.UTC)
                 sched_res = maybe_run_scheduled_jobs(ctrl, now_utc=tue_close)
                 self.assertIn("ran_daily_mr_sync", sched_res["actions"])
                 self.assertEqual(m_sync.call_count, 1)

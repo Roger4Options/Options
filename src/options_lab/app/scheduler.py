@@ -17,11 +17,11 @@ import json
 import logging
 import re
 import shlex
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-from options_lab.core.calendar import to_ny_time
+from options_lab.core.calendar import is_us_early_close_day, is_us_market_holiday, to_ny_time
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +42,10 @@ def _resolve_digest_type(digest_type: str, now_et: datetime) -> str:
 def build_weekly_digest(
     ctrl: Any,
     digest_type: str = "auto",
-    now_utc: Optional[datetime] = None,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Build a concise operator digest (text + markdown) from the live dashboard snapshot."""
-    now = now_utc or datetime.now(timezone.utc)
+    now = now_utc or datetime.now(UTC)
     now_et = to_ny_time(now)
     date_et = now_et.strftime("%Y-%m-%d")
     resolved = _resolve_digest_type(digest_type, now_et)
@@ -185,7 +185,7 @@ def send_weekly_digest(
     ctrl: Any,
     digest_type: str = "auto",
     force: bool = False,
-    now_utc: Optional[datetime] = None,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Build and dispatch a weekly digest once per day per digest type (unless force=True)."""
     digest = build_weekly_digest(ctrl, digest_type=digest_type, now_utc=now_utc)
@@ -194,7 +194,7 @@ def send_weekly_digest(
     if already and not force:
         return {"sent": False, "skipped_reason": "already_sent_today", "digest": digest}
 
-    now_iso = (now_utc or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    now_iso = (now_utc or datetime.now(UTC)).isoformat(timespec="seconds")
     deliveries = ctrl.notifier.send(
         title=digest["title"],
         message=digest["summary_text"],
@@ -216,7 +216,7 @@ def send_weekly_digest(
 
 def maybe_run_scheduled_jobs(
     ctrl: Any,
-    now_utc: Optional[datetime] = None,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """
     Built-in auto-scheduler called from the running Web App background loop.
@@ -225,7 +225,7 @@ def maybe_run_scheduled_jobs(
     - Friday >= 16:15 ET (22:15 CET): runs Slow Clock Weekly Sync (refresh_cache=True)
       and sends Friday Close JDB Digest once.
     """
-    now = now_utc or datetime.now(timezone.utc)
+    now = now_utc or datetime.now(UTC)
     now_et = to_ny_time(now)
     date_et = now_et.strftime("%Y-%m-%d")
     hm = (now_et.hour, now_et.minute)
@@ -233,8 +233,13 @@ def maybe_run_scheduled_jobs(
     op_lock = getattr(ctrl, "_op_lock", None)
     lock_ctx = op_lock if op_lock is not None else contextlib.nullcontext()
     with lock_ctx:
-        # 1. Thursday TimeFlies Digest window
-        if now_et.weekday() == 3 and (13, 30) <= hm <= (16, 0):
+        # 1. Thursday TimeFlies Digest window (M6 fix: shift to 11:00-13:00 ET on early-close Thursdays like Dec 24!)
+        thu_window = (
+            ((11, 0) <= hm <= (13, 0))
+            if is_us_early_close_day(now_et.date())
+            else ((13, 30) <= hm <= (16, 0))
+        )
+        if now_et.weekday() == 3 and not is_us_market_holiday(now_et.date()) and thu_window:
             res = send_weekly_digest(ctrl, digest_type="thursday_timeflies", force=False, now_utc=now)
             if res.get("sent"):
                 actions.append("sent_thursday_timeflies_digest")
@@ -303,8 +308,9 @@ def build_windows_scheduler_spec(
     py = python_exe
 
     def _win_tr(subcmd: str) -> str:
-        # S6 + M10 fix: single-quoted PowerShell /TR string prevents PowerShell argument splitting AND sets working dir!
-        inner = f'cmd /c cd /d "{root_abs}" && "{py}" "{run_py}" {subcmd}'
+        # S6 + M10 fix: escape inner double-quotes as \" inside single-quoted PowerShell /TR string
+        # so PowerShell 5.1 preserves paths containing spaces (e.g. C:\My Repo) when calling schtasks.exe!
+        inner = f'cmd /c cd /d \\"{root_abs}\\" && \\"{py}\\" \\"{run_py}\\" {subcmd}'
         return "'" + inner.replace("'", "''") + "'"
 
     def _unix_cmd(subcmd: str) -> str:
@@ -313,12 +319,12 @@ def build_windows_scheduler_spec(
     tasks = [
         {
             "name": "OptionsLab_IntradayWatch",
-            "description": "Every 5 minutes Mon-Fri: poll live intraday prices and fire entry/exit alerts.",
-            "schedule_summary": "Mon-Fri every 5 min (15:30-22:10 CET / 09:30-16:10 ET)",
+            "description": "Every 5 minutes Mon-Fri: poll live intraday prices, fire entry/exit alerts, and run 16:15 ET daily MR EOD sync.",
+            "schedule_summary": "Mon-Fri every 5 min (15:30-22:30 CET / 09:30-16:30 ET)",
             "command": _unix_cmd(f"watch --profile {profile} --once"),
             "schtasks_create": (
                 f'schtasks /Create /F /TN "OptionsLab_IntradayWatch" '
-                f'/SC WEEKLY /D MON,TUE,WED,THU,FRI /RI 5 /ST 15:30 /DU 06:40 '
+                f'/SC WEEKLY /D MON,TUE,WED,THU,FRI /RI 5 /ST 15:30 /DU 07:00 '
                 f'/TR {_win_tr(f"watch --profile {profile} --once")}'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_IntradayWatch"',

@@ -28,7 +28,7 @@ import statistics
 import sys
 import urllib.error
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.data import (
     Bar,
@@ -53,13 +53,13 @@ class PortfolioConfig:
     max_open_risk_pct: float = 0.10         # Max simultaneous active risk budget as % of equity (10R)
     max_per_ticker_direction: int = 1       # Max 1 active linear position per (ticker, direction)
     max_per_category: int = 0               # 0 = unlimited; >0 caps concurrent active positions per sector/category
-    short_regime_ticker: Optional[str] = None  # If set (e.g. "SOXX" or "QQQ"), only take shorts when below regime MA
+    short_regime_ticker: str | None = None  # If set (e.g. "SOXX" or "QQQ"), only take shorts when below regime MA
     short_regime_ma: str = "EMA20"          # Regime MA ("EMA20", "SMA20", "EMA50", "SMA50")
     scan_lookback_bars: int = 4             # Recent bars to include in latest-setup scanner
 
 
 def load_watchlist_metadata(
-    path: Path, observed_only: bool = False, categories: Optional[set[str]] = None
+    path: Path, observed_only: bool = False, categories: set[str] | None = None
 ) -> tuple[list[str], dict[str, str]]:
     """Load ticker symbols and category map from a JDB JSON watchlist or plain text file."""
     if path.suffix.lower() == ".json":
@@ -88,7 +88,7 @@ def load_watchlist_metadata(
     return symbols, {s: "Uncategorized" for s in symbols}
 
 
-def load_watchlist(path: Path, observed_only: bool = False, categories: Optional[set[str]] = None) -> list[str]:
+def load_watchlist(path: Path, observed_only: bool = False, categories: set[str] | None = None) -> list[str]:
     """Load ticker symbols from a JDB JSON watchlist or plain newline-separated text file."""
     symbols, _ = load_watchlist_metadata(path, observed_only=observed_only, categories=categories)
     return symbols
@@ -98,17 +98,17 @@ def fetch_watchlist_bars(
     tickers: list[str],
     timeframe: Literal["D", "W", "M", "Q"],
     years: int = 15,
-    cache_dir: Optional[Path] = None,
+    cache_dir: Path | None = None,
     refresh_cache: bool = False,
     max_workers: int = 6,
-    max_cache_age_hours: Optional[float] = None,
+    max_cache_age_hours: float | None = None,
     drop_incomplete: bool = False,
 ) -> tuple[dict[str, list[Bar]], dict[str, str]]:
     """Fetch/load daily bars for all tickers in parallel and resample to `timeframe`."""
     bars_by_ticker: dict[str, list[Bar]] = {}
     errors: dict[str, str] = {}
 
-    def _load_one(sym: str) -> tuple[str, Optional[list[Bar]], Optional[str]]:
+    def _load_one(sym: str) -> tuple[str, list[Bar] | None, str | None]:
         try:
             daily = load_or_fetch_yahoo_bars(
                 sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=max_cache_age_hours
@@ -164,8 +164,8 @@ class JDBPortfolioBacktester:
         self,
         bars_by_ticker: dict[str, list[Bar]],
         timeframe: Literal["D", "W", "M", "Q"] = "W",
-        pcfg: Optional[PortfolioConfig] = None,
-        category_by_ticker: Optional[dict[str, str]] = None,
+        pcfg: PortfolioConfig | None = None,
+        category_by_ticker: dict[str, str] | None = None,
     ):
         self.bars_by_ticker = {sym: bars for sym, bars in bars_by_ticker.items() if bars}
         self.timeframe = timeframe
@@ -222,8 +222,18 @@ class JDBPortfolioBacktester:
         c2_states: dict[str, Component2State] = {sym: Component2State() for sym in self.engines}
         latest_bar_signals: list[dict[str, Any]] = []
         armed_c2_setups: list[dict[str, Any]] = []
+        last_known_close: dict[str, float] = {}
+        last_known_vol: dict[str, float] = {}
+        last_known_idx: dict[str, int] = {}
 
         for d in self.timeline:
+            # Update carried-forward market prices for tickers active on date `d` (N7 fix)
+            for sym, eng in self.engines.items():
+                bi = self.date_index[sym].get(d)
+                if bi is not None:
+                    last_known_close[sym] = eng.bars[bi].close
+                    last_known_vol[sym] = eng.rvol[bi]
+                    last_known_idx[sym] = bi
             # 1. Advance all open trades whose ticker has a bar on date `d`
             still_open: list[Trade] = []
             for tr in open_trades:
@@ -294,12 +304,12 @@ class JDBPortfolioBacktester:
                     tr.cake_exit_reason = "SL_same_bar"
                     tr.cake_closed = True
                     cake_pnl = (tr.cake_entry_price - sig.stop_price) * tr.cake_units
-                    for l in tr.option_legs:
-                        l.exit_price = 0.0
-                        l.exit_bar = sig_bar_idx
-                        l.exit_reason = "SL_same_bar"
-                        l.closed = True
-                    opt_pnl = sum(l.pnl for l in tr.option_legs)
+                    for leg in tr.option_legs:
+                        leg.exit_price = 0.0
+                        leg.exit_bar = sig_bar_idx
+                        leg.exit_reason = "SL_same_bar"
+                        leg.closed = True
+                    opt_pnl = sum(leg.pnl for leg in tr.option_legs)
                     tr.total_pnl = cake_pnl + opt_pnl
                     tr.r_multiple = tr.total_pnl / tr.risk_budget if tr.risk_budget > 0 else 0.0
                     tr.exit_bar = sig_bar_idx
@@ -310,15 +320,24 @@ class JDBPortfolioBacktester:
                 else:
                     open_trades.append(tr)
 
-            # S13 fix: mark-to-market open linear equity for realistic intra-trade Max Drawdown
+            # N7 + S13 fix: mark-to-market BOTH open linear Cake AND open Cherry option legs,
+            # carrying forward last known prices on dates when a cross-exchange ticker has no bar!
             open_mtm = 0.0
             for tr in open_trades:
+                sym = tr.signal.ticker
+                px_now = last_known_close.get(sym)
+                if px_now is None:
+                    continue
                 if not tr.cake_closed and tr.cake_units > 0:
-                    b_idx = self.date_index[tr.signal.ticker].get(d)
-                    if b_idx is not None:
-                        px_now = self.engines[tr.signal.ticker].bars[b_idx].close
-                        s_dir = 1.0 if tr.signal.direction == "long" else -1.0
-                        open_mtm += s_dir * (px_now - tr.cake_entry_price) * tr.cake_units
+                    s_dir = 1.0 if tr.signal.direction == "long" else -1.0
+                    open_mtm += s_dir * (px_now - tr.cake_entry_price) * tr.cake_units
+                if tr.option_legs:
+                    eng_t = self.engines[sym]
+                    cur_idx = last_known_idx.get(sym, tr.entry_bar)
+                    for leg in tr.option_legs:
+                        if not leg.closed and leg.contracts > 0:
+                            mtm_opt = eng_t._mark_option(leg, px_now, cur_idx)
+                            open_mtm += (mtm_opt - leg.entry_price) * leg.contracts
             equity_curve.append((d, equity + open_mtm))
 
         # Capture scanner diagnostics (recent signals + currently armed C2 setups) BEFORE end-of-data forced close
@@ -558,7 +577,7 @@ def print_portfolio_summary(label: str, res: dict[str, Any], top_n: int = 10, sh
             )
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="JDB (@JDB_trading) Multi-Ticker Portfolio Backtester & Scanner")
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--demo", action="store_true", help="Run offline 3-ticker synthetic portfolio demo")

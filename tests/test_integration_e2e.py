@@ -1,4 +1,3 @@
-import datetime as dt
 import json
 import subprocess
 import sys
@@ -98,6 +97,7 @@ class TestIntegrationAndE2E(unittest.TestCase):
 
                 # 3. Custom strategy switch -> TimeFlies Only (100% offline deterministic synthetic series)
                 from unittest import mock
+
                 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars
 
                 synth_bars, synth_vol = generate_synthetic_rut_daily_bars(n_days=120)

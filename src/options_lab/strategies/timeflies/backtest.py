@@ -26,15 +26,13 @@ import datetime as dt
 import json
 import math
 import statistics
-import sys
 import urllib.error
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
-from options_lab.core.pricing import bs_price_and_greeks, round_to_step
 from options_lab.core.indicators import compute_realized_vol
-
+from options_lab.core.pricing import bs_price_and_greeks, round_to_step
 
 # ---------------------------------------------------------------------------
 # Symbol Defaults (Tailored for EU Index Options & ETFs)
@@ -120,7 +118,7 @@ class TimeFliesConfig:
     initial_capital: float = 20_000.0
     allocated_capital_per_lot: float = 3_000.0   # Simon Black: $3,000 per RUT 1-lot
     capital_utilization: float = 0.50            # Max fraction of equity allocated to active TimeFlies lots
-    fixed_lots: Optional[int] = None             # If set (e.g. 1), trade constant N lots (no compounding)
+    fixed_lots: int | None = None             # If set (e.g. 1), trade constant N lots (no compounding)
 
     # Expiration & Entry Schedule
     entry_weekday: int = 3                       # 3 = Thursday (Simon Black weekly cycle)
@@ -177,7 +175,7 @@ class TimeFliesTrade:
     net_entry_debit_per_lot: float               # Positive = debit paid; negative = credit received (in $ per lot)
     initial_greeks: dict[str, float]
     adjusted: bool = False
-    exit_date: Optional[dt.date] = None
+    exit_date: dt.date | None = None
     exit_spot: float = 0.0
     exit_iv_pct: float = 0.0
     exit_reason: str = ""
@@ -222,9 +220,9 @@ def surface_iv(
 def load_symbol_and_vol_series(
     symbol: str,
     years: int = 12,
-    cache_dir: Optional[Path] = Path("data/cache"),
+    cache_dir: Path | None = Path("data/cache"),
     refresh_cache: bool = False,
-    max_cache_age_hours: Optional[float] = None,
+    max_cache_age_hours: float | None = None,
 ) -> tuple[list[Bar], dict[dt.date, float], dict[str, Any]]:
     """Fetch/load daily OHLC for `symbol` and aligned daily 30d ATM IV (as decimal) from ^RVX/^VIX."""
     key = symbol.upper()
@@ -369,15 +367,15 @@ def _value_legs(
 
 
 class TimeFliesBacktester:
-    def __init__(self, bars: list[Bar], iv_by_date: dict[dt.date, float], cfg: Optional[TimeFliesConfig] = None, symbol: str = "^RUT"):
+    def __init__(self, bars: list[Bar], iv_by_date: dict[dt.date, float], cfg: TimeFliesConfig | None = None, symbol: str = "^RUT"):
         self.bars = bars
         self.iv_by_date = iv_by_date
         self.cfg = cfg or TimeFliesConfig()
         self.symbol = symbol
 
-    def _estimate_breakevens(self, legs: list[OptionContractLeg], ref_date: dt.date, spot: float, atm_iv: float, entry_val: float) -> tuple[Optional[float], Optional[float]]:
+    def _estimate_breakevens(self, legs: list[OptionContractLeg], ref_date: dt.date, spot: float, atm_iv: float, entry_val: float) -> tuple[float | None, float | None]:
         """Estimate downside and upside breakevens at the 2-DTE exit horizon."""
-        front_exp = min(l.expiry_date for l in legs)
+        front_exp = min(leg.expiry_date for leg in legs)
         eval_date = front_exp - dt.timedelta(days=self.cfg.exit_dte)
         if eval_date <= ref_date:
             eval_date = ref_date + dt.timedelta(days=1)
@@ -437,21 +435,21 @@ class TimeFliesBacktester:
             "est_2dte_breakevens": {"downside": down_be, "upside": up_be},
             "legs": [
                 {
-                    "label": l.label,
-                    "qty_total": l.qty * lots,
-                    "type": l.option_type.upper(),
-                    "strike": l.strike,
-                    "expiry": l.expiry_date.isoformat(),
-                    "est_mid_price": round(l.entry_price, 2),
+                    "label": leg.label,
+                    "qty_total": leg.qty * lots,
+                    "type": leg.option_type.upper(),
+                    "strike": leg.strike,
+                    "expiry": leg.expiry_date.isoformat(),
+                    "est_mid_price": round(leg.entry_price, 2),
                 }
-                for l in legs
+                for leg in legs
             ],
         }
 
     def run(self) -> dict[str, Any]:
         equity = self.cfg.initial_capital
         equity_curve: list[tuple[dt.date, float]] = []
-        active: Optional[TimeFliesTrade] = None
+        active: TimeFliesTrade | None = None
         closed: list[TimeFliesTrade] = []
         skipped_by_vix = 0
         skipped_by_neg_vrp = 0
@@ -463,14 +461,14 @@ class TimeFliesBacktester:
 
             # 1. Manage existing open TimeFlies position
             if active is not None:
-                front_exp = min(l.expiry_date for l in active.legs)
+                front_exp = min(leg.expiry_date for leg in active.legs)
                 rem_dte = (front_exp - bar.date).days
                 cur_val_lot, cur_prices = _value_legs(active.legs, bar.date, bar.close, cur_iv, self.cfg)
                 gross_pnl = (cur_val_lot - active.net_entry_debit_per_lot) * active.lots
 
                 # Compute realistic combo-order round-trip fees + slippage to check true net PnL
                 exit_slip = _combo_slippage_dollars(active.lots, self.cfg)
-                exit_comm = sum(abs(l.qty) for l in active.legs) * active.lots * self.cfg.commission_per_contract
+                exit_comm = sum(abs(leg.qty) for leg in active.legs) * active.lots * self.cfg.commission_per_contract
                 est_net_pnl = gross_pnl - (active.fees_and_slip + exit_slip + exit_comm)
 
                 tp_dollars = active.allocated_capital * self.cfg.profit_target_pct
@@ -485,7 +483,7 @@ class TimeFliesBacktester:
                     and est_net_pnl > sl_dollars
                 ):
                     k_def = active.legs[1].strike  # Back long put strike
-                    back_exp = max(l.expiry_date for l in active.legs)
+                    back_exp = max(leg.expiry_date for leg in active.legs)
                     t_f = max(1, (front_exp - bar.date).days) / 365.0
                     t_b = max(1, (back_exp - bar.date).days) / 365.0
                     p_f, *_ = bs_price_and_greeks(bar.close, k_def, t_f, self.cfg.risk_free_rate, surface_iv(bar.close, k_def, t_f, cur_iv, self.cfg), "put")
@@ -512,8 +510,8 @@ class TimeFliesBacktester:
                     exit_reason = "end_of_data"
 
                 if exit_reason:
-                    for l, px in zip(active.legs, cur_prices):
-                        l.exit_price = px
+                    for leg, px in zip(active.legs, cur_prices, strict=False):
+                        leg.exit_price = px
                     active.exit_date = bar.date
                     active.exit_spot = bar.close
                     active.exit_iv_pct = cur_iv * 100.0
@@ -543,7 +541,7 @@ class TimeFliesBacktester:
                     if equity >= self.cfg.allocated_capital_per_lot * 0.5 and lots >= 1:
                         legs, greeks, net_debit_lot = construct_timeflies_legs(bar.date, bar.close, cur_iv, self.cfg)
                         entry_slip = _combo_slippage_dollars(lots, self.cfg)
-                        entry_comm = sum(abs(l.qty) for l in legs) * lots * self.cfg.commission_per_contract
+                        entry_comm = sum(abs(leg.qty) for leg in legs) * lots * self.cfg.commission_per_contract
                         trade_seq += 1
                         active = TimeFliesTrade(
                             trade_id=trade_seq,
@@ -700,11 +698,11 @@ def print_live_ticket(ticket: dict[str, Any]) -> None:
     g = ticket["initial_greeks_per_lot"]
     print(f"Initial Greeks : Delta={g['delta']:+.2f} | Gamma={g['gamma']:+.3f} | Theta=${g['theta_per_day_usd']:+.2f}/day | Vega=${g['vega_per_1pct_iv_usd']:+.2f}/1%IV")
     print("Legs:")
-    for l in ticket["legs"]:
-        print(f"  {l['qty_total']:+3d}x {l['expiry']} {l['strike']:<7} {l['type']:<4} ({l['label']:<14}) | Est Mid=${l['est_mid_price']}")
+    for leg in ticket["legs"]:
+        print(f"  {leg['qty_total']:+3d}x {leg['expiry']} {leg['strike']:<7} {leg['type']:<4} ({leg['label']:<14}) | Est Mid=${leg['est_mid_price']}")
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Simon Black TimeFlies Option Strategy Backtester & Ticket Builder")
     src = parser.add_mutually_exclusive_group(required=True)
     src.add_argument("--demo", action="store_true", help="Run offline synthetic RUT benchmark")

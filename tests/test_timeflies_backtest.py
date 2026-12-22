@@ -45,7 +45,7 @@ class TestTimeFliesBacktest(unittest.TestCase):
         legs, greeks, _ = construct_timeflies_legs(entry, spot, 0.22, cfg)
 
         self.assertEqual(len(legs), 5)
-        k_ps, k_pl, k_c1, k_c2, k_c3 = [l.strike for l in legs]
+        k_ps, k_pl, k_c1, k_c2, k_c3 = [leg.strike for leg in legs]
         # Exact ordering: K_pl < K_ps < spot < K_c1 < K_c2 < K_c3
         self.assertLess(k_pl, k_ps)
         self.assertLess(k_ps, spot)

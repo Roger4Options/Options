@@ -14,8 +14,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Optional
-
 
 from options_lab.core.http import safe_http_post_json, validate_public_https_url
 
@@ -43,7 +41,7 @@ class AlertConfig:
     discord_webhook_url: str = ""
 
 
-def load_alert_config(path: Optional[Path] = None) -> AlertConfig:
+def load_alert_config(path: Path | None = None) -> AlertConfig:
     cfg = AlertConfig()
     if path is not None and path.exists():
         try:
@@ -69,7 +67,7 @@ def load_alert_config(path: Optional[Path] = None) -> AlertConfig:
 class AlertNotifier:
     """Dispatches non-blocking push alerts to configured channels without crashing the watcher."""
 
-    def __init__(self, cfg: Optional[AlertConfig] = None) -> None:
+    def __init__(self, cfg: AlertConfig | None = None) -> None:
         self.cfg = cfg or AlertConfig()
 
     def send(self, title: str, message: str, severity: str = "ACTION") -> dict[str, bool]:

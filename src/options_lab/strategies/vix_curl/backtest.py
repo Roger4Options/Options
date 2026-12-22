@@ -12,14 +12,16 @@ when TimeFlies is forced to stand down, waiting for the first curl-down off a 5-
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import math
 import statistics
-from typing import Any, Optional
+from typing import Any
 
-from options_lab.core.pricing import black_scholes_price as bs_price, bs_price_and_greeks
 from options_lab.core.data import Bar
-from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.indicators import compute_atr
+from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.pricing import black_scholes_price as bs_price
+from options_lab.core.pricing import bs_price_and_greeks
 
 
 @dataclasses.dataclass
@@ -77,7 +79,7 @@ def run_vix_curl_b1_backtest(
     spy_bars: list[Bar],
     vix_bars: list[Bar],
     cfg: VixCurlConfig,
-    vix_threshold: Optional[float] = None,
+    vix_threshold: float | None = None,
 ) -> dict[str, Any]:
     """Strictly causal 15y backtest of Strategy B1: VIX Curl -> XSP 10-pt 30-DTE 25d Bull Put Spread."""
     thr = cfg.vix_spike_threshold if vix_threshold is None else vix_threshold
@@ -90,7 +92,7 @@ def run_vix_curl_b1_backtest(
     mdd = 0.0
     costs = 0.0
     trades: list[dict[str, Any]] = []
-    pos: Optional[dict[str, Any]] = None
+    pos: dict[str, Any] | None = None
 
     exit_trading_days = max(1, round(cfg.b1_exit_dte * 252.0 / 365.0))
     entry_trading_days = max(exit_trading_days + 1, round(cfg.b1_dte * 252.0 / 365.0))
@@ -192,7 +194,7 @@ def run_vix_curl_b2_backtest(
     spy_bars: list[Bar],
     vix_bars: list[Bar],
     cfg: VixCurlConfig,
-    vix_threshold: Optional[float] = None,
+    vix_threshold: float | None = None,
 ) -> dict[str, Any]:
     """Strictly causal 15y backtest of Strategy B2: VIX Curl -> 1x MES Relief Bounce."""
     thr = cfg.vix_spike_threshold if vix_threshold is None else vix_threshold
@@ -210,7 +212,7 @@ def run_vix_curl_b2_backtest(
     mdd = 0.0
     costs = 0.0
     trades: list[dict[str, Any]] = []
-    pos: Optional[dict[str, Any]] = None
+    pos: dict[str, Any] | None = None
 
     for i in range(max(15, cfg.peak_lookback_days), len(bars)):
         b = bars[i]

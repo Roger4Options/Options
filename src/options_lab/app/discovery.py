@@ -17,18 +17,17 @@ from __future__ import annotations
 import concurrent.futures
 import datetime as dt
 import json
-import os
 import re
-from options_lab.core.storage import atomic_write_json, file_lock
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
 from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
 from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.storage import atomic_write_json, file_lock
 from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
 from options_lab.strategies.jdb.backtest import compute_ema, compute_rsi
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
@@ -179,7 +178,7 @@ def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
 
 def _save_custom_tickers(path: Path, tickers: list[dict[str, Any]]) -> None:
     payload = {
-        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "updated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "tickers": tickers,
     }
     atomic_write_json(path, payload, prefix=".custom_wl_")
@@ -343,7 +342,8 @@ def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
     was_below_200 = False
     if s200 is not None and n >= 205:
         for k in range(max(200, n - 27), n - 1):
-            if sma200[k] is not None and closes[k] < sma200[k]:
+            s200_k = sma200[k]
+            if s200_k is not None and closes[k] < s200_k:
                 was_below_200 = True
                 break
 
@@ -354,7 +354,7 @@ def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
     target_px = round(c + 3.0 * max(c - stop_px, c * 0.04), 2)
     summary = "No secular breakout/pullback trigger"
 
-    if bull_stack and rising_20 and rising_50 and dist_52w_pct >= -3.5 and (ret_1y_pct >= 25.0 or ret_6m_pct >= 20.0):
+    if bull_stack and e20 is not None and e50 is not None and rising_20 and rising_50 and dist_52w_pct >= -3.5 and (ret_1y_pct >= 25.0 or ret_6m_pct >= 20.0):
         status = "SECULAR_BREAKOUT_LONG"
         stop_px = round(min(c * 0.94, max(e20 * 0.97, e50 * 0.98)), 2)
         target_px = round(c + 3.0 * max(c - stop_px, c * 0.05), 2)
@@ -363,13 +363,13 @@ def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
             f"Secular 52w Breakout ({dist_52w_pct:+.1f}% from 52wH, 1Y {ret_1y_pct:+.1f}%) "
             f"above rising W-EMA20 ({e20:.2f}) > W-EMA50 ({e50:.2f})"
         )
-    elif bull_stack and rising_50 and ret_1y_pct >= 30.0 and -18.0 <= dist_52w_pct <= -3.5:
+    elif bull_stack and e50 is not None and rising_50 and ret_1y_pct >= 30.0 and -18.0 <= dist_52w_pct <= -3.5:
         near_20 = e20 is not None and abs(last.low - e20) / e20 <= 0.035 and c >= e20 * 0.97
-        near_50 = e50 is not None and abs(last.low - e50) / e50 <= 0.04 and c >= e50 * 0.97
+        near_50 = abs(last.low - e50) / e50 <= 0.04 and c >= e50 * 0.97
         if near_20 or near_50:
             status = "SECULAR_PULLBACK_LONG"
-            anchor_ma = e20 if near_20 else e50
-            anchor_lbl = "W-EMA20" if near_20 else "W-EMA50"
+            anchor_ma = e20 if (near_20 and e20 is not None) else e50
+            anchor_lbl = "W-EMA20" if (near_20 and e20 is not None) else "W-EMA50"
             stop_px = round((e50 * 0.96) if near_20 else (e50 * 0.94), 2)
             target_px = round(max(high_52w, c + 3.0 * max(c - stop_px, c * 0.04)), 2)
             score = min(94, int(72 + min(16, ret_1y_pct / 5.0)))
@@ -433,7 +433,7 @@ def analyze_single_ticker(
 
     # Lens 2: JDB Weekly & Monthly analysis
     jdb_acfg = AdvisorConfig(account_size=account_size, risk_per_trade=risk_pct)
-    jdb_hit: Optional[dict[str, Any]] = None
+    jdb_hit: dict[str, Any] | None = None
     jdb_tier = ""
     if len(weekly) >= 30:
         try:
@@ -445,14 +445,17 @@ def analyze_single_ticker(
                 include_backtest=False,
             )
             if jdb_rep.get("tier1_actionable_picks"):
-                jdb_hit = jdb_rep["tier1_actionable_picks"][0]
-                jdb_tier = f"JDB_TIER1_{jdb_hit.get('timeframe', 'W')}"
+                pick = jdb_rep["tier1_actionable_picks"][0]
+                jdb_hit = pick
+                jdb_tier = f"JDB_TIER1_{pick.get('timeframe', 'W')}"
             elif jdb_rep.get("tier2_armed_limit_picks"):
-                jdb_hit = jdb_rep["tier2_armed_limit_picks"][0]
-                jdb_tier = f"JDB_TIER2_C2_{jdb_hit.get('timeframe', 'W')}"
+                pick = jdb_rep["tier2_armed_limit_picks"][0]
+                jdb_hit = pick
+                jdb_tier = f"JDB_TIER2_C2_{pick.get('timeframe', 'W')}"
             elif jdb_rep.get("possible_setups_now"):
-                jdb_hit = jdb_rep["possible_setups_now"][0]
-                jdb_tier = f"JDB_POSSIBLE_{jdb_hit.get('timeframe', 'W')}"
+                pick = jdb_rep["possible_setups_now"][0]
+                jdb_hit = pick
+                jdb_tier = f"JDB_POSSIBLE_{pick.get('timeframe', 'W')}"
         except Exception:
             jdb_hit = None
 
@@ -600,7 +603,7 @@ def analyze_single_ticker(
 def run_global_discovery(
     root_dir: Path,
     universe_id: str = "global_all",
-    extra_symbols: Optional[list[str]] = None,
+    extra_symbols: list[str] | None = None,
     include_live_screener: bool = False,
     account_size: float = 20_000.0,
     risk_pct: float = 0.02,
@@ -656,7 +659,7 @@ def run_global_discovery(
     results: list[dict[str, Any]] = []
     errors: dict[str, str] = {}
 
-    def _scan_one(sym: str, meta: dict[str, str]) -> tuple[str, Optional[dict[str, Any]], Optional[str]]:
+    def _scan_one(sym: str, meta: dict[str, str]) -> tuple[str, dict[str, Any] | None, str | None]:
         try:
             bars = load_or_fetch_yahoo_bars(
                 sym, years=15, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=20.0

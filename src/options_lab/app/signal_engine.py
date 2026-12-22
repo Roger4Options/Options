@@ -14,9 +14,7 @@ import datetime as dt
 import json
 import logging
 from pathlib import Path
-from typing import Any, Optional
-
-logger = logging.getLogger(__name__)
+from typing import Any
 
 from options_lab.app.db import SignalDB
 from options_lab.app.discovery import load_custom_tickers
@@ -37,7 +35,7 @@ from options_lab.app.journal import (
 )
 from options_lab.app.market_feed import LiveQuote, count_us_trading_days, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
-from options_lab.core.data import load_or_fetch_yahoo_bars
+from options_lab.core.data import get_stale_fallbacks, load_or_fetch_yahoo_bars
 from options_lab.core.instruments import select_most_efficient_instrument
 from options_lab.core.profiles import list_profiles, load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
@@ -48,6 +46,8 @@ from options_lab.strategies.mean_reversion.advisor import run_rsi2_ibs_scanner
 from options_lab.strategies.mean_reversion.backtest import DEFAULT_MR_SYMBOLS, RSI2IBSConfig
 from options_lab.strategies.timeflies.advisor import DEFAULT_CANDIDATES
 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, load_symbol_and_vol_series
+
+logger = logging.getLogger(__name__)
 
 
 def _format_exec_summary(item: dict[str, Any], inst_mode: str, default_1r_usd: float = 500.0) -> str:
@@ -204,13 +204,13 @@ def _live_rr(direction: str, px: float, stop: float, target: float) -> float:
 
 def sync_armed_setups(
     db: SignalDB,
-    profile_name: Optional[str],
+    profile_name: str | None,
     profiles_path: Path,
     cache_dir: Path,
     positions_path: Path,
     refresh_cache: bool = False,
-    max_cache_age_hours: Optional[float] = 20.0,
-    profile_override: Optional[dict[str, Any]] = None,
+    max_cache_age_hours: float | None = 20.0,
+    profile_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Slow Clock: run Weekly/Monthly + TimeFlies scan and populate armed_signals."""
     prof_name = str(profile_override.get("name") or profile_name or "custom") if profile_override is not None else load_profile(profile_name, profiles_path)[0]
@@ -261,7 +261,8 @@ def sync_armed_setups(
             "tf_deployed_bp_usd": 0.0,
             "jdb_sleeve_usd": 0.0,
             "jdb_1r_usd": round(account * jdb_risk, 2),
-            "jdb_max_open_risk_usd": 0.0,
+            "jdb_max_open_risk_usd": round(account * 0.10, 2),
+            "mr_max_open_risk_usd": round(account * 0.10, 2),
             "enable_mean_reversion": True,
         }
     elif strategy_mode == "timeflies_only":
@@ -309,8 +310,10 @@ def sync_armed_setups(
             "timeflies_target_bp_usd": tf_bp,
             "tf_deployed_bp_usd": tf_deployed,
             "jdb_sleeve_usd": 0.0,
-            "jdb_1r_usd": 0.0,
-            "jdb_max_open_risk_usd": 0.0,
+            "jdb_1r_usd": round(account * jdb_risk, 2) if enable_mr else 0.0,
+            "jdb_max_open_risk_usd": round(account * 0.10, 2) if enable_mr else 0.0,
+            "mr_max_open_risk_usd": round(account * 0.10, 2) if enable_mr else 0.0,
+            "enable_mean_reversion": enable_mr,
         }
         for cand in tf_rep["candidates"]:
             t = cand["ticket"]
@@ -668,6 +671,10 @@ def sync_armed_setups(
     # Sleeve 3: Connors RSI(2) + IBS Daily Mean-Reversion Overlay (CME Micros)
     if enable_mr:
         cap_summary["enable_mean_reversion"] = True
+        cap_summary.setdefault(
+            "mr_max_open_risk_usd",
+            float(cap_summary.get("jdb_max_open_risk_usd") or round(account * 0.10, 2)),
+        )
         mr_bars_map: dict[str, Any] = {}
         for msym in DEFAULT_MR_SYMBOLS:
             try:
@@ -755,7 +762,7 @@ def sync_armed_setups(
 
     with db.transaction():
         pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         db.set_meta("active_profile", prof_name)
         db.set_meta("last_slow_sync_at", now_iso)
         db.set_meta("macro_summary_json", json.dumps(macro_summary))
@@ -797,8 +804,8 @@ def evaluate_fast_tick(
     profile_name: str,
     live_quotes: dict[str, LiveQuote],
     positions_path: Path,
-    notifier: Optional[AlertNotifier] = None,
-    now_utc: Optional[dt.datetime] = None,
+    notifier: AlertNotifier | None = None,
+    now_utc: dt.datetime | None = None,
     approach_threshold_pct: float = 1.5,
     market_closed_tag: bool = False,
 ) -> dict[str, Any]:
@@ -809,19 +816,28 @@ def evaluate_fast_tick(
       - Open-position, sector-cap, and remaining-risk blocking BEFORE emitting ENTRY_SIGNAL (#6)
       - Deduplicated state-transition alerts + open-position SL/K1/Target/2-DTE exit monitoring
     """
-    now_t = now_utc or dt.datetime.now(dt.timezone.utc)
+    now_t = now_utc or dt.datetime.now(dt.UTC)
     alerts_emitted: list[dict[str, Any]] = []
     updated = 0
 
-    # Bug #6 fix: compute current open-position capacity BEFORE evaluating entry signals
+    # Bug #6 + N1 fix: compute current open-position capacity BEFORE evaluating entry signals
     meta = db.get_all_meta()
     cap = json.loads(meta.get("capital_summary_json", "{}") or "{}")
     positions = load_positions(positions_path)
+    eff_dir_max_risk = float(cap.get("jdb_max_open_risk_usd", 0.0) or 0.0)
+    if eff_dir_max_risk <= 0.0:
+        eff_dir_max_risk = float(cap.get("mr_max_open_risk_usd", 0.0) or 0.0)
+    if eff_dir_max_risk <= 0.0 and (
+        cap.get("strategy_mode") == "mean_reversion_only" or cap.get("enable_mean_reversion")
+    ):
+        eff_dir_max_risk = round(float(cap.get("total_account_usd", 20_000.0) or 20_000.0) * 0.10, 2)
+    elif eff_dir_max_risk <= 0.0 and not cap:
+        eff_dir_max_risk = 1_700.0
     pos_summary = summarize_open_positions(
         positions,
         tf_sleeve_usd=float(cap.get("timeflies_sleeve_usd", 3_000.0)),
         tf_target_bp_usd=float(cap.get("timeflies_target_bp_usd", 1_000.0)),
-        jdb_max_open_risk_usd=float(cap.get("jdb_max_open_risk_usd", 1_700.0)),
+        jdb_max_open_risk_usd=eff_dir_max_risk,
         jdb_max_per_category=2,
     )
     open_jdb_syms = set(pos_summary["jdb_open_symbols"])
@@ -833,9 +849,18 @@ def evaluate_fast_tick(
     closed_suffix = " (Market Closed — Last Session)" if market_closed_tag else ""
 
     def _emit(severity: str, sig_key: str, sym: str, ev_type: str, title: str, msg: str) -> bool:
-        """Record alert in DB and push via notifier. Returns True ONLY if actually delivered (M5)."""
-        ev = db.add_alert(severity, sig_key, sym, ev_type, title + closed_suffix, msg)
-        alerts_emitted.append(ev)
+        """
+        Separate DB recording from external push delivery (N4 + M5):
+          - Insert into `alert_events` at most ONCE per (sig_key, ev_type) so repeated closed-market
+            or failed-Telegram polls never spam duplicate DB rows.
+          - Return True ONLY if external delivery succeeded (or no external push needed during open hours),
+            so `notified_state` still retries push once the market opens or Telegram recovers.
+        """
+        log_key = f"alert_logged:{sig_key}:{ev_type}"
+        if not db.get_meta(log_key):
+            ev = db.add_alert(severity, sig_key, sym, ev_type, title + closed_suffix, msg)
+            db.set_meta(log_key, now_t.isoformat(timespec="seconds"))
+            alerts_emitted.append(ev)
         if market_closed_tag:
             return False
         if notifier is not None:
@@ -848,7 +873,11 @@ def evaluate_fast_tick(
     # 1. Evaluate Armed / Approaching / Entry / Blocked signals
     for s in db.list_signals(profile_name):
         st = s["state"]
-        if st in ("FILLED", "DISMISSED", "INVALIDATED"):
+        notified = str(s["notified_state"])
+        if st in ("FILLED", "DISMISSED"):
+            continue
+        # M5 fix: if invalidated while market was closed or notifier failed, retry delivering the INVALIDATED push!
+        if st == "INVALIDATED" and notified == "INVALIDATED":
             continue
         sym = s["symbol"]
         q = live_quotes.get(sym)
@@ -861,12 +890,13 @@ def evaluate_fast_tick(
         px = q.price
         hi = q.day_high
         lo = q.day_low
-        notified = str(s["notified_state"])
         payload = s.get("payload", {})
         new_state = st
         dist_pct = round(((trig / px) - 1.0) * 100.0, 2) if (px > 0 and trig > 0) else 0.0
 
-        if s["sleeve"] == "timeflies":
+        if st == "INVALIDATED":
+            new_state = "INVALIDATED"
+        elif s["sleeve"] == "timeflies":
             vol_sym = str(payload.get("vol_symbol", "^VIX")).upper()
             max_iv = float(payload.get("max_iv_cap_pct", 25.0))
             vq = live_quotes.get(vol_sym)
@@ -891,8 +921,11 @@ def evaluate_fast_tick(
                 new_state = "INVALIDATED"
             elif mr_status in ("ENTER_LONG", "ENTER_LONG_USE_SPREAD"):
                 req_mr = float(payload.get("recommended_risk_usd", payload.get("risk_usd", 0.0)))
+                rec_mr_qty = payload.get("recommended_qty")
                 if sym.upper() in mr_open_syms:
                     new_state = "BLOCKED_HELD"
+                elif rec_mr_qty is not None and int(rec_mr_qty) <= 0:
+                    new_state = "BLOCKED_RISK"
                 elif req_mr > 0 and (rem_jdb_risk - pending_jdb_risk) < req_mr - 1e-6:
                     new_state = "BLOCKED_RISK"
                 else:
@@ -963,7 +996,11 @@ def evaluate_fast_tick(
                 new_state = "BLOCKED_HELD"
             elif new_state == "ENTRY_SIGNAL":
                 req_risk = float(payload.get("recommended_risk_usd", payload.get("default_risk_usd", 0.0)))
-                if s["category"] in sat_cats:
+                rec_qty = payload.get("recommended_qty")
+                if rec_qty is not None and int(rec_qty) <= 0:
+                    # N6 fix: never fire ENTRY_SIGNAL when 1R cannot afford even 1 share/contract
+                    new_state = "BLOCKED_RISK"
+                elif s["category"] in sat_cats:
                     new_state = "BLOCKED_SECTOR"
                 elif req_risk > 0 and (rem_jdb_risk - pending_jdb_risk) < req_risk - 1e-6:
                     new_state = "BLOCKED_RISK"
@@ -973,6 +1010,13 @@ def evaluate_fast_tick(
         next_notified = notified
         if new_state == "ENTRY_SIGNAL" and notified != "ENTRY_SIGNAL":
             close_caveat = " [Confirm at W/M candle close]" if payload.get("requires_candle_close") else ""
+            earn_caveat = ""
+            if s["sleeve"] == "jdb":
+                est = get_cached_earnings_status(db, sym, allow_network=False)
+                if est.get("status") == "unknown":
+                    earn_caveat = " | ⚠ EARNINGS UNVERIFIED (check manually before entry)"
+                elif est.get("status") == "known_event" and est.get("date"):
+                    earn_caveat = f" | Earnings: {est['date']}"
             setup_lbl = str(s["setup_type"])
             dir_u = str(s["direction"]).upper()
             title_setup = setup_lbl if setup_lbl.upper().endswith(dir_u) else f"{setup_lbl} {dir_u}"
@@ -982,7 +1026,7 @@ def evaluate_fast_tick(
                 sym,
                 "ENTRY_SIGNAL",
                 f"ENTRY SIGNAL: {sym} ({title_setup}){close_caveat}",
-                f"Live {px:.2f} (Trigger {trig:.2f}, SL {stop:.2f}, Target {target:.2f}) | {s['execution_summary']}",
+                f"Live {px:.2f} (Trigger {trig:.2f}, SL {stop:.2f}, Target {target:.2f}) | {s['execution_summary']}{earn_caveat}",
             ):
                 next_notified = "ENTRY_SIGNAL"
         elif new_state == "APPROACHING" and notified not in ("APPROACHING", "ENTRY_SIGNAL"):
@@ -1170,7 +1214,7 @@ def poll_live_and_evaluate(
     db: SignalDB,
     profile_name: str,
     positions_path: Path,
-    notifier: Optional[AlertNotifier] = None,
+    notifier: AlertNotifier | None = None,
     market_closed_tag: bool = False,
 ) -> dict[str, Any]:
     """Convenience helper: fetch live intraday quotes for watched symbols and run evaluate_fast_tick."""
@@ -1185,7 +1229,7 @@ def build_dashboard_snapshot(
     db: SignalDB,
     profiles_path: Path,
     positions_path: Path,
-    macro_events_path: Optional[Path] = None,
+    macro_events_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build complete JSON state payload consumed by the local Web UI."""
     meta = db.get_all_meta()
@@ -1226,11 +1270,20 @@ def build_dashboard_snapshot(
             )
 
     positions = load_positions(positions_path)
+    eff_snap_max_risk = float(cap.get("jdb_max_open_risk_usd", 0.0) or 0.0)
+    if eff_snap_max_risk <= 0.0:
+        eff_snap_max_risk = float(cap.get("mr_max_open_risk_usd", 0.0) or 0.0)
+    if eff_snap_max_risk <= 0.0 and (
+        cap.get("strategy_mode") == "mean_reversion_only" or cap.get("enable_mean_reversion")
+    ):
+        eff_snap_max_risk = round(float(cap.get("total_account_usd", 20_000.0) or 20_000.0) * 0.10, 2)
+    elif eff_snap_max_risk <= 0.0 and not cap:
+        eff_snap_max_risk = 1_700.0
     pos_summary = summarize_open_positions(
         positions,
         tf_sleeve_usd=float(cap.get("timeflies_sleeve_usd", 0.0)),
         tf_target_bp_usd=float(cap.get("timeflies_target_bp_usd", 0.0)),
-        jdb_max_open_risk_usd=float(cap.get("jdb_max_open_risk_usd", 1700.0)),
+        jdb_max_open_risk_usd=eff_snap_max_risk,
         jdb_max_per_category=2,
     )
 
@@ -1290,4 +1343,5 @@ def build_dashboard_snapshot(
         "journal": journal,
         "signals": signals,
         "alerts": alerts,
+        "stale_cache_warnings": get_stale_fallbacks(),
     }

@@ -12,7 +12,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from options_lab.app.db import SignalDB
 from options_lab.app.discovery import (
@@ -56,7 +56,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
-def _finite_float(val: Any, name: str, min_val: Optional[float] = None, max_val: Optional[float] = None) -> float:
+def _finite_float(val: Any, name: str, min_val: float | None = None, max_val: float | None = None) -> float:
     f = float(val)
     if not math.isfinite(f):
         raise ValueError(f"Invalid non-finite numeric value for '{name}'")
@@ -98,14 +98,14 @@ class SignalAppController:
     def __init__(
         self,
         root_dir: Path,
-        profile_name: Optional[str] = None,
+        profile_name: str | None = None,
         poll_interval_sec: int = 300,
         market_hours_only: bool = True,
-        db_path: Optional[Path] = None,
-        positions_path: Optional[Path] = None,
-        profile_override: Optional[dict[str, Any]] = None,
-        alerts_cfg_path: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
+        db_path: Path | None = None,
+        positions_path: Path | None = None,
+        profile_override: dict[str, Any] | None = None,
+        alerts_cfg_path: Path | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
         self.root_dir = root_dir
         self.profiles_path = root_dir / "config" / "profiles.json"
@@ -129,7 +129,7 @@ class SignalAppController:
                     logger.warning("Ignoring malformed profile_override_json in app_meta")
         self._op_lock = threading.RLock()
         self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
 
         saved_active = self.db.get_meta("active_profile")
         default_name = (profile_override.get("name") if profile_override else None) or profile_name or saved_active or "small_20k"
@@ -137,7 +137,7 @@ class SignalAppController:
         self.db.set_meta("active_profile", self.active_profile)
         self.db.set_meta("poll_interval_sec", str(self.poll_interval_sec))
 
-    def sync_now(self, profile_name: Optional[str] = None, refresh_cache: bool = False) -> dict[str, Any]:
+    def sync_now(self, profile_name: str | None = None, refresh_cache: bool = False) -> dict[str, Any]:
         with self._op_lock:
             target = profile_name or self.active_profile
             use_override = self.profile_override if (self.profile_override and target == self.profile_override.get("name")) else None
@@ -195,9 +195,9 @@ class SignalAppController:
         with self._op_lock:
             self.profile_override = override
             self.db.set_meta("profile_override_json", json.dumps(override))
-            return self.sync_now(profile_name=override["name"], refresh_cache=refresh)
+            return self.sync_now(profile_name=str(override["name"]), refresh_cache=refresh)
 
-    def poll_now(self, market_closed_tag: Optional[bool] = None) -> dict[str, Any]:
+    def poll_now(self, market_closed_tag: bool | None = None) -> dict[str, Any]:
         with self._op_lock:
             closed = (not is_us_market_hours()) if market_closed_tag is None else market_closed_tag
             return poll_live_and_evaluate(
@@ -535,7 +535,7 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(raw)
 
-        def _read_json_body(self) -> tuple[Optional[dict[str, Any]], Optional[tuple[int, str]]]:
+        def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
             """Parse JSON request body strictly (S12: reject malformed JSON / >1MB payloads instead of silently using {})."""
             raw_len = self.headers.get("Content-Length")
             if raw_len is None or str(raw_len).strip() == "":
@@ -826,14 +826,14 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
 
 def run_web_app(
     root_dir: Path,
-    profile_name: Optional[str] = None,
+    profile_name: str | None = None,
     host: str = "127.0.0.1",
     port: int = 8080,
     poll_interval_sec: int = 300,
     market_hours_only: bool = True,
     open_browser: bool = True,
     initial_sync: bool = True,
-    profile_override: Optional[dict[str, Any]] = None,
+    profile_override: dict[str, Any] | None = None,
 ) -> int:
     ctrl = SignalAppController(
         root_dir=root_dir,
@@ -860,7 +860,7 @@ def run_web_app(
     url = f"http://{host}:{port}"
     print(f"\n=== Options Lab Signal-to-Entry App running at {url} ===", flush=True)
     print(f"Profile: {ctrl.active_profile} | Fast Poll: every {poll_interval_sec}s | Press Ctrl+C to stop.\n", flush=True)
-    browser_timer: Optional[threading.Timer] = None
+    browser_timer: threading.Timer | None = None
     if open_browser:
         def _safe_open() -> None:
             try:
@@ -885,12 +885,12 @@ def run_web_app(
 
 def run_headless_watcher(
     root_dir: Path,
-    profile_name: Optional[str] = None,
+    profile_name: str | None = None,
     poll_interval_sec: int = 300,
     market_hours_only: bool = False,
     once: bool = False,
     refresh_cache: bool = False,
-    profile_override: Optional[dict[str, Any]] = None,
+    profile_override: dict[str, Any] | None = None,
 ) -> int:
     """Headless CLI signal watcher (run once for Task Scheduler or continuously in terminal)."""
     ctrl = SignalAppController(

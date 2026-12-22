@@ -12,7 +12,11 @@ packages = [{ include = "options_lab", from = "src" }]
 include = [
     { path = "src/options_lab/app/static/*", format = ["sdist", "wheel"] },
     { path = "src/options_lab/app/static/js/*", format = ["sdist", "wheel"] },
-    { path = "config/*.json", format = ["sdist", "wheel"] },
+    { path = "config/profiles.json", format = ["sdist", "wheel"] },
+    { path = "config/macro_events.json", format = ["sdist", "wheel"] },
+    { path = "config/alerts.example.json", format = ["sdist", "wheel"] },
+    { path = "config/social.example.json", format = ["sdist", "wheel"] },
+    { path = "config/positions.example.json", format = ["sdist", "wheel"] },
     { path = "config/watchlists/*.json", format = ["sdist", "wheel"] },
 ]
 

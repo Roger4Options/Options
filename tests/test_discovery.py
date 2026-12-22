@@ -16,7 +16,6 @@ if str(SRC_DIR) not in sys.path:
 from options_lab.app.discovery import (  # noqa: E402
     add_custom_ticker,
     analyze_single_ticker,
-    detect_secular_opportunity,
     infer_exchange_and_currency,
     list_universe_packs,
     load_custom_tickers,

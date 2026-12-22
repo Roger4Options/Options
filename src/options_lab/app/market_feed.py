@@ -10,16 +10,24 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Optional
 
 from options_lab.core.calendar import (
-    count_us_trading_days,
-    is_timeflies_entry_window,
-    is_us_early_close_day,
-    is_us_market_holiday,
-    is_us_market_hours,
-    to_ny_time,
-    us_market_close_minutes,
+    count_us_trading_days as count_us_trading_days,
+)
+from options_lab.core.calendar import (
+    is_timeflies_entry_window as is_timeflies_entry_window,
+)
+from options_lab.core.calendar import (
+    is_us_early_close_day as is_us_early_close_day,
+)
+from options_lab.core.calendar import (
+    is_us_market_holiday as is_us_market_holiday,
+)
+from options_lab.core.calendar import (
+    is_us_market_hours as is_us_market_hours,
+)
+from options_lab.core.calendar import (
+    to_ny_time as to_ny_time,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,7 +53,7 @@ def _yahoo_symbol_for_ticker(symbol: str) -> tuple[str, float]:
     return s, 1.0
 
 
-def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
+def fetch_live_quote(symbol: str, timeout: float = 10.0) -> LiveQuote | None:
     """Fetch latest intraday quote & session high/low for one symbol via stdlib urllib."""
     ysym, scale = _yahoo_symbol_for_ticker(symbol)
     enc = urllib.parse.quote(ysym, safe="")
@@ -73,9 +81,9 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
     last_bar_close = None
     last_bar_date = None
     close_by_session: dict[dt.date, float] = {}
-    for ts, c in zip(timestamps, closes):
+    for ts, c in zip(timestamps, closes, strict=False):
         if c is not None and c > 0:
-            ny_d = to_ny_time(dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc)).date()
+            ny_d = to_ny_time(dt.datetime.fromtimestamp(ts, tz=dt.UTC)).date()
             close_by_session[ny_d] = float(c)
             last_bar_close = float(c)
             last_bar_date = ny_d
@@ -88,13 +96,13 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
     sess_highs: list[float] = []
     sess_lows: list[float] = []
     if last_bar_date is not None:
-        for ts, h, l in zip(timestamps, highs, lows):
-            d = to_ny_time(dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc)).date()
+        for ts, hi, lo in zip(timestamps, highs, lows, strict=False):
+            d = to_ny_time(dt.datetime.fromtimestamp(ts, tz=dt.UTC)).date()
             if d == last_bar_date:
-                if h is not None and h > 0:
-                    sess_highs.append(float(h) * scale)
-                if l is not None and l > 0:
-                    sess_lows.append(float(l) * scale)
+                if hi is not None and hi > 0:
+                    sess_highs.append(float(hi) * scale)
+                if lo is not None and lo > 0:
+                    sess_lows.append(float(lo) * scale)
 
     meta_hi = meta.get("regularMarketDayHigh")
     meta_lo = meta.get("regularMarketDayLow")
@@ -118,9 +126,9 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
     chg_pct = ((price / prev_close) - 1.0) * 100.0 if prev_close > 0 else 0.0
     m_time = meta.get("regularMarketTime")
     as_of = (
-        dt.datetime.fromtimestamp(int(m_time), tz=dt.timezone.utc).isoformat(timespec="seconds")
+        dt.datetime.fromtimestamp(int(m_time), tz=dt.UTC).isoformat(timespec="seconds")
         if m_time
-        else dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        else dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     )
 
     return LiveQuote(

@@ -29,7 +29,7 @@ import statistics
 import sys
 import urllib.error
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.data import (
     Bar,
@@ -46,7 +46,6 @@ from options_lab.core.indicators import (
     compute_sma,
 )
 from options_lab.core.pricing import black_scholes_price
-
 
 # ---------------------------------------------------------------------------
 # Data Structures
@@ -116,7 +115,7 @@ class OptionLeg:
     iv_entry: float
     closed: bool = False
     exit_price: float = 0.0
-    exit_bar: Optional[int] = None
+    exit_bar: int | None = None
     exit_reason: str = ""
 
     @property
@@ -169,12 +168,12 @@ class Trade:
     current_stop: float
     cake_closed: bool = False
     cake_exit_price: float = 0.0
-    cake_exit_bar: Optional[int] = None
+    cake_exit_bar: int | None = None
     cake_exit_reason: str = ""
     option_legs: list[OptionLeg] = dataclasses.field(default_factory=list)
     closed: bool = False
-    exit_bar: Optional[int] = None
-    exit_date: Optional[dt.date] = None
+    exit_bar: int | None = None
+    exit_date: dt.date | None = None
     total_pnl: float = 0.0
     r_multiple: float = 0.0
 
@@ -191,7 +190,7 @@ class Trade:
 
 def measure_ma_streak(
     closes: list[float],
-    ma_series: list[Optional[float]],
+    ma_series: list[float | None],
     end_idx: int,
     side: Literal["above", "below"],
     max_bad_candles: int = 1,
@@ -245,18 +244,18 @@ def measure_ma_streak(
 
 def detect_dominant_ma(
     closes: list[float],
-    mas: dict[str, list[Optional[float]]],
+    mas: dict[str, list[float | None]],
     end_idx: int,
     side: Literal["above", "below"],
     cfg: StrategyConfig,
-) -> Optional[tuple[str, int, int]]:
+) -> tuple[str, int, int] | None:
     """
     Identify the dominant MA (strictly from MA20 / MA50 SMA & EMA) at `end_idx`.
     Prefers shorter MA (20 over 50) per JDB's Golden MA Rule (wider gap to MA200).
     """
     min_req = cfg.min_bull_candles if side == "above" else cfg.min_bear_candles
     for period_prefix in ("20", "50"):
-        best: Optional[tuple[str, int, int]] = None
+        best: tuple[str, int, int] | None = None
         for name in (f"EMA{period_prefix}", f"SMA{period_prefix}"):
             streak, touches = measure_ma_streak(
                 closes, mas[name], end_idx, side, cfg.max_bad_candles, cfg.max_bad_breach_pct
@@ -274,7 +273,7 @@ class JDBBacktester:
         self,
         bars: list[Bar],
         timeframe: Literal["D", "W", "M", "Q"] = "W",
-        cfg: Optional[StrategyConfig] = None,
+        cfg: StrategyConfig | None = None,
         ticker: str = "",
     ):
         self.bars = bars
@@ -287,7 +286,7 @@ class JDBBacktester:
         self.lows = [b.low for b in bars]
 
         # Precompute strictly causal indicators
-        self.mas: dict[str, list[Optional[float]]] = {
+        self.mas: dict[str, list[float | None]] = {
             "SMA20": compute_sma(self.closes, 20),
             "EMA20": compute_ema(self.closes, 20),
             "SMA50": compute_sma(self.closes, 50),
@@ -356,7 +355,7 @@ class JDBBacktester:
                 return True
         return False
 
-    def _detect_pointed_roof_blowoff(self, t: int) -> Optional[tuple[int, float]]:
+    def _detect_pointed_roof_blowoff(self, t: int) -> tuple[int, float] | None:
         """
         Detect JDB's Pointed-Roof / House Pattern blow-off top strictly causally at bar t:
         - Parabolic rise >= blowoff_min_gain within <= blowoff_rise_bars into peak H
@@ -849,12 +848,12 @@ class JDBBacktester:
                         tr.cake_exit_reason = "SL_same_bar"
                         tr.cake_closed = True
                         cake_pnl = (tr.cake_entry_price - sig.stop_price) * tr.cake_units
-                        for l in tr.option_legs:
-                            l.exit_price = 0.0
-                            l.exit_bar = t
-                            l.exit_reason = "SL_same_bar"
-                            l.closed = True
-                        opt_pnl = sum(l.pnl for l in tr.option_legs)
+                        for leg in tr.option_legs:
+                            leg.exit_price = 0.0
+                            leg.exit_bar = t
+                            leg.exit_reason = "SL_same_bar"
+                            leg.closed = True
+                        opt_pnl = sum(leg.pnl for leg in tr.option_legs)
                         tr.total_pnl = cake_pnl + opt_pnl
                         tr.r_multiple = tr.total_pnl / tr.risk_budget if tr.risk_budget > 0 else 0.0
                         tr.exit_bar = t
@@ -865,12 +864,16 @@ class JDBBacktester:
                     else:
                         open_trades.append(tr)
 
-            # S13 fix: mark-to-market open linear equity so max drawdown captures intra-trade drawdowns
+            # S13 fix: mark-to-market BOTH open linear Cake AND open Cherry option legs
             open_mtm = 0.0
             for tr in open_trades:
                 if not tr.cake_closed and tr.cake_units > 0:
                     s_dir = 1.0 if tr.signal.direction == "long" else -1.0
                     open_mtm += s_dir * (bar.close - tr.cake_entry_price) * tr.cake_units
+                for leg in tr.option_legs:
+                    if not leg.closed and leg.contracts > 0:
+                        mtm_opt = self._mark_option(leg, bar.close, t)
+                        open_mtm += (mtm_opt - leg.entry_price) * leg.contracts
             equity_curve.append((bar.date, equity + open_mtm))
 
         # Force mark-to-market close of any remaining open trades at the final bar
@@ -936,8 +939,8 @@ class JDBBacktester:
                     "expected_rr": round(tr.signal.rr_ratio, 2),
                     "cake_exit": round(tr.cake_exit_price, 2),
                     "cake_reason": tr.cake_exit_reason,
-                    "option_strikes": [round(l.strike, 2) for l in tr.option_legs],
-                    "option_exits": [l.exit_reason for l in tr.option_legs],
+                    "option_strikes": [round(leg.strike, 2) for leg in tr.option_legs],
+                    "option_exits": [leg.exit_reason for leg in tr.option_legs],
                     "pnl": round(tr.total_pnl, 2),
                     "r_multiple": round(tr.r_multiple, 2),
                     "tags": tr.signal.confluence_tags,
@@ -964,8 +967,8 @@ def generate_jdb_synthetic_weekly_bars() -> list[Bar]:
     bars: list[Bar] = []
     start = dt.date(2019, 1, 4)
 
-    def add_bar(idx: int, o: float, h: float, l: float, c: float) -> None:
-        bars.append(Bar(start + dt.timedelta(days=7 * idx), o, max(o, h, c), min(o, l, c), c))
+    def add_bar(idx: int, o: float, h: float, lo: float, c: float) -> None:
+        bars.append(Bar(start + dt.timedelta(days=7 * idx), o, max(o, h, c), min(o, lo, c), c))
 
     price = 40.0
     idx = 0
@@ -978,14 +981,14 @@ def generate_jdb_synthetic_weekly_bars() -> list[Bar]:
         idx += 1
 
     # Phase 2: Clean bull trend >75 bars above EMA20 (80 weeks: 60 -> 145)
-    for k in range(80):
+    for _ in range(80):
         nxt = price * 1.0112
         add_bar(idx, price, nxt * 1.008, price * 0.995, nxt)
         price = nxt
         idx += 1
 
     # Phase 3: Euphoric melt-up blow-off top (23 weeks: ~145 -> ~290)
-    for k in range(23):
+    for _ in range(23):
         nxt = price * 1.031
         add_bar(idx, price, nxt * 1.012, price * 0.994, nxt)
         price = nxt
@@ -996,7 +999,7 @@ def generate_jdb_synthetic_weekly_bars() -> list[Bar]:
     # Phase 4: Sharp Pointed-Roof breakdown (-32% in 10 weeks, breaks EMA20)
     trough_target = peak * 0.68
     step = (trough_target - price) / 10.0
-    for k in range(10):
+    for _ in range(10):
         nxt = price + step
         add_bar(idx, price, price * 1.008, nxt * 0.992, nxt)
         price = nxt
@@ -1007,14 +1010,14 @@ def generate_jdb_synthetic_weekly_bars() -> list[Bar]:
     # Phase 5: 50%-61.8% retracement rally ("return to normal", 8 weeks up to ~55% fib)
     fib_55 = trough + 0.55 * (peak - trough)
     step_up = (fib_55 - price) / 8.0
-    for k in range(8):
+    for _ in range(8):
         nxt = price + step_up
         add_bar(idx, price, nxt * 1.01, price * 0.992, nxt)
         price = nxt
         idx += 1
 
     # Phase 6: Prolonged bear collapse back below MA200 (59 weeks: fib_55 -> 85)
-    for k in range(59):
+    for _ in range(59):
         nxt = max(80.0, price * 0.981)
         add_bar(idx, price, price * 1.01, nxt * 0.99, nxt)
         price = nxt
@@ -1050,7 +1053,7 @@ def print_summary(label: str, result: dict[str, Any]) -> None:
             )
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="JDB (@JDB_trading) Quantitative Strategy Backtester")
     src_group = parser.add_mutually_exclusive_group(required=True)
     src_group.add_argument("--demo", action="store_true", help="Run built-in synthetic JDB bubble/trend benchmark")

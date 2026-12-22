@@ -14,11 +14,11 @@ import dataclasses
 import datetime as dt
 import math
 import statistics
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from options_lab.core.data import Bar
-from options_lab.core.pricing import bs_price_and_greeks, round_to_step
 from options_lab.core.indicators import compute_realized_vol
+from options_lab.core.pricing import bs_price_and_greeks, round_to_step
 from options_lab.strategies.timeflies.backtest import (
     OptionContractLeg,
     TimeFliesConfig,
@@ -267,7 +267,7 @@ def run_ddo_backtest(
     step = float(profile["strike_step"])
 
     # Precompute causal SMA200
-    sma200: list[Optional[float]] = [None] * len(bars)
+    sma200: list[float | None] = [None] * len(bars)
     run_sum = 0.0
     for i, c in enumerate(closes):
         run_sum += c
@@ -301,7 +301,7 @@ def run_ddo_backtest(
             gross_pnl_lot = cur_val - tr["entry_value_usd"]
             net_pnl = gross_pnl_lot * tr["lots"] - tr["rt_cost_usd"]
 
-            exit_reason: Optional[str] = None
+            exit_reason: str | None = None
             if gross_pnl_lot >= tr["tp_per_lot_usd"]:
                 exit_reason = "TP"
             elif gross_pnl_lot <= tr["sl_per_lot_usd"]:
@@ -346,7 +346,8 @@ def run_ddo_backtest(
         if cfg.require_positive_vrp and vrp < 0.0:
             skipped_vrp += 1
             continue
-        if cfg.require_above_ma200 and sma200[i] is not None and b.close < float(sma200[i]):
+        s200_i = sma200[i]
+        if cfg.require_above_ma200 and s200_i is not None and b.close < float(s200_i):
             skipped_trend += 1
             continue
 

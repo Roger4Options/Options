@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from options_lab.core.data import load_or_fetch_yahoo_bars, resample_bars
 from options_lab.core.pricing import black_scholes_price, round_exchange_strike
@@ -212,7 +212,7 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
     if tf not in ("W", "M", "D"):
         tf = "W"
     years = 30 if tf == "M" else 15
-    daily = load_or_fetch_yahoo_bars(sym, years=years, cache_dir=cache_dir, refresh_cache=False)
+    daily = load_or_fetch_yahoo_bars(sym, years=years, cache_dir=cache_dir, refresh_cache=False, max_cache_age_hours=20.0)
     bars = resample_bars(daily, tf)
     closes = [b.close for b in bars]
     ema20 = compute_ema(closes, 20)
@@ -227,6 +227,14 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
     series: list[dict[str, Any]] = []
     for i in range(start_i, len(bars)):
         b = bars[i]
+        e20 = ema20[i]
+        e50 = ema50[i]
+        s200 = sma200[i]
+        s5 = sma5[i]
+        r2 = rsi2[i]
+        r14 = rsi14[i]
+        bu = bb_u[i]
+        bl = bb_l[i]
         series.append(
             {
                 "d": b.date.isoformat(),
@@ -234,14 +242,14 @@ def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -
                 "h": round(b.high, 2),
                 "l": round(b.low, 2),
                 "c": round(b.close, 2),
-                "ema20": round(ema20[i], 2) if ema20[i] is not None else None,
-                "ema50": round(ema50[i], 2) if ema50[i] is not None else None,
-                "sma200": round(sma200[i], 2) if sma200[i] is not None else None,
-                "sma5": round(sma5[i], 2) if sma5[i] is not None else None,
-                "rsi2": round(float(rsi2[i]), 1) if rsi2[i] is not None else None,
-                "rsi14": round(float(rsi14[i]), 1) if rsi14[i] is not None else None,
-                "bbu": round(bb_u[i], 2) if bb_u[i] is not None else None,
-                "bbl": round(bb_l[i], 2) if bb_l[i] is not None else None,
+                "ema20": round(e20, 2) if e20 is not None else None,
+                "ema50": round(e50, 2) if e50 is not None else None,
+                "sma200": round(s200, 2) if s200 is not None else None,
+                "sma5": round(s5, 2) if s5 is not None else None,
+                "rsi2": round(float(r2), 1) if r2 is not None else None,
+                "rsi14": round(float(r14), 1) if r14 is not None else None,
+                "bbu": round(bu, 2) if bu is not None else None,
+                "bbl": round(bl, 2) if bl is not None else None,
             }
         )
 
@@ -362,8 +370,9 @@ def suggest_narrowed_spreads(
         if width <= 0 or (k_long, k_short) in seen_pairs:
             continue
         seen_pairs.add((k_long, k_short))
-        p_l = black_scholes_price(ref_price, k_long, t_years, 0.04, iv_l, opt_type)
-        p_s = black_scholes_price(ref_price, k_short, t_years, 0.04, iv_s, opt_type)
+        opt_t: Literal["call", "put"] = "put" if opt_type == "put" else "call"
+        p_l = black_scholes_price(ref_price, k_long, t_years, 0.04, iv_l, opt_t)
+        p_s = black_scholes_price(ref_price, k_short, t_years, 0.04, iv_s, opt_t)
         debit = min(width * 0.90, max(0.05, p_l * 1.05 - p_s * 0.95))
         cost_1 = debit * 100.0
         cts = int(risk_usd // cost_1)

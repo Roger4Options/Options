@@ -7,9 +7,10 @@ import dataclasses
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
-from options_lab.core.storage import atomic_write_json, file_lock as _positions_file_lock
+from options_lab.core.storage import atomic_write_json
+from options_lab.core.storage import file_lock as _positions_file_lock
 
 
 @dataclasses.dataclass
@@ -26,16 +27,16 @@ class Position:
     buying_power_usd: float
     risk_usd: float
     notes: str = ""
-    entry_price: Optional[float] = None
-    stop_price: Optional[float] = None
-    k1_price: Optional[float] = None
-    target_price: Optional[float] = None
-    exit_by_date: Optional[str] = None
-    exit_date: Optional[str] = None
-    realized_pnl_usd: Optional[float] = None
+    entry_price: float | None = None
+    stop_price: float | None = None
+    k1_price: float | None = None
+    target_price: float | None = None
+    exit_by_date: str | None = None
+    exit_date: str | None = None
+    realized_pnl_usd: float | None = None
 
 
-def load_positions(path: Optional[Path]) -> list[Position]:
+def load_positions(path: Path | None) -> list[Position]:
     """Load positions from JSON; returns an empty list if file does not exist yet."""
     if path is None or not path.exists():
         return []
@@ -71,7 +72,7 @@ def load_positions(path: Optional[Path]) -> list[Position]:
 
 def save_positions(path: Path, positions: list[Position]) -> None:
     payload = {
-        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "updated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "positions": [dataclasses.asdict(p) for p in positions],
     }
     atomic_write_json(path, payload, prefix=".positions_")
@@ -88,12 +89,12 @@ def add_position(
     buying_power_usd: float,
     risk_usd: float,
     notes: str = "",
-    entry_date: Optional[str] = None,
-    entry_price: Optional[float] = None,
-    stop_price: Optional[float] = None,
-    k1_price: Optional[float] = None,
-    target_price: Optional[float] = None,
-    exit_by_date: Optional[str] = None,
+    entry_date: str | None = None,
+    entry_price: float | None = None,
+    stop_price: float | None = None,
+    k1_price: float | None = None,
+    target_price: float | None = None,
+    exit_by_date: str | None = None,
 ) -> Position:
     if sleeve not in ("timeflies", "jdb", "mean_reversion", "mr"):
         raise ValueError(f"Invalid sleeve '{sleeve}'.")
@@ -146,7 +147,7 @@ def close_position(
     path: Path,
     position_id: str,
     realized_pnl_usd: float,
-    exit_date: Optional[str] = None,
+    exit_date: str | None = None,
 ) -> Position:
     with _positions_file_lock(path):
         positions = load_positions(path)

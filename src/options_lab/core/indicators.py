@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import math
 import statistics
-from typing import Optional
 
 from options_lab.core.data import Bar
 
 
-def compute_sma(values: list[float], period: int) -> list[Optional[float]]:
+def compute_sma(values: list[float], period: int) -> list[float | None]:
     """Strictly causal O(N) simple moving average."""
     n = len(values)
-    out: list[Optional[float]] = [None] * n
+    out: list[float | None] = [None] * n
     if period <= 0:
         return out
     run = 0.0
@@ -25,9 +24,9 @@ def compute_sma(values: list[float], period: int) -> list[Optional[float]]:
     return out
 
 
-def compute_ema(values: list[float], period: int) -> list[Optional[float]]:
+def compute_ema(values: list[float], period: int) -> list[float | None]:
     """Strictly causal exponential moving average seeded with initial SMA."""
-    out: list[Optional[float]] = [None] * len(values)
+    out: list[float | None] = [None] * len(values)
     if period <= 0 or len(values) < period:
         return out
     seed = sum(values[:period]) / period
@@ -42,11 +41,11 @@ def compute_ema(values: list[float], period: int) -> list[Optional[float]]:
 
 def compute_bollinger(
     values: list[float], period: int = 20, num_std: float = 2.0
-) -> tuple[list[Optional[float]], list[Optional[float]], list[Optional[float]]]:
+) -> tuple[list[float | None], list[float | None], list[float | None]]:
     """Strictly causal Bollinger Bands (upper, mid, lower)."""
     mid = compute_sma(values, period)
-    upper: list[Optional[float]] = [None] * len(values)
-    lower: list[Optional[float]] = [None] * len(values)
+    upper: list[float | None] = [None] * len(values)
+    lower: list[float | None] = [None] * len(values)
     for i in range(period - 1, len(values)):
         window = values[i - period + 1 : i + 1]
         m = mid[i]
@@ -59,10 +58,10 @@ def compute_bollinger(
     return upper, mid, lower
 
 
-def compute_rsi(values: list[float], period: int = 14) -> list[Optional[float]]:
+def compute_rsi(values: list[float], period: int = 14) -> list[float | None]:
     """Strictly causal Wilder RSI."""
     n = len(values)
-    out: list[Optional[float]] = [None] * n
+    out: list[float | None] = [None] * n
     if n <= period:
         return out
     gains = [max(0.0, values[i] - values[i - 1]) for i in range(1, period + 1)]
@@ -84,7 +83,7 @@ def compute_realized_vol(values: list[float], bars_per_year: float, window: int 
     """Strictly causal annualized close-to-close log-return volatility clamped to [0.12, 1.50]."""
     n = len(values)
     vols = [0.30] * n
-    log_rets: list[Optional[float]] = [None] * n
+    log_rets: list[float | None] = [None] * n
     for i in range(1, n):
         if values[i] > 0 and values[i - 1] > 0:
             log_rets[i] = math.log(values[i] / values[i - 1])
@@ -96,10 +95,10 @@ def compute_realized_vol(values: list[float], bars_per_year: float, window: int 
     return vols
 
 
-def compute_atr(bars: list[Bar], period: int = 14) -> list[Optional[float]]:
+def compute_atr(bars: list[Bar], period: int = 14) -> list[float | None]:
     """Strictly causal Average True Range."""
     n = len(bars)
-    out: list[Optional[float]] = [None] * n
+    out: list[float | None] = [None] * n
     trs: list[float] = [0.0] * n
     for i in range(n):
         if i == 0:

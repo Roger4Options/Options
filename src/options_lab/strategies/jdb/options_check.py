@@ -25,7 +25,7 @@ import argparse
 import dataclasses
 import json
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 
 @dataclasses.dataclass(frozen=True)
@@ -262,7 +262,7 @@ def print_spread_results(results: list[dict[str, Any]]) -> None:
             print(f"  Note             : {r['notes']}")
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="JDB Live Option-Chain Intrinsic-Value & EU Vertical Spread Validator")
     parser.add_argument("--json", type=Path, default=Path("data/quotes/live_option_quotes_2026_12_11.json"), help="JSON file of live quotes")
     parser.add_argument("--mode", choices=["cake_cherry", "spread", "both"], default="both", help="Evaluation mode (default: both)")

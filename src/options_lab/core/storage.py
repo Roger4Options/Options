@@ -9,8 +9,9 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 _IN_PROCESS_LOCKS_GUARD = threading.Lock()
 _IN_PROCESS_LOCKS: dict[str, threading.RLock] = {}
@@ -58,9 +59,9 @@ def file_lock(path: Path, timeout_sec: float = 10.0) -> Iterator[None]:
                         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     locked = True
                     break
-                except OSError:
+                except OSError as exc:
                     if time.monotonic() >= deadline:
-                        raise TimeoutError(f"Timed out waiting for file lock: {lock_path}")
+                        raise TimeoutError(f"Timed out waiting for file lock: {lock_path}") from exc
                     time.sleep(0.02)
             yield
         finally:

@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 import run as run_cli  # noqa: E402
+
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, save_csv_bars  # noqa: E402
 from options_lab.portfolio.barbell import BarbellConfig, render_markdown_report, run_barbell_advisor  # noqa: E402
 from options_lab.portfolio.positions import (  # noqa: E402

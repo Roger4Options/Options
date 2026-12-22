@@ -11,7 +11,7 @@ import logging
 import threading
 import urllib.request
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 from options_lab.core.calendar import is_us_market_holiday, to_ny_time, us_market_close_minutes
 from options_lab.core.storage import atomic_write_text
@@ -23,7 +23,13 @@ _STALE_FALLBACKS_LOCK = threading.Lock()
 LAST_STALE_FALLBACKS: dict[str, str] = {}
 
 
-def _ny_now_and_close(now_utc: Optional[dt.datetime] = None) -> tuple[dt.datetime, int]:
+def get_stale_fallbacks() -> dict[str, str]:
+    """Return a thread-safe snapshot of tickers currently using stale fallback cache."""
+    with _STALE_FALLBACKS_LOCK:
+        return dict(LAST_STALE_FALLBACKS)
+
+
+def _ny_now_and_close(now_utc: dt.datetime | None = None) -> tuple[dt.datetime, int]:
     """Return current US Eastern datetime and today's NYSE close time in minutes (780 on half-days, 960 normally)."""
     ny = to_ny_time(now_utc)
     return ny, us_market_close_minutes(ny.date())
@@ -51,8 +57,8 @@ def resample_bars(
     daily_bars: list[Bar],
     timeframe: Literal["D", "W", "M", "Q"],
     drop_incomplete: bool = False,
-    reference_date: Optional[dt.date] = None,
-    now_utc: Optional[dt.datetime] = None,
+    reference_date: dt.date | None = None,
+    now_utc: dt.datetime | None = None,
 ) -> list[Bar]:
     if not daily_bars:
         return []
@@ -78,7 +84,7 @@ def resample_bars(
         raise ValueError(f"Unsupported timeframe: {timeframe}")
 
     grouped: list[Bar] = []
-    cur_key: Optional[tuple[int, int]] = None
+    cur_key: tuple[int, int] | None = None
     cur_o = cur_h = cur_l = cur_c = 0.0
     cur_d = daily_bars[0].date
 
@@ -174,8 +180,8 @@ def _slice_bars_to_years(bars: list[Bar], years: int) -> list[Bar]:
 
 def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
     """Fetch daily OHLC from Yahoo Finance chart JSON endpoint via stdlib urllib."""
-    end_ts = int(dt.datetime.now(dt.timezone.utc).timestamp())
-    start_ts = int((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=years * 366)).timestamp())
+    end_ts = int(dt.datetime.now(dt.UTC).timestamp())
+    start_ts = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=years * 366)).timestamp())
     url = (
         f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
         f"?period1={start_ts}&period2={end_ts}&interval=1d&events=div%2Csplits"
@@ -193,48 +199,68 @@ def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
         if None in (o, h, low, c) or min(o, h, low, c) <= 0:
             continue
         scale = (adj[i] / c) if (adj and adj[i] is not None and adj[i] > 0) else 1.0
-        d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
+        d = dt.datetime.fromtimestamp(ts, tz=dt.UTC).date()
         bars.append(Bar(d, o * scale, h * scale, low * scale, c * scale))
     return sorted(bars, key=lambda b: b.date)
 
 
-def _is_cache_fresh(path: Path, max_age_hours: Optional[float], now_utc: Optional[dt.datetime] = None) -> bool:
+def _last_completed_nyse_close_utc(now_dt: dt.datetime) -> dt.datetime:
+    """Return UTC timestamp of the most recent completed NYSE close (+5m buffer) strictly <= now_dt."""
+    now_ny = to_ny_time(now_dt)
+    d = now_ny.date()
+    for _ in range(10):
+        if d.weekday() < 5 and not is_us_market_holiday(d):
+            close_mins = us_market_close_minutes(d) + 5
+            close_ny = dt.datetime.combine(
+                d,
+                dt.time(close_mins // 60, close_mins % 60),
+                tzinfo=now_ny.tzinfo,
+            )
+            # Re-resolve exact ET DST offset for historical date d
+            close_utc_approx = close_ny.astimezone(dt.UTC)
+            close_ny_exact = dt.datetime.combine(
+                d,
+                dt.time(close_mins // 60, close_mins % 60),
+                tzinfo=to_ny_time(close_utc_approx).tzinfo,
+            )
+            close_utc = close_ny_exact.astimezone(dt.UTC)
+            if close_utc <= now_dt:
+                return close_utc
+        d -= dt.timedelta(days=1)
+    return now_dt - dt.timedelta(days=7)
+
+
+def _is_cache_fresh(path: Path, max_age_hours: float | None, now_utc: dt.datetime | None = None) -> bool:
     if not path.exists():
         return False
     if max_age_hours is None or max_age_hours <= 0:
         return True
-    now_dt = now_utc or dt.datetime.now(dt.timezone.utc)
-    mtime_utc = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.timezone.utc)
+    now_dt = now_utc or dt.datetime.now(dt.UTC)
+    mtime_utc = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.UTC)
     age_h = (now_dt - mtime_utc).total_seconds() / 3600.0
     if age_h > max_age_hours:
         return False
-    # Invalidate cache if it was written during a live NYSE session (before close) and the session has now closed
-    m_ny = to_ny_time(mtime_utc)
-    now_ny = to_ny_time(now_dt)
-    if m_ny.weekday() < 5 and not is_us_market_holiday(m_ny.date()):
-        m_close = us_market_close_minutes(m_ny.date()) + 5
-        m_mins = m_ny.hour * 60 + m_ny.minute
-        was_intraday = (9 * 60 + 25) <= m_mins < m_close
-        if was_intraday:
-            now_mins = now_ny.hour * 60 + now_ny.minute
-            if now_ny.date() > m_ny.date() or now_mins >= m_close:
-                return False
+    # M9 fix: if ANY NYSE session has closed since the cache file was written (whether written
+    # pre-market in EU morning OR intraday), invalidate it so the completed daily/weekly close is fetched!
+    last_close_utc = _last_completed_nyse_close_utc(now_dt)
+    if mtime_utc < last_close_utc:
+        return False
     return True
 
 
 def load_or_fetch_yahoo_bars(
     ticker: str,
     years: int = 15,
-    cache_dir: Optional[Path] = None,
+    cache_dir: Path | None = None,
     refresh_cache: bool = False,
-    max_cache_age_hours: Optional[float] = None,
+    max_cache_age_hours: float | None = None,
 ) -> list[Bar]:
     """
     Load daily OHLC from local CSV cache if fresh, otherwise fetch from Yahoo Finance.
     Smart deduplication: if a longer cached file (e.g. 30y) already exists, slice it in memory
     instead of storing duplicate 12y/15y CSV copies for the same ticker.
     """
-    cache_path: Optional[Path] = None
+    cache_path: Path | None = None
     if cache_dir is not None:
         safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
         exact_path = cache_dir / f"{safe_name}_{years}y_1d.csv"
