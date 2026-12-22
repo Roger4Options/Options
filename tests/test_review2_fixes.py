@@ -491,12 +491,15 @@ class TestReview2Fixes(unittest.TestCase):
             self.assertIn("sent_thursday_timeflies_digest", ran["actions"])
             mock_send.assert_called_once()
 
-        # M11 & S6: /DU 07:00 covers 22:15 CET MR EOD sync; spaces in path use \" inside single-quoted /TR
-        ps1 = render_windows_tasks_ps1(
-            build_windows_scheduler_spec(Path(r"C:\My Repo\Options Lab"), profile="barbell_20k")
-        )
-        self.assertIn("/DU 07:00", ps1)
-        self.assertIn(r'\"C:\My Repo\Options Lab\"', ps1)
+            # M11 & S6: /DU 07:00 covers 22:15 CET MR EOD sync; spaces in path use \" inside single-quoted /TR
+            spaced_repo = (tdir / "My Repo" / "Options Lab").resolve()
+            spaced_repo.mkdir(parents=True, exist_ok=True)
+            ps1 = render_windows_tasks_ps1(
+                build_windows_scheduler_spec(spaced_repo, profile="barbell_20k")
+            )
+            self.assertIn("/DU 07:00", ps1)
+            self.assertIn(f'\\"{spaced_repo}\\"', ps1)
+            self.assertIn(f'\\"{spaced_repo / "run.py"}\\"', ps1)
 
     # ------------------------------------------------------------------
     # M8: Earnings UNVERIFIED appended to ENTRY_SIGNAL push
