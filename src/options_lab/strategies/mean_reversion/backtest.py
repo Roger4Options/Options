@@ -13,9 +13,8 @@ import statistics
 from typing import Any, Optional
 
 from options_lab.core.data import Bar
-from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
+from options_lab.core.indicators import compute_atr, compute_ibs, compute_rsi, compute_sma
 from options_lab.core.instruments import CME_FUTURES_SPECS
-from options_lab.strategies.jdb.backtest import compute_rsi
 
 DEFAULT_MR_SYMBOLS: tuple[str, ...] = ("SPY", "QQQ", "IWM", "DIA", "GLD")
 
@@ -82,7 +81,8 @@ def run_rsi2_ibs_backtest(
                 or (hold >= max_hold)
             )
             if hit_sl or exit_sig:
-                ex_px = pos["stop"] if hit_sl else b.close
+                # S14 fix: realistic gap-down fill — if open gaps below stop, fill at open (not stop)!
+                ex_px = min(pos["stop"], b.open) if hit_sl else b.close
                 c = rt_cost_1 * pos["qty"]
                 pnl = (ex_px - pos["entry"]) * pt_val * pos["qty"] - c
                 eq += pnl
@@ -91,6 +91,10 @@ def run_rsi2_ibs_backtest(
                 costs += c
                 trades.append({"pnl": pnl, "hold": hold, "sl": hit_sl})
                 pos = None
+            else:
+                mtm_eq = eq + (b.close - pos["entry"]) * pt_val * pos["qty"]
+                pk = max(pk, mtm_eq)
+                mdd = max(mdd, (pk - mtm_eq) / pk * 100.0)
 
         if pos is None and b.close > tr_ma and rsi2[i] is not None and float(rsi2[i]) < rsi_thr:
             if compute_ibs(b) < ibs_thr:
@@ -105,9 +109,20 @@ def run_rsi2_ibs_backtest(
                 if qty >= 1:
                     pos = {"idx": i, "entry": b.close, "stop": stop_px, "qty": qty}
 
+    # Force-close open position at end of series so unrealized PnL is reflected
+    if pos is not None and bars:
+        last_i = len(bars) - 1
+        c = rt_cost_1 * pos["qty"]
+        pnl = (bars[last_i].close - pos["entry"]) * pt_val * pos["qty"] - c
+        eq += pnl
+        pk = max(pk, eq)
+        mdd = max(mdd, (pk - eq) / pk * 100.0)
+        costs += c
+        trades.append({"pnl": pnl, "hold": last_i - pos["idx"]})
+
     n = len(trades)
     wins = [t["pnl"] for t in trades if t["pnl"] > 0]
-    losses = [t["pnl"] for t in trades if t["pnl"] <= 0]
+    losses = [t["pnl"] for t in trades if t["pnl"] < 0]
     pf = round(sum(wins) / abs(sum(losses)), 2) if losses else (99.9 if wins else 0.0)
     wr = round((len(wins) / n) * 100.0, 1) if n else 0.0
     yrs = max(0.5, (bars[-1].date - bars[start_idx].date).days / 365.25) if len(bars) > start_idx else 1.0

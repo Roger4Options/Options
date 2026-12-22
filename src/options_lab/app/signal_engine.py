@@ -12,14 +12,18 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from pathlib import Path
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 from options_lab.app.db import SignalDB
 from options_lab.app.discovery import load_custom_tickers
 from options_lab.app.events import (
     evaluate_signal_event_risk,
     get_cached_earnings_date,
+    get_cached_earnings_status,
     get_upcoming_macro_events,
 )
 from options_lab.app.journal import (
@@ -31,7 +35,7 @@ from options_lab.app.journal import (
     compute_signal_max_return,
     compute_signal_simulated_pnl,
 )
-from options_lab.app.market_feed import LiveQuote, fetch_live_quotes, is_timeflies_entry_window
+from options_lab.app.market_feed import LiveQuote, count_us_trading_days, fetch_live_quotes, is_timeflies_entry_window
 from options_lab.app.notifier import AlertNotifier
 from options_lab.core.data import load_or_fetch_yahoo_bars
 from options_lab.core.instruments import select_most_efficient_instrument
@@ -93,7 +97,7 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
     if inst_mode == "auto":
         return {
             "recommended_instrument": best["best_instrument"],
-            "recommended_qty": max(1, int(best["qty"])),
+            "recommended_qty": max(0, int(best["qty"])),
             "recommended_bp_usd": round(float(best["bp_usd"]), 2),
             "recommended_risk_usd": round(float(best["risk_usd"]), 2),
             "recommended_max_profit_usd": round(float(best["max_profit_usd"]), 2),
@@ -101,26 +105,27 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
         }
 
     if inst_mode == "jdb_original" and orig:
-        if orig.get("passes_5x_staged"):
+        if orig.get("passes_5x_staged") and int(orig.get("ladder_sets_for_cherry", 0)) >= 1:
             tot_risk = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
             staged_rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
             return {
                 "recommended_instrument": "jdb_original",
-                "recommended_qty": max(1, int(orig.get("cake_shares", 1))),
+                "recommended_qty": max(0, int(orig.get("cake_shares", 0))),
                 "recommended_bp_usd": round(float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2),
                 "recommended_risk_usd": tot_risk,
                 "staged_rr": staged_rr,
                 "recommended_max_profit_usd": round(tot_risk * staged_rr, 2) if staged_rr > 0 else 0.0,
                 **best_meta,
             }
-        lin_risk = round(float(orig.get("full_linear_risk_usd", default_1r_usd)), 2)
+        lin_shares = max(0, int(orig.get("full_linear_shares", 0)))
+        lin_risk = round(float(orig.get("full_linear_risk_usd", 0.0)), 2) if lin_shares > 0 else 0.0
         lin_rr = float(orig.get("linear_rr", 0.0) or 0.0)
         return {
             "recommended_instrument": "linear_shares",
-            "recommended_qty": max(1, int(orig.get("full_linear_shares", 1))),
-            "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", default_1r_usd)), 2),
+            "recommended_qty": lin_shares,
+            "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", 0.0)), 2) if lin_shares > 0 else 0.0,
             "recommended_risk_usd": lin_risk,
-            "recommended_max_profit_usd": round(lin_risk * lin_rr, 2) if lin_rr > 0 else 0.0,
+            "recommended_max_profit_usd": round(lin_risk * lin_rr, 2) if lin_rr > 0 and lin_risk > 0 else 0.0,
             **best_meta,
         }
 
@@ -228,7 +233,9 @@ def sync_armed_setups(
     tf_cap = float(prof.get("timeflies_capital", account if strategy_mode == "timeflies_only" else 0.0))
     tf_bp = float(prof.get("timeflies_bp", min(1000.0, tf_cap) if strategy_mode == "timeflies_only" else 0.0))
     jdb_risk = float(prof.get("jdb_risk", 0.02))
-    wl_path = Path(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json"))
+    raw_wl = Path(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json"))
+    repo_root = profiles_path.resolve().parent.parent
+    wl_path = raw_wl if raw_wl.is_absolute() else (repo_root / raw_wl)
 
     positions = load_positions(positions_path)
     valid_keys: set[str] = set()
@@ -379,7 +386,7 @@ def sync_armed_setups(
         )
 
     if strategy_mode == "barbell":
-        tf_map: dict[str, Any] = {}
+        tf_map = {}
         for sym in DEFAULT_CANDIDATES:
             try:
                 tb, tiv, tprof = load_symbol_and_vol_series(
@@ -746,18 +753,20 @@ def sync_armed_setups(
                 else "No MR data"
             )
 
-    pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
+    with db.transaction():
+        pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
+        now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        db.set_meta("active_profile", prof_name)
+        db.set_meta("last_slow_sync_at", now_iso)
+        db.set_meta("macro_summary_json", json.dumps(macro_summary))
+        db.set_meta("capital_summary_json", json.dumps(cap_summary))
+        db.set_meta("last_error", "")
+        db.prune_old_alerts(keep_latest=500)
     # Best-effort cache refresh of upcoming single-stock earnings dates for armed JDB stocks (24h TTL)
     if strategy_mode not in ("timeflies_only", "mean_reversion_only"):
         for sig in db.list_signals(prof_name):
             if sig["sleeve"] == "jdb":
                 get_cached_earnings_date(db, sig["symbol"], allow_network=True)
-    now_iso = dt.datetime.now().isoformat(timespec="seconds")
-    db.set_meta("active_profile", prof_name)
-    db.set_meta("last_slow_sync_at", now_iso)
-    db.set_meta("macro_summary_json", json.dumps(macro_summary))
-    db.set_meta("capital_summary_json", json.dumps(cap_summary))
-    db.set_meta("last_error", "")
 
     return {
         "profile": prof_name,
@@ -818,15 +827,23 @@ def evaluate_fast_tick(
     open_jdb_syms = set(pos_summary["jdb_open_symbols"])
     sat_cats = set(pos_summary["jdb_saturated_categories"])
     rem_jdb_risk = float(pos_summary["jdb_remaining_risk_usd"])
+    pending_jdb_risk = 0.0
     tf_open_cnt = int(pos_summary["tf_open_count"])
 
     closed_suffix = " (Market Closed — Last Session)" if market_closed_tag else ""
 
-    def _emit(severity: str, sig_key: str, sym: str, ev_type: str, title: str, msg: str) -> None:
+    def _emit(severity: str, sig_key: str, sym: str, ev_type: str, title: str, msg: str) -> bool:
+        """Record alert in DB and push via notifier. Returns True ONLY if actually delivered (M5)."""
         ev = db.add_alert(severity, sig_key, sym, ev_type, title + closed_suffix, msg)
         alerts_emitted.append(ev)
-        if notifier is not None and not market_closed_tag:
-            notifier.send(title, msg, severity=severity)
+        if market_closed_tag:
+            return False
+        if notifier is not None:
+            deliveries = notifier.send(title, msg, severity=severity)
+            ext_channels = {k: v for k, v in deliveries.items() if k in ("telegram", "discord")}
+            if ext_channels and not any(ext_channels.values()):
+                return False
+        return True
 
     # 1. Evaluate Armed / Approaching / Entry / Blocked signals
     for s in db.list_signals(profile_name):
@@ -857,9 +874,8 @@ def evaluate_fast_tick(
             rvol_20d = payload.get("rvol_20d_pct")
             live_vrp = (live_iv - float(rvol_20d)) if rvol_20d is not None else float(payload.get("vrp_pts", 0.0))
             if live_iv > max_iv:
-                new_state = "INVALIDATED"
+                new_state = "BLOCKED_IV_CAP"
             elif live_vrp < 0.0:
-                # Hard Guard: VRP < 0 (realized vol > implied vol) -> NEVER enter TimeFlies!
                 new_state = "BLOCKED_NEG_VRP"
             elif is_timeflies_entry_window(now_t):
                 new_state = "BLOCKED_OPEN" if tf_open_cnt >= 1 else "ENTRY_SIGNAL"
@@ -874,7 +890,14 @@ def evaluate_fast_tick(
             elif stop > 0 and lo <= stop:
                 new_state = "INVALIDATED"
             elif mr_status in ("ENTER_LONG", "ENTER_LONG_USE_SPREAD"):
-                new_state = "BLOCKED_HELD" if sym.upper() in mr_open_syms else "ENTRY_SIGNAL"
+                req_mr = float(payload.get("recommended_risk_usd", payload.get("risk_usd", 0.0)))
+                if sym.upper() in mr_open_syms:
+                    new_state = "BLOCKED_HELD"
+                elif req_mr > 0 and (rem_jdb_risk - pending_jdb_risk) < req_mr - 1e-6:
+                    new_state = "BLOCKED_RISK"
+                else:
+                    new_state = "ENTRY_SIGNAL"
+                    pending_jdb_risk += max(0.0, req_mr)
             elif mr_status == "APPROACHING":
                 new_state = "APPROACHING"
             else:
@@ -891,15 +914,13 @@ def evaluate_fast_tick(
             elif direction == "long" and stop > 0 and lo <= stop:
                 new_state = "INVALIDATED"
             elif tier == "TIER2" and s["setup_type"] == "C2_FIB50_SHORT":
-                if hi >= trig and px < stop:
+                if hi >= trig and px < stop and cur_rr >= min_rr:
                     new_state = "ENTRY_SIGNAL"
-                elif 0.0 <= dist_pct <= approach_threshold_pct:
+                elif 0.0 <= dist_pct <= approach_threshold_pct and cur_rr >= max(3.5, min_rr * 0.75):
                     new_state = "APPROACHING"
                 else:
                     new_state = "ARMED"
             elif tier == "TIER1":
-                # Bug #2 fix: enforce JDB's live >= 5.0x R/R gate before promoting Tier 1 to ENTRY_SIGNAL.
-                # Favorable entry (price better than trigger & still safely inside stop) always qualifies if R/R >= min_rr!
                 favorable_price = (direction == "short" and px >= trig and px < stop) or (
                     direction == "long" and px <= trig and px > stop
                 )
@@ -911,78 +932,79 @@ def evaluate_fast_tick(
                     new_state = "ARMED"
             else:
                 if status_tag == "NEAR_LOWER_BB_LONG":
-                    if lo <= trig <= px and cur_rr >= 3.0:
+                    if lo <= trig <= px and cur_rr >= min_rr:
                         new_state = "ENTRY_SIGNAL"
                     elif abs(dist_pct) <= approach_threshold_pct:
                         new_state = "APPROACHING"
                     else:
                         new_state = "ARMED"
                 elif status_tag == "NEAR_FLAT_UPPER_BB_SHORT":
-                    if hi >= trig > px and cur_rr >= 3.0:
+                    if hi >= trig > px and cur_rr >= min_rr:
                         new_state = "ENTRY_SIGNAL"
                     elif abs(dist_pct) <= approach_threshold_pct:
                         new_state = "APPROACHING"
                     else:
                         new_state = "ARMED"
                 elif status_tag == "APPROACHING_C1_LONG":
-                    if px >= trig:
+                    if px >= trig and cur_rr >= min_rr:
                         new_state = "ENTRY_SIGNAL"
-                    elif 0.0 <= dist_pct <= approach_threshold_pct:
+                    elif 0.0 <= dist_pct <= approach_threshold_pct and cur_rr >= max(3.5, min_rr * 0.75):
                         new_state = "APPROACHING"
                     else:
                         new_state = "ARMED"
-                elif direction == "short" and hi >= trig and px < stop:
+                elif direction == "short" and hi >= trig and px < stop and cur_rr >= min_rr:
                     new_state = "ENTRY_SIGNAL"
                 elif abs(dist_pct) <= approach_threshold_pct:
                     new_state = "APPROACHING"
+                else:
+                    new_state = "ARMED"
 
-            # Bug #6 fix: always flag already-held symbols as BLOCKED_HELD (unless invalidated),
-            # and downgrade ENTRY_SIGNAL if blocked by sector cap or remaining risk budget.
             if sym in open_jdb_syms and new_state != "INVALIDATED":
                 new_state = "BLOCKED_HELD"
             elif new_state == "ENTRY_SIGNAL":
                 req_risk = float(payload.get("recommended_risk_usd", payload.get("default_risk_usd", 0.0)))
                 if s["category"] in sat_cats:
                     new_state = "BLOCKED_SECTOR"
-                elif req_risk > 0 and rem_jdb_risk < req_risk - 1e-6:
+                elif req_risk > 0 and (rem_jdb_risk - pending_jdb_risk) < req_risk - 1e-6:
                     new_state = "BLOCKED_RISK"
+                elif req_risk > 0:
+                    pending_jdb_risk += req_risk
 
-        # Deduplicated notifications ONLY on new meaningful state transitions (never alert for BLOCKED_*)
         next_notified = notified
         if new_state == "ENTRY_SIGNAL" and notified != "ENTRY_SIGNAL":
             close_caveat = " [Confirm at W/M candle close]" if payload.get("requires_candle_close") else ""
             setup_lbl = str(s["setup_type"])
             dir_u = str(s["direction"]).upper()
             title_setup = setup_lbl if setup_lbl.upper().endswith(dir_u) else f"{setup_lbl} {dir_u}"
-            _emit(
+            if _emit(
                 "ACTION",
                 s["signal_key"],
                 sym,
                 "ENTRY_SIGNAL",
                 f"ENTRY SIGNAL: {sym} ({title_setup}){close_caveat}",
                 f"Live {px:.2f} (Trigger {trig:.2f}, SL {stop:.2f}, Target {target:.2f}) | {s['execution_summary']}",
-            )
-            next_notified = "ENTRY_SIGNAL"
+            ):
+                next_notified = "ENTRY_SIGNAL"
         elif new_state == "APPROACHING" and notified not in ("APPROACHING", "ENTRY_SIGNAL"):
-            _emit(
+            if _emit(
                 "WARN",
                 s["signal_key"],
                 sym,
                 "APPROACHING",
                 f"APPROACHING: {sym} within {abs(dist_pct):.2f}% of trigger {trig:.2f}",
                 f"Live {px:.2f} -> Trigger {trig:.2f} ({s['setup_type']}) | Prep ticket: {s['execution_summary']}",
-            )
-            next_notified = "APPROACHING"
+            ):
+                next_notified = "APPROACHING"
         elif new_state == "INVALIDATED" and notified != "INVALIDATED":
-            _emit(
+            if _emit(
                 "INFO",
                 s["signal_key"],
                 sym,
                 "INVALIDATED",
                 f"INVALIDATED: {sym} ({s['setup_type']})",
                 f"Live {px:.2f} (H:{hi:.2f}/L:{lo:.2f}) breached invalidation/cap ({stop:.2f}). Stand down.",
-            )
-            next_notified = "INVALIDATED"
+            ):
+                next_notified = "INVALIDATED"
 
         db.update_signal_live_state(s["signal_key"], px, hi, lo, dist_pct, new_state, notified_state=next_notified)
         updated += 1
@@ -997,65 +1019,60 @@ def evaluate_fast_tick(
         if pos.sleeve == "timeflies" and pos.exit_by_date and today_iso >= pos.exit_by_date:
             mkey = f"pos_alert:{pos.id}:EXIT_2DTE"
             if not db.get_meta(mkey):
-                _emit(
+                if _emit(
                     "ACTION",
                     pos.id,
                     pos.symbol,
                     "EXIT_2DTE",
                     f"TIMEFLIES 2-DTE HARD EXIT: {pos.symbol} ({pos.id})",
                     f"Exit date {pos.exit_by_date} reached — close all 5 legs before U.S. close to avoid gamma risk.",
-                )
-                db.set_meta(mkey, today_iso)
+                ):
+                    db.set_meta(mkey, today_iso)
 
         if q is None:
             continue
         if pos.sleeve == "mean_reversion":
-            # Sleeve 3 (Connors RSI(2)+IBS): monitor hard SL, PrevHi/SMA5 exit target, and 7-trading-day time exit
             if pos.stop_price is not None and q.day_low <= pos.stop_price:
                 mkey = f"pos_alert:{pos.id}:EXIT_SL"
                 if not db.get_meta(mkey):
-                    _emit(
+                    if _emit(
                         "ACTION",
                         pos.id,
                         pos.symbol,
                         "EXIT_SL",
                         f"MR STOP-LOSS HIT: {pos.symbol} ({pos.id})",
                         f"Live {q.price:.2f} breached -3×ATR hard stop {pos.stop_price:.2f}. Exit CME Micro immediately.",
-                    )
-                    db.set_meta(mkey, today_iso)
+                    ):
+                        db.set_meta(mkey, today_iso)
             if pos.target_price is not None and pos.target_price > 0 and q.day_high >= pos.target_price:
                 mkey = f"pos_alert:{pos.id}:TARGET_HIT"
                 if not db.get_meta(mkey):
-                    _emit(
+                    if _emit(
                         "ACTION",
                         pos.id,
                         pos.symbol,
                         "TARGET_HIT",
                         f"MR MEAN-REVERSION EXIT REACHED: {pos.symbol} ({pos.id})",
                         f"Live {q.price:.2f} reached Prev High / SMA5 exit ({pos.target_price:.2f}) — close at market close.",
-                    )
-                    db.set_meta(mkey, today_iso)
+                    ):
+                        db.set_meta(mkey, today_iso)
             try:
                 ed = dt.date.fromisoformat(pos.entry_date[:10])
-                tdays = sum(
-                    1
-                    for k in range(1, max(0, (now_t.date() - ed).days) + 1)
-                    if (ed + dt.timedelta(days=k)).weekday() < 5
-                )
+                tdays = count_us_trading_days(ed, now_t.date())
             except ValueError:
                 tdays = 0
             if tdays >= 7:
                 mkey = f"pos_alert:{pos.id}:EXIT_TIME"
                 if not db.get_meta(mkey):
-                    _emit(
+                    if _emit(
                         "ACTION",
                         pos.id,
                         pos.symbol,
                         "EXIT_TIME",
                         f"MR 7-DAY TIME EXIT: {pos.symbol} ({pos.id})",
-                        f"Held {tdays} trading days (>= 7d max hold) — close position at today's close.",
-                    )
-                    db.set_meta(mkey, today_iso)
+                        f"Held {tdays} NYSE trading days (>= 7d max hold) — close position at today's close.",
+                    ):
+                        db.set_meta(mkey, today_iso)
             continue
         if pos.sleeve == "jdb":
             if pos.stop_price is not None:
@@ -1065,15 +1082,15 @@ def evaluate_fast_tick(
                 if hit_sl:
                     mkey = f"pos_alert:{pos.id}:EXIT_SL"
                     if not db.get_meta(mkey):
-                        _emit(
+                        if _emit(
                             "ACTION",
                             pos.id,
                             pos.symbol,
                             "EXIT_SL",
                             f"STOP-LOSS HIT: {pos.symbol} ({pos.id})",
                             f"Live {q.price:.2f} breached hard stop {pos.stop_price:.2f}. Confirm exit immediately.",
-                        )
-                        db.set_meta(mkey, today_iso)
+                        ):
+                            db.set_meta(mkey, today_iso)
             if pos.k1_price is not None and pos.k1_price > 0:
                 hit_k1 = (pos.direction == "long" and q.day_high >= pos.k1_price) or (
                     pos.direction == "short" and q.day_low <= pos.k1_price
@@ -1081,15 +1098,15 @@ def evaluate_fast_tick(
                 if hit_k1:
                     mkey = f"pos_alert:{pos.id}:HANDOFF_K1"
                     if not db.get_meta(mkey):
-                        _emit(
+                        if _emit(
                             "ACTION",
                             pos.id,
                             pos.symbol,
                             "HANDOFF_K1",
                             f"K1 CAKE HAND-OFF REACHED: {pos.symbol} ({pos.id})",
                             f"Live {q.price:.2f} reached K1 ({pos.k1_price:.2f}) — take Cake profit and let Cherry options run!",
-                        )
-                        db.set_meta(mkey, today_iso)
+                        ):
+                            db.set_meta(mkey, today_iso)
             if pos.target_price is not None and pos.target_price > 0:
                 hit_t = (pos.direction == "long" and q.day_high >= pos.target_price) or (
                     pos.direction == "short" and q.day_low <= pos.target_price
@@ -1097,16 +1114,15 @@ def evaluate_fast_tick(
                 if hit_t:
                     mkey = f"pos_alert:{pos.id}:TARGET_HIT"
                     if not db.get_meta(mkey):
-                        _emit(
+                        if _emit(
                             "ACTION",
                             pos.id,
                             pos.symbol,
                             "TARGET_HIT",
                             f"PRIMARY TARGET HIT: {pos.symbol} ({pos.id})",
                             f"Live {q.price:.2f} reached target {pos.target_price:.2f} — harvest profits (keep K3 runner if applicable).",
-                        )
-                        db.set_meta(mkey, today_iso)
-            # Quick Take-Profit 50% rule: >50% time to expiration left AND >= +50% on BP -> suggest close
+                        ):
+                            db.set_meta(mkey, today_iso)
             mk_live = _estimate_open_unrealized(pos, q, today=now_t.date())
             qtp = _evaluate_quick_tp_50(
                 pos, mk_live.get("unrealized_pnl_usd"), mk_live.get("unrealized_bp_pct"), today=now_t.date()
@@ -1114,15 +1130,16 @@ def evaluate_fast_tick(
             if qtp.get("triggered"):
                 mkey = f"pos_alert:{pos.id}:QUICK_TP_50"
                 if not db.get_meta(mkey):
-                    _emit(
+                    est_tag = " [Est. @ 30% IV — verify live broker quote]" if mk_live.get("is_estimate") else ""
+                    if _emit(
                         "ACTION",
                         pos.id,
                         pos.symbol,
                         "QUICK_TP_50",
                         f"SUGGEST CLOSE — QUICK 50% TP: {pos.symbol} ({pos.id})",
-                        qtp["note"],
-                    )
-                    db.set_meta(mkey, today_iso)
+                        f"{qtp['note']}{est_tag}",
+                    ):
+                        db.set_meta(mkey, today_iso)
 
     poll_iso = dt.datetime.now().isoformat(timespec="seconds")
     db.set_meta("last_fast_poll_at", poll_iso)
@@ -1194,10 +1211,19 @@ def build_dashboard_snapshot(
     macro_path = macro_events_path or (profiles_path.parent / "macro_events.json")
     upcoming_macro = get_upcoming_macro_events(window_days=8, macro_path=macro_path)
     for s in signals:
-        edate = get_cached_earnings_date(db, s["symbol"], allow_network=False) if s["sleeve"] == "jdb" else None
-        s["event_risk"] = evaluate_signal_event_risk(
-            s["symbol"], s["sleeve"], earnings_date=edate, upcoming_macro=upcoming_macro
-        )
+        if s["sleeve"] == "jdb":
+            est = get_cached_earnings_status(db, s["symbol"], allow_network=False)
+            s["event_risk"] = evaluate_signal_event_risk(
+                s["symbol"],
+                s["sleeve"],
+                earnings_date=est.get("date"),
+                earnings_status=est.get("status"),
+                upcoming_macro=upcoming_macro,
+            )
+        else:
+            s["event_risk"] = evaluate_signal_event_risk(
+                s["symbol"], s["sleeve"], earnings_date=None, upcoming_macro=upcoming_macro
+            )
 
     positions = load_positions(positions_path)
     pos_summary = summarize_open_positions(

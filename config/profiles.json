@@ -27,8 +27,8 @@
       "enable_mean_reversion": true,
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
-      "md_out": "reports/barbell_live_action_plan.md",
-      "json_out": "out/barbell_live_action_plan.json"
+      "md_out": "reports/barbell_rut_live_action_plan.md",
+      "json_out": "out/barbell_rut_live_action_plan.json"
     },
     "small_20k_original": {
       "strategy_mode": "barbell",
@@ -38,10 +38,11 @@
       "timeflies_bp": 1000.0,
       "jdb_risk": 0.03,
       "jdb_instrument": "jdb_original",
+      "enable_mean_reversion": false,
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
-      "md_out": "reports/barbell_live_action_plan.md",
-      "json_out": "out/barbell_live_action_plan.json"
+      "md_out": "reports/barbell_original_live_action_plan.md",
+      "json_out": "out/barbell_original_live_action_plan.json"
     },
     "jdb_original_100k": {
       "strategy_mode": "jdb_only",
@@ -51,6 +52,7 @@
       "timeflies_bp": 0.0,
       "jdb_risk": 0.01,
       "jdb_instrument": "jdb_original",
+      "enable_mean_reversion": false,
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
       "md_out": "reports/jdb_original_live_action_plan.md",
@@ -64,10 +66,11 @@
       "timeflies_bp": 0.0,
       "jdb_risk": 0.015,
       "jdb_instrument": "jdb_original",
+      "enable_mean_reversion": false,
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
-      "md_out": "reports/jdb_original_live_action_plan.md",
-      "json_out": "out/jdb_original_live_action_plan.json"
+      "md_out": "reports/jdb_original_200k_live_action_plan.md",
+      "json_out": "out/jdb_original_200k_live_action_plan.json"
     },
     "jdb_mes_200k": {
       "strategy_mode": "jdb_only",
@@ -77,6 +80,7 @@
       "timeflies_bp": 0.0,
       "jdb_risk": 0.02,
       "jdb_instrument": "mes",
+      "enable_mean_reversion": false,
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
       "md_out": "reports/jdb_live_action_plan.md",

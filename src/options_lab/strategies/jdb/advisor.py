@@ -33,18 +33,16 @@ from typing import Any, Literal, Optional
 
 from options_lab.core.data import Bar
 from options_lab.core.instruments import (
-    CME_FUTURES_SPECS,
+    InstrumentMode,
     build_futures_proposal,
     build_jdb_original_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
 )
-from options_lab.core.pricing import black_scholes_price, round_exchange_strike as _round_strike
 from options_lab.strategies.jdb.backtest import (
     Component2State,
     JDBBacktester,
     StrategyConfig,
-    detect_dominant_ma,
     measure_ma_streak,
 )
 from options_lab.strategies.jdb.portfolio import (
@@ -69,7 +67,7 @@ class AdvisorConfig:
     max_entry_drift_pct: float = 0.08     # Warn/demote if price already moved >8% past trigger toward target
     opt_spread_stress: float = 0.15       # Validated realistic half-spread for stressed CC metrics
     iv_mult_stress: float = 1.15          # Validated realistic put-skew IV multiplier
-    instrument_mode: Literal["options", "mes", "both", "jdb_original"] = "both"  # options, mes, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 OTM Ladder)
+    instrument_mode: InstrumentMode = "both"  # auto, options, mes, emini, both, or jdb_original
     eu_options_only: bool = True          # European trader mode: no stock shorting; auto-False when instrument_mode=="jdb_original"
     spread_maturity_years: float = 0.5    # Default 6-month (180 DTE) vertical option spread maturity
     original_option_maturity_years: float = 1.0  # Default 12-month (365 DTE) OTM option ladder for jdb_original mode

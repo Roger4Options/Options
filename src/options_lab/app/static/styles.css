@@ -699,6 +699,11 @@
       color: #fbbf24;
       border: 1px solid var(--amber-border);
     }
+    .q-pill.risk {
+      background: var(--red-bg);
+      color: #f87171;
+      border: 1px solid var(--red-border);
+    }
     .q-sym {
       font-size: 14.5px;
       font-weight: 800;
@@ -1113,7 +1118,7 @@
       transition: opacity 0.14s;
     }
     .alert-item.ACTION { border-left-color: var(--green); background: rgba(34, 197, 94, 0.05); }
-    .alert-item.WARN { border-left-color: var(--amber); background: rgba(245, 158, 11, 0.05); }
+    .alert-item.WARN, .alert-item.WARNING { border-left-color: var(--amber); background: rgba(245, 158, 11, 0.05); }
     .alert-item.ack { opacity: 0.54; }
     .alert-head {
       display: flex;
@@ -1552,4 +1557,66 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+    }
+
+    /* ── Accessibility, Focus Indicators, Toasts & Offline Banner ────────── */
+    h1.brand-title {
+      margin: 0;
+    }
+    .ticket-line {
+      padding: 2px 0;
+    }
+    .modal.modal-sm {
+      width: min(420px, 95vw);
+    }
+    :is(button, a, input, select, textarea, .q-row, .tip-icon, [tabindex]):focus-visible {
+      outline: 2px solid #93c5fd;
+      outline-offset: 2px;
+    }
+    .offline-banner {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      color: var(--amber);
+      border-radius: 8px;
+      padding: 9px 14px;
+      margin-bottom: 14px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .toast-host {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: min(380px, 92vw);
+      pointer-events: none;
+    }
+    .toast-item {
+      pointer-events: auto;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--muted);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: var(--shadow-md);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .toast-item.toast-success { border-left-color: var(--green); }
+    .toast-item.toast-error { border-left-color: var(--red); color: #fecaca; }
+    .toast-item.toast-warn { border-left-color: var(--amber); color: #fde68a; }
+    .toast-item.toast-out { opacity: 0; transform: translateY(6px); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
     }

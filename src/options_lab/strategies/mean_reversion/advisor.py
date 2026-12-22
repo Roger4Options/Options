@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
 from options_lab.core.instruments import CME_FUTURES_SPECS
-from options_lab.strategies.jdb.backtest import compute_rsi
+from options_lab.core.indicators import compute_rsi
 from options_lab.strategies.mean_reversion.backtest import (
     DEFAULT_MR_SYMBOLS,
     RSI2IBSConfig,
@@ -118,14 +118,15 @@ def run_rsi2_ibs_scanner(
     bt_daily: list[dict[str, Any]] = []
 
     for sym, daily_bars in bars_by_symbol.items():
-        if len(daily_bars) < 210:
+        d_bars = resample_bars(daily_bars, "D", drop_incomplete=True)
+        if len(d_bars) < 210:
             continue
-        daily_rows.append(evaluate_ticker_snapshot(sym, daily_bars, cfg, timeframe="D"))
+        daily_rows.append(evaluate_ticker_snapshot(sym, d_bars, cfg, timeframe="D"))
         w_bars = resample_bars(daily_bars, "W", drop_incomplete=True)
         if len(w_bars) >= 55:
             weekly_rows.append(evaluate_ticker_snapshot(sym, w_bars, cfg, timeframe="W"))
         if include_backtest:
-            bt_daily.append(run_rsi2_ibs_backtest(sym, daily_bars, cfg, timeframe="D"))
+            bt_daily.append(run_rsi2_ibs_backtest(sym, d_bars, cfg, timeframe="D"))
 
     prio = {"ENTER_LONG": 0, "ENTER_LONG_USE_SPREAD": 1, "APPROACHING": 2, "NEUTRAL": 3, "STAND_DOWN_BEAR": 4}
     daily_rows.sort(key=lambda r: (prio.get(r["status"], 9), r["rsi2"]))

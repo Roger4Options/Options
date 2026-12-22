@@ -1,168 +1,66 @@
-  let appState = null;
-  let lastStateSig = "";
-  let activeFilter = "ALL";
-  let radarQuery = "";
-  let lastSeenAlertId = 0;
-  let fillSignalKey = null;
-  let vizSignalKey = null;
-  let vizChartContext = null;
-  let selectedActionKey = null;
-  let currentActionQueue = [];
-  let lastArmedCount = 0;
+import {
+  GLOSSARY_TIPS,
+  badgeClass,
+  cleanCopy,
+  esc,
+  fmtUsd,
+  formatTicketHtml,
+  humanCategory,
+  humanInstMode,
+  humanInstrument,
+  humanSetup,
+  humanState,
+  humanTf,
+  humanTier,
+  isBlockedSignal,
+  shortTf,
+  tip,
+} from "./js/formatters.js";
+import { api, createLatestGuard } from "./js/api.js";
+import {
+  closeDialog,
+  handleDialogFocusTrap,
+  openDialog,
+  setOfflineBanner,
+  showToast,
+} from "./js/a11y.js";
 
-  const TAB_STORAGE_KEY = "options_lab_active_tab";
-  const EXPLORE_SUB_KEY = "options_lab_explore_sub";
-  const VALID_TABS = ["today", "portfolio", "explore"];
-  let activeExploreSub = (function () {
-    try {
-      const saved = sessionStorage.getItem(EXPLORE_SUB_KEY);
-      if (saved === "radar" || saved === "discovery" || saved === "jdbfeed") return saved;
-    } catch (_) {}
-    return "radar";
-  })();
-  let activeTab = (function () {
-    try {
-      const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
-      if (VALID_TABS.includes(saved)) return saved;
-      if (saved === "action" || saved === "feed") return "today";
-      if (saved === "positions") return "portfolio";
-      if (saved === "radar") { activeExploreSub = "radar"; return "explore"; }
-      if (saved === "discovery") { activeExploreSub = "discovery"; return "explore"; }
-    } catch (_) {}
-    return "today";
-  })();
+let appState = null;
+let lastStateSig = "";
+let activeFilter = "ALL";
+let radarQuery = "";
+let lastSeenAlertId = 0;
+let fillSignalKey = null;
+let closePosIdPending = null;
+let vizSignalKey = null;
+let vizChartContext = null;
+let selectedActionKey = null;
+let currentActionQueue = [];
+let lastArmedCount = 0;
+const refreshGuard = createLatestGuard();
+const chartGuard = createLatestGuard();
 
-  const GLOSSARY_TIPS = {
-    vrp: "Volatility Risk Premium (IV minus Realized Vol). Positive = options are priced richer than actual movement (good for sellers). Below 0 = hard stand-down.",
-    bp: "Buying Power: cash or margin locked by your broker while the trade is open. Return % is measured on this deployed capital.",
-    r1: "1R (Risk Unit): the exact dollar loss if your hard stop-loss is hit (1%–3% of JDB capital). Profits are measured in multiples of 1R.",
-    k1: "K1 Milestone: first profit checkpoint. For JDB Cake+Cherry, close linear shares at K1 and let the option ladder ride.",
-    dte: "Days to Expiration: calendar days left until option expiry. TimeFlies exits unconditionally at 2 DTE.",
-    ibs: "Internal Bar Strength = (Close - Low) / (High - Low). Below 0.25 means price closed near the bottom of the day's range.",
-    rsi2: "2-day Relative Strength Index (0–100). Below 10 inside an uptrend signals sharp short-term washout; above 70 signals bounce completion.",
-    beta: "Net Beta Risk: total open Long risk minus total open Short risk across your portfolio.",
-    corr: "Correlated Equity Cap (6%): max combined risk in the same direction across correlated stocks/indices.",
-    pf: "Profit Factor = gross winning dollars divided by gross losing dollars. Above 1.5 is strong; above 2.0 is excellent.",
-    secular: "Secular = multi-year structural trend (3–10+ years), like Rolls-Royce or Rheinmetall, rather than a short bounce.",
-    golden_pocket: "50%–61.8% Fibonacci bounce zone after a trend breakdown. Hard stop sits just above at 69.44%.",
-    quick_tp: "Quick 50% TP Rule: if unrealized profit reaches +50% of Buying Power with more than half of DTE remaining, consider taking profits early.",
-    live_rr: "Reward-to-Risk ratio recalculated from the current live price. JDB requires at least 5.0x at entry.",
-    breadth: "Percentage of watchlist stocks currently trading above their Weekly 20-EMA trend line.",
-  };
-  const tip = (key, align = "") => {
-    const text = GLOSSARY_TIPS[key];
-    if (!text) return "";
-    const cls = align ? " " + align.split(/\s+/).filter(Boolean).map(c => c.startsWith("tip-") ? c : `tip-${c}`).join(" ") : "";
-    return `<span class="tip-icon${cls}" tabindex="0" data-tip="${esc(text)}" aria-label="${esc(text)}">?</span>`;
-  };
-  const humanCategory = (cat) => String(cat || "General").replace(/_/g, " ");
-  const humanInstMode = (m) => ({
-    both: "Spreads & Futures",
-    auto: "Auto Best Vehicle",
-    options: "EU Option Spreads",
-    mes: "CME Micros",
-    emini: "CME E-Minis",
-    jdb_original: "JDB Cake+Cherry",
-  }[String(m || "").toLowerCase()] || String(m || "").toUpperCase());
-  const isBlockedSignal = (s) => {
-    if (!s) return false;
-    const st = String(s.state || "");
-    const pl = s.payload || {};
-    if (st.startsWith("BLOCKED_") || st === "INVALIDATED") return true;
-    if (s.sleeve === "timeflies" && pl.vrp_pts != null && Number(pl.vrp_pts) < 0) return true;
-    return false;
-  };
-  const cleanCopy = (txt) => String(txt || "")
-    .replace(/\(\(max loss ([^)]+)\)\)/gi, "(max loss $1)")
-    .replace(/\b1x contracts\b/gi, "1 contract")
-    .replace(/\bAPPROACHING_C1_LONG:\s*/g, "Approaching Trend Breakout: ")
-    .replace(/\bAPPROACHING_C1_SHORT:\s*/g, "Approaching Trend Breakdown: ")
-    .replace(/\bNEAR_FLAT_UPPER_BB_SHORT:\s*/g, "Near Upper Band Rejection: ")
-    .replace(/\bNEAR_FLAT_LOWER_BB_LONG:\s*/g, "Near Lower Band Pullback: ")
-    .replace(/\bNEAR_RR_ARMED_C2:\s*/g, "Near 50% Fib Retracement: ")
-    .replace(/\bpointed_roof_blowoff\b/g, "blow-off peak")
-    .replace(/\bSTAND_DOWN_NEG_VRP\b/g, "Stand Down (Negative VRP)");
-
-  const fmtUsd = (n) => {
-    const v = Number(n || 0);
-    const absStr = Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
-    return v < 0 ? `-$${absStr}` : `$${absStr}`;
-  };
-  const humanTf = (tf) => {
-    const s = shortTf(tf);
-    return s === "M" ? "Monthly" : (s === "W" ? "Weekly" : (s === "D" ? "Daily" : s));
-  };
-  const humanTier = (t) => ({
-    TIER1: "Confirmed (Tier 1)",
-    TIER2: "50% Fib Trap",
-    POSSIBLE: "Developing",
-    TIMEFLIES: "Weekly Income",
-    MR_DAILY: "2-Day Dip",
-  }[t] || t);
-  const humanSetup = (code) => ({
-    C1_MA_BREAK_LONG: "Trend MA Breakout",
-    C1_MA_BREAK_SHORT: "Trend MA Breakdown",
-    C2_FIB50_SHORT: "50% Fib Bounce Short",
-    C3_BB_BULL_LONG: "Lower Band Pullback",
-    C3_BB_BEAR_SHORT: "Upper Band Rejection",
-    C3_C4_TOP_SHORT: "Upper Band + RSI Divergence",
-    C4_RSI_DIV_SHORT: "Momentum Divergence",
-    TIMEFLIES_5LEG: "Weekly Income Tent",
-    RSI2_IBS_LONG: "2-Day Dip Buy (RSI2+IBS)",
-    SECULAR_BREAKOUT_LONG: "Multi-Year Breakout",
-    SECULAR_PULLBACK_LONG: "Leader Pullback",
-    TURNAROUND_RECLAIM_LONG: "Turnaround Reclaim",
-    PARABOLIC_EXTENDED_WATCH: "Too Extended — Wait",
-    MONITOR: "Monitor Only",
-  }[code] || String(code || "").replace(/_/g, " "));
-  const humanState = (st, s = null) => {
-    const pl = (s && s.payload) || {};
-    if (s && s.sleeve === "timeflies") {
-      if (st === "BLOCKED_NEG_VRP" || (pl.vrp_pts != null && Number(pl.vrp_pts) < 0)) return "Stand Down · Negative VRP";
-      if (st === "INVALIDATED") return "Stand Down · High IV";
-    }
-    if (s && s.sleeve === "mean_reversion" && st === "INVALIDATED" && pl.above_trend === false) {
-      return "Stand Down · Bear Trend";
-    }
-    return ({
-      ENTRY_SIGNAL: "Ready to Enter",
-      APPROACHING: "Near Trigger",
-      ARMED: "Watching",
-      INVALIDATED: "Cancelled",
-      FILLED: "Open / Filled",
-      DISMISSED: "Dismissed",
-      BLOCKED_HELD: "Blocked · Held",
-      BLOCKED_SECTOR: "Blocked · Sector Full",
-      BLOCKED_RISK: "Blocked · Risk Full",
-      BLOCKED_OPEN: "Blocked · Cycle Open",
-      BLOCKED_NEG_VRP: "Stand Down · Negative VRP",
-    }[st] || st);
-  };
-  const humanInstrument = (inst) => ({
-    option_spread: "EU Option Spread",
-    cme_micro_future: "CME Micro",
-    cme_emini_future: "CME E-Mini",
-    option_5leg: "TimeFlies 5-Leg",
-    linear_shares: "Linear Shares",
-    jdb_original: "JDB Cake+Cherry",
-  }[inst] || inst);
-  const esc = (v) => String(v ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-  const formatTicketHtml = (raw) => {
-    const parts = String(raw || "—").split(/\s*\|\|\s*|\s+\|\s+/).filter(Boolean);
-    if (parts.length <= 1) return esc(parts[0] || "—");
-    return parts.map(p => `<div style="padding:2px 0;">${esc(p)}</div>`).join("");
-  };
-  const badgeClass = (st) => ({
-    ENTRY_SIGNAL: "b-entry", APPROACHING: "b-approach", ARMED: "b-armed",
-    INVALIDATED: "b-invalid", FILLED: "b-filled", DISMISSED: "b-invalid",
-    BLOCKED_HELD: "b-approach", BLOCKED_SECTOR: "b-approach", BLOCKED_RISK: "b-invalid",
-    BLOCKED_OPEN: "b-approach", BLOCKED_NEG_VRP: "b-invalid"
-  }[st] || "b-armed");
+const TAB_STORAGE_KEY = "options_lab_active_tab";
+const EXPLORE_SUB_KEY = "options_lab_explore_sub";
+const VALID_TABS = ["today", "portfolio", "explore"];
+let activeExploreSub = (function () {
+  try {
+    const saved = sessionStorage.getItem(EXPLORE_SUB_KEY);
+    if (saved === "radar" || saved === "discovery" || saved === "jdbfeed") return saved;
+  } catch (_) {}
+  return "radar";
+})();
+let activeTab = (function () {
+  try {
+    const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
+    if (VALID_TABS.includes(saved)) return saved;
+    if (saved === "action" || saved === "feed") return "today";
+    if (saved === "positions") return "portfolio";
+    if (saved === "radar") { activeExploreSub = "radar"; return "explore"; }
+    if (saved === "discovery") { activeExploreSub = "discovery"; return "explore"; }
+  } catch (_) {}
+  return "today";
+})();
 
   function switchExploreSub(sub) {
     activeExploreSub = (sub === "discovery" || sub === "jdbfeed") ? sub : "radar";
@@ -207,18 +105,10 @@
   }
 
   function openBellDrawer() {
-    const bd = document.getElementById("bellDrawerBackdrop");
-    if (bd) {
-      bd.classList.add("open");
-      bd.setAttribute("aria-hidden", "false");
-    }
+    openDialog(document.getElementById("bellDrawerBackdrop"));
   }
   function closeBellDrawer() {
-    const bd = document.getElementById("bellDrawerBackdrop");
-    if (bd) {
-      bd.classList.remove("open");
-      bd.setAttribute("aria-hidden", "true");
-    }
+    closeDialog(document.getElementById("bellDrawerBackdrop"));
   }
 
   // Restore saved tab & explore sub-view immediately on load
@@ -227,6 +117,18 @@
   document.getElementById("workspaceTabs").addEventListener("click", (e) => {
     const btn = e.target.closest(".ws-tab");
     if (btn && btn.dataset.tab) switchTab(btn.dataset.tab);
+  });
+  document.getElementById("workspaceTabs").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const tabs = [...document.querySelectorAll("#workspaceTabs .ws-tab")];
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    const next = tabs[(idx + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    if (next) {
+      next.focus();
+      switchTab(next.dataset.tab);
+    }
   });
   document.getElementById("exploreModeSwitch").addEventListener("click", (e) => {
     const btn = e.target.closest(".seg-btn");
@@ -240,10 +142,11 @@
 
   // Modal & drawer keyboard / backdrop UX
   function closeAllModals() {
-    document.querySelectorAll(".modal-backdrop.open").forEach(m => m.classList.remove("open"));
+    document.querySelectorAll(".modal-backdrop.open").forEach(m => closeDialog(m));
     closeBellDrawer();
   }
   document.addEventListener("keydown", (e) => {
+    handleDialogFocusTrap(e);
     if (e.key === "Escape") {
       closeAllModals();
       return;
@@ -265,22 +168,13 @@
   });
   document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
     backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) backdrop.classList.remove("open");
+      if (e.target === backdrop) closeDialog(backdrop);
     });
   });
 
   // Sync initial Notification button label
   if ("Notification" in window && Notification.permission === "granted") {
     document.getElementById("btnNotif").textContent = "Browser Alerts ON";
-  }
-
-  async function api(url, method = "GET", body = null) {
-    const opts = { method, headers: { "Content-Type": "application/json", "X-OptionsLab-Client": "1" } };
-    if (body) opts.body = JSON.stringify(body);
-    const res = await fetch(url, opts);
-    const data = await res.json();
-    if (!res.ok || data.ok === false) throw new Error(data.error || "Request failed");
-    return data;
   }
 
   function renderCardMiniViz(s) {
@@ -346,19 +240,10 @@
         </svg>`;
     }
     return `
-      <div class="mini-viz-box" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')" title="Click to open full candlestick / payoff visualizer">
+      <div class="mini-viz-box" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}" role="button" tabindex="0" title="Click to open full candlestick / payoff visualizer">
         ${simHeader}
         ${svg}
       </div>`;
-  }
-
-  function shortTf(tf) {
-    const raw = String(tf || "").trim();
-    const low = raw.toLowerCase();
-    if (low === "monthly" || low === "1mo" || low === "mo") return "M";
-    if (low === "weekly" || low === "1wk" || low === "wk") return "W";
-    if (low === "daily" || low === "1d") return "D";
-    return raw.toUpperCase() || "—";
   }
 
   function shortVehicleFlag(label) {
@@ -391,20 +276,15 @@
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = "Copied \u2713";
+        setTimeout(() => { btn.textContent = orig; }, 1400);
       } else {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
+        showToast("Clipboard API unavailable in this browser context — copy from ticket text manually.", "warn");
       }
-      const orig = btn.textContent;
-      btn.textContent = "Copied \u2713";
-      setTimeout(() => { btn.textContent = orig; }, 1400);
-    } catch (_) {}
+    } catch (_) {
+      showToast("Could not copy to clipboard — copy from ticket text manually.", "warn");
+    }
   }
 
   function renderActionDesk(queue, armedCount, scrollSelected = false) {
@@ -425,9 +305,9 @@
         <div class="empty-state">
           <div style="font-size:14.5px;font-weight:700;color:var(--text);margin-bottom:5px;">All quiet today — nothing needs an order right now</div>
           <div>Live watcher is monitoring <b>${lastArmedCount}</b> setups automatically.
-            <a href="#" onclick="event.preventDefault();switchTab('explore','radar');" style="color:var(--text);text-decoration:underline;font-weight:600;margin-left:4px;">Browse Watchlist &rarr;</a>
+            <a href="#" data-action="switch-tab" data-tab="explore" data-sub="radar" style="color:var(--text);text-decoration:underline;font-weight:600;margin-left:4px;">Browse Watchlist &rarr;</a>
             <span class="muted" style="margin:0 6px;">&middot;</span>
-            <a href="#" onclick="event.preventDefault();switchTab('explore','discovery');" style="color:var(--text);text-decoration:underline;font-weight:600;">Explore Global Stocks &rarr;</a>
+            <a href="#" data-action="switch-tab" data-tab="explore" data-sub="discovery" style="color:var(--text);text-decoration:underline;font-weight:600;">Explore Global Stocks &rarr;</a>
           </div>
         </div>`;
       return;
@@ -488,16 +368,14 @@
       return `
         <div class="q-row ${isEntry ? 'entry' : 'approaching'} ${isSel ? 'selected' : ''}"
              role="option" tabindex="0" aria-selected="${isSel ? 'true' : 'false'}"
-             data-key="${encKey}"
-             onclick="selectActionSignal('${encKey}')"
-             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectActionSignal('${encKey}');}">
+             data-action="select-signal" data-key="${encKey}">
           <div class="q-left">
             <div class="q-top">
-              <span class="q-pill ${pillCls}">${pillTxt}</span>
-              <span class="q-sym">${s.symbol}</span>
+              <span class="q-pill ${pillCls}">${esc(pillTxt)}</span>
+              <span class="q-sym">${esc(s.symbol)}</span>
               ${flags.length ? `<span class="q-flags">${flags.join("")}</span>` : ''}
             </div>
-            <div class="q-meta">${shortTf(s.timeframe)} &middot; ${(s.direction || '').toUpperCase()} &middot; ${humanSetup(s.setup_type)}</div>
+            <div class="q-meta">${esc(shortTf(s.timeframe))} &middot; ${esc((s.direction || '').toUpperCase())} &middot; ${esc(humanSetup(s.setup_type))}</div>
           </div>
           <div class="q-right mono">
             <div class="q-price-line">${s.last_price}<span class="q-dist" style="color:${distCol};">${distTxt}</span></div>
@@ -553,9 +431,9 @@
     inspEl.innerHTML = `
       <div class="insp-head">
         <div class="insp-id">
-          <span class="sym">${s.symbol}</span>
-          <span class="badge b-neutral">${humanTier(s.tier)}</span>
-          <span class="badge b-neutral">${humanTf(s.timeframe)} &middot; ${humanSetup(s.setup_type)} &middot; ${(s.direction || '').toUpperCase()}</span>
+          <span class="sym">${esc(s.symbol)}</span>
+          <span class="badge b-neutral">${esc(humanTier(s.tier))}</span>
+          <span class="badge b-neutral">${esc(humanTf(s.timeframe))} &middot; ${esc(humanSetup(s.setup_type))} &middot; ${esc((s.direction || '').toUpperCase())}</span>
           ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>` : ''}
           ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>` : ''}
         </div>
@@ -608,16 +486,16 @@
       <div class="ticket-block">
         <div class="ticket-head">
           <span class="ticket-label">Order Ticket</span>
-          <button class="ghost sm" onclick="copyInspectorTicket(this)" title="Copy order ticket to clipboard">Copy</button>
+          <button type="button" class="ghost sm" data-action="copy-ticket" title="Copy order ticket to clipboard">Copy</button>
         </div>
         <div class="ticket">${formatTicketHtml(cleanCopy(s.execution_summary))}</div>
         ${s.wait_note ? `<div class="card-wait">${esc(cleanCopy(s.wait_note))}</div>` : ''}
       </div>
 
       <div class="insp-actions">
-        <button class="primary sm" onclick="openVizModal('${encKey}')">Chart &amp; Quote Audit</button>
-        <button class="${fillBtnCls}" title="${esc(fillBtnTip)}" onclick="openFillModal('${encKey}')">${fillBtnLbl}</button>
-        <button class="danger sm" onclick="dismissSig('${encKey}')">Dismiss</button>
+        <button type="button" class="primary sm" data-action="open-viz" data-key="${encKey}">Chart &amp; Quote Audit</button>
+        <button type="button" class="${fillBtnCls}" title="${esc(fillBtnTip)}" data-action="open-fill" data-key="${encKey}">${fillBtnLbl}</button>
+        <button type="button" class="danger sm" data-action="dismiss-sig" data-key="${encKey}">Dismiss</button>
       </div>
     `;
   }
@@ -665,23 +543,23 @@
       const blockedRow = isBlockedSignal(s);
       const fillAction = s.state !== "FILLED"
         ? (blockedRow
-          ? `<button class="warn-override sm" title="Blocked by risk/VRP guard — click only to override intentionally" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Override</button>`
-          : `<button class="success sm" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Fill</button>`)
+          ? `<button type="button" class="warn-override sm" title="Blocked by risk/VRP guard — click only to override intentionally" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Override</button>`
+          : `<button type="button" class="success sm" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Fill</button>`)
         : "";
       return `
       <tr>
         <td><span class="badge ${badgeClass(s.state)}">${esc(radarStateTxt)}</span></td>
         <td>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-            <strong style="font-size:13.5px;color:#fff;">${s.symbol}</strong>
+            <strong style="font-size:13.5px;color:#fff;">${esc(s.symbol)}</strong>
             ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>` : ''}
             ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>` : ''}
           </div>
           <div class="muted">${esc(humanCategory(s.category))}</div>
         </td>
         <td>
-          <div><b>${esc(humanSetup(s.setup_type))}</b> <span class="muted">(${humanTf(s.timeframe)})</span></div>
-          <div class="muted">${esc(humanTier(s.tier))} · ${s.direction.toUpperCase()}</div>
+          <div><b>${esc(humanSetup(s.setup_type))}</b> <span class="muted">(${esc(humanTf(s.timeframe))})</span></div>
+          <div class="muted">${esc(humanTier(s.tier))} · ${esc(s.direction.toUpperCase())}</div>
         </td>
         <td class="mono right nowrap"><b>${s.last_price}</b></td>
         <td class="mono right nowrap">${trigCell}</td>
@@ -692,11 +570,11 @@
           <div class="muted" style="font-family:inherit;margin-top:2px;">${esc(cleanCopy(s.wait_note))}</div>
         </td>
         <td class="right" style="white-space:nowrap;">
-          <button class="primary sm" style="margin-right:4px;" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Chart</button>
+          <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}">Chart</button>
           ${fillAction}
         </td>
       </tr>`;
-    }).join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:28px;">No signals match this filter${q ? ` and search "${radarQuery}"` : ""}.</td></tr>`;
+    }).join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:28px;">No signals match this filter${q ? ` and search "${esc(radarQuery)}"` : ""}.</td></tr>`;
   }
 
   function renderAll(state, force = false) {
@@ -741,7 +619,7 @@
       sel.innerHTML = (state.profiles || []).map(p => {
         const tag = p.strategy_mode === "barbell" ? "BARBELL" : (p.strategy_mode === "timeflies_only" ? "TIMEFLIES" : "JDB ONLY");
         const instPart = p.strategy_mode === "timeflies_only" ? "" : ` · ${p.jdb_instrument.toUpperCase()}`;
-        return `<option value="${p.name}" ${p.name === state.active_profile ? "selected" : ""}>${p.name} [${tag} · ${fmtUsd(p.account)}${instPart}]</option>`;
+        return `<option value="${esc(p.name)}" ${p.name === state.active_profile ? "selected" : ""}>${esc(p.name)} [${tag} · ${fmtUsd(p.account)}${esc(instPart)}]</option>`;
       }).join("");
     }
 
@@ -825,7 +703,7 @@
     const macWarnHtml = upMac.length
       ? `<div class="macro-event-callout">
           <span>&#9888; Upcoming Macro Events (8d):</span>
-          <span>${upMac.map(e => `${e.type} ${e.date} (${e.days_away === 0 ? 'TODAY' : 'in ' + e.days_away + 'd'})`).join('  ·  ')}</span>
+          <span>${upMac.map(e => `${esc(e.type)} ${esc(e.date)} (${e.days_away === 0 ? 'TODAY' : 'in ' + esc(e.days_away) + 'd'})`).join('  ·  ')}</span>
         </div>`
       : "";
     document.getElementById("macroBanner").innerHTML = `
@@ -880,7 +758,7 @@
                 <strong style="font-size:14px;">TimeFlies Weekly Sleeve</strong>
                 <span class="badge b-approach">AWAITING SYNC</span>
               </div>
-              <span class="muted">${macro.timeflies_vol_verdict || "Sync setups to evaluate weekly TimeFlies VRP & IV regime."}</span>
+              <span class="muted">${esc(macro.timeflies_vol_verdict || "Sync setups to evaluate weekly TimeFlies VRP & IV regime.")}</span>
             </div>
           </div>`;
       } else {
@@ -912,32 +790,32 @@
           const bpUsd = pl.deployed_bp_usd || pl.recommended_bp_usd || cap.timeflies_target_bp_usd || 0;
           const vrpColor = (vrpVal != null && Number(vrpVal) < 0) ? "var(--red)" : "var(--green)";
           const evWarn = (s.event_risk && s.event_risk.has_warning)
-            ? `<span class="badge b-approach" title="${s.event_risk.note || ''}">&#9888; ${s.event_risk.badge}</span>`
-            : (upMac.length ? `<span class="badge b-approach">&#9888; ${upMac[0].type} ${upMac[0].date}</span>` : "");
+            ? `<span class="badge b-approach" title="${esc(s.event_risk.note || '')}">&#9888; ${esc(s.event_risk.badge)}</span>`
+            : (upMac.length ? `<span class="badge b-approach">&#9888; ${esc(upMac[0].type)} ${esc(upMac[0].date)}</span>` : "");
           return `
           <div class="tf-status-card" style="border-left-color: ${accentCol};">
             <div class="tf-status-head">
               <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
                 <strong style="font-size:14.5px;letter-spacing:-0.01em;">TimeFlies Weekly Sleeve</strong>
                 <span class="badge ${pillCls}">${pillText}</span>
-                <span class="badge b-neutral mono">${s.symbol} · ${s.last_price}</span>
+                <span class="badge b-neutral mono">${esc(s.symbol)} · ${esc(s.last_price)}</span>
                 ${evWarn}
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <button class="ghost sm" onclick="openVizModal('${encodeURIComponent(s.signal_key)}')">Visualize Payoff Tent</button>
-                ${s.state === 'ENTRY_SIGNAL' ? `<button class="success sm" onclick="openFillModal('${encodeURIComponent(s.signal_key)}')">Mark Filled</button>` : ''}
+                <button type="button" class="ghost sm" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}">Visualize Payoff Tent</button>
+                ${s.state === 'ENTRY_SIGNAL' ? `<button type="button" class="success sm" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Mark Filled</button>` : ''}
               </div>
             </div>
             <div class="tf-status-metrics mono">
-              <div><span>Symbol / Spot</span><b>${s.symbol} · ${s.last_price}</b></div>
-              <div><span>ATM IV vs Cap</span><b>${pl.atm_iv_pct ?? '—'}% / &le;${pl.max_iv_cap_pct ?? '—'}%</b></div>
-              <div><span>VRP ${tip("vrp")}</span><b style="color:${vrpColor};">${vrpVal != null ? (Number(vrpVal) >= 0 ? '+' : '') + vrpVal + ' pts' : '—'}</b></div>
-              <div><span>Deployed BP ${tip("bp")} · Max Return</span><b>${fmtUsd(bpUsd)} · <span style="color:var(--green);">+${mr.return_on_bp_pct ?? 10}%${mr.max_return_usd ? ' (+' + fmtUsd(mr.max_return_usd) + ')' : ''}</span></b></div>
-              <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b>${s.stop_price || '—'} – ${s.target_price || '—'}</b></div>
+              <div><span>Symbol / Spot</span><b>${esc(s.symbol)} · ${esc(s.last_price)}</b></div>
+              <div><span>ATM IV vs Cap</span><b>${esc(pl.atm_iv_pct ?? '—')}% / &le;${esc(pl.max_iv_cap_pct ?? '—')}%</b></div>
+              <div><span>VRP ${tip("vrp")}</span><b style="color:${vrpColor};">${vrpVal != null ? (Number(vrpVal) >= 0 ? '+' : '') + esc(vrpVal) + ' pts' : '—'}</b></div>
+              <div><span>Deployed BP ${tip("bp")} · Max Return</span><b>${fmtUsd(bpUsd)} · <span style="color:var(--green);">+${esc(mr.return_on_bp_pct ?? 10)}%${mr.max_return_usd ? ' (+' + fmtUsd(mr.max_return_usd) + ')' : ''}</span></b></div>
+              <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b>${esc(s.stop_price || '—')} – ${esc(s.target_price || '—')}</b></div>
             </div>
             <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
               <div style="color:var(--text-secondary);">${esc(s.wait_note || macro.timeflies_vol_verdict || "")}</div>
-              ${(s.event_risk && s.event_risk.note) ? `<div style="color:var(--amber);font-weight:600;">&#9888; ${s.event_risk.note}</div>` : ''}
+              ${(s.event_risk && s.event_risk.note) ? `<div style="color:var(--amber);font-weight:600;">&#9888; ${esc(s.event_risk.note)}</div>` : ''}
             </div>
           </div>`;
         }).join("");
@@ -962,7 +840,7 @@
         <div class="num"><b>Correlated Equity ${tip("corr", "left")} (${exp.equity_dominant_side || 'FLAT'}):</b> <b style="color:${capCol}">${exp.equity_dominant_pct ?? 0}%</b> / ${exp.cap_pct ?? 6}% cap (${fmtUsd(exp.cap_usd)})</div>
       </div>
       <div class="exposure-bar"><div class="exposure-bar-fill" style="width:${pctFill}%;background:${capCol};"></div></div>
-      ${exp.warning_message ? `<div style="color:${capCol};font-weight:600;font-size:12px;">&#9888; ${exp.warning_message}</div>` : ''}
+      ${exp.warning_message ? `<div style="color:${capCol};font-weight:600;font-size:12px;">&#9888; ${esc(exp.warning_message)}</div>` : ''}
     `;
 
     // Action Desk Quick Open Positions & Exposure Snapshot
@@ -980,14 +858,14 @@
             : (mk.unrealized_pnl_usd != null ? `${mk.unrealized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(mk.unrealized_pnl_usd)}` : "—");
           const qtp = mk.quick_tp_50 || {};
           const rrChip = qtp.triggered
-            ? `<span class="badge b-entry" title="${qtp.note || ''}">CLOSE · 50% TP</span>`
-            : (mk.max_rr != null ? `<span class="muted num">Max ${mk.max_rr}x</span>` : "");
+            ? `<span class="badge b-entry" title="${esc(qtp.note || '')}">CLOSE · 50% TP</span>`
+            : (mk.max_rr != null ? `<span class="muted num">Max ${esc(mk.max_rr)}x</span>` : "");
           const dteChip = mk.dte != null ? `<span class="badge ${mk.dte <= 2 ? 'b-invalid' : (mk.dte <= 14 ? 'b-approach' : 'b-neutral')}">${mk.dte}d DTE</span>` : "";
           return `<div class="qpos-pill" style="${qtp.triggered ? 'border-color:var(--green-border);' : ''}">
-            <strong>${p.symbol}</strong>
-            <span class="muted">${p.direction.toUpperCase()} x${p.qty}</span>
+            <strong>${esc(p.symbol)}</strong>
+            <span class="muted">${esc(p.direction.toUpperCase())} x${esc(p.qty)}</span>
             ${dteChip}
-            <span class="num" style="color:${pCol};font-weight:700;">${pTxt}</span>
+            <span class="num" style="color:${pCol};font-weight:700;">${esc(pTxt)}</span>
             ${rrChip}
           </div>`;
         }).join("")
@@ -1039,8 +917,8 @@
         maxPotHtml = `<b style="color:var(--green);">${rrTxt || bpTxt}</b><div class="muted">+${fmtUsd(mk.max_profit_usd)}${bpTxt && rrTxt ? ' · ' + bpTxt : ''}${mk.max_potential_note ? ' · ' + esc(mk.max_potential_note) : ''}</div>${qtpLine}`;
       }
       const closeBtn = qtp.triggered
-        ? `<button class="success sm" onclick="closePos(decodeURIComponent('${encPid}'))" title="${esc(qtp.note)}">Close (+50% TP)</button>`
-        : `<button class="danger sm" onclick="closePos(decodeURIComponent('${encPid}'))">Close</button>`;
+        ? `<button type="button" class="success sm" data-action="close-pos" data-id="${encPid}" title="${esc(qtp.note)}">Close (+50% TP)</button>`
+        : `<button type="button" class="danger sm" data-action="close-pos" data-id="${encPid}">Close</button>`;
       return `
       <tr style="${qtp.triggered ? 'background:rgba(34,197,94,0.06);' : ''}">
         <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(p.sleeve.toUpperCase())} · ${esc(p.entry_date)}</div></td>
@@ -1051,7 +929,7 @@
         <td class="mono right">${maxPotHtml}</td>
         <td class="mono right nowrap">${p.stop_price ?? '—'} / ${p.k1_price ?? '—'} / ${p.target_price ?? (esc(p.exit_by_date) || '—')}</td>
         <td class="right" style="white-space:nowrap;">
-          <button class="primary sm" style="margin-right:4px;" onclick="openPositionVizModal(decodeURIComponent('${encPid}'))">Chart</button>${closeBtn}
+          <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-pos-viz" data-id="${encPid}">Chart</button>${closeBtn}
         </td>
       </tr>`;
     }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
@@ -1093,9 +971,9 @@
     document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {
       const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
       return `<tr>
-        <td class="mono">${tr.exit_date}</td>
-        <td><b>${tr.symbol}</b> <span class="muted">(${tr.sleeve.toUpperCase()})</span></td>
-        <td>${tr.instrument} x${tr.qty}</td>
+        <td class="mono">${esc(tr.exit_date)}</td>
+        <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(tr.sleeve.toUpperCase())})</span></td>
+        <td>${esc(humanInstrument(tr.instrument))} x${esc(tr.qty)}</td>
         <td class="mono right">${fmtUsd(tr.risk_usd)}</td>
         <td class="mono right" style="color:${col}"><b>${tr.return_pct >= 0 ? '+' : ''}${tr.return_pct}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? '+' : ''}${fmtUsd(tr.realized_pnl_usd)})</span></td>
       </tr>`;
@@ -1103,13 +981,13 @@
 
     // TAB 4: Alerts Feed
     document.getElementById("alertList").innerHTML = alerts.map(a => `
-      <div class="alert-item ${a.severity} ${a.acknowledged ? 'ack' : ''}">
+      <div class="alert-item ${esc(a.severity)} ${a.acknowledged ? 'ack' : ''}">
         <div class="alert-head">
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="badge ${a.severity === 'ACTION' ? 'b-entry' : (a.severity === 'WARN' ? 'b-approach' : 'b-armed')}">${a.severity}</span>
+            <span class="badge ${a.severity === 'ACTION' ? 'b-entry' : ((a.severity === 'WARN' || a.severity === 'WARNING') ? 'b-approach' : 'b-armed')}">${esc(a.severity)}</span>
             <strong>${esc(a.title)}</strong>
           </div>
-          <span class="muted mono">${a.created_at}</span>
+          <span class="muted mono">${esc(a.created_at)}</span>
         </div>
         <div style="color:var(--text-secondary);line-height:1.45;">${esc(a.message)}</div>
       </div>
@@ -1143,7 +1021,7 @@
     svg += `<polygon points="${areaPts}" fill="${fillCol}"/>`;
     svg += `<polyline fill="none" stroke="${col}" stroke-width="2.2" points="${pts}"/>`;
     curve.forEach((p, i) => {
-      svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}" stroke="#101114" stroke-width="1.2"><title>${p.date} ${p.symbol}: ${p.pnl >= 0 ? '+' : ''}$${p.pnl} -> $${p.equity}</title></circle>`;
+      svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}" stroke="#101114" stroke-width="1.2"><title>${esc(p.date)} ${esc(p.symbol)}: ${p.pnl >= 0 ? '+' : ''}$${esc(p.pnl)} -&gt; $${esc(p.equity)}</title></circle>`;
     });
     svg += `</svg>`;
     host.innerHTML = svg;
@@ -1151,6 +1029,7 @@
 
   async function openVizModal(encKey) {
     const key = decodeURIComponent(encKey);
+    const req = chartGuard.next();
     vizSignalKey = key;
     vizChartContext = null;
     const fillBtn = document.getElementById("btnVizFill");
@@ -1167,18 +1046,22 @@
     document.getElementById("vizLegend").innerHTML = "";
     document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:36px;text-align:center;">Fetching OHLC / payoff data...</div>`;
     document.getElementById("vizTicket").textContent = "";
-    document.getElementById("vizModal").classList.add("open");
+    openDialog(document.getElementById("vizModal"));
     try {
-      const res = await api(`/api/signals/chart?key=${encodeURIComponent(key)}`);
+      const res = await api(`/api/signals/chart?key=${encodeURIComponent(key)}`, "GET", null, { signal: req.signal });
+      if (!chartGuard.isCurrent(req.id)) return;
       const c = res.chart;
       if (c.chart_type === "timeflies_payoff") renderTimefliesChart(c);
       else renderJdbChart(c);
     } catch (err) {
-      document.getElementById("vizSvgHost").innerHTML = `<div style="color:var(--red);padding:20px;">Error: ${err.message}</div>`;
+      if (err && err.name === "AbortError") return;
+      if (!chartGuard.isCurrent(req.id)) return;
+      document.getElementById("vizSvgHost").innerHTML = `<div style="color:var(--red);padding:20px;">Error: ${esc(err.message)}</div>`;
     }
   }
 
   async function openPositionVizModal(posId) {
+    const req = chartGuard.next();
     vizSignalKey = null;
     vizChartContext = null;
     document.getElementById("btnVizFill").style.display = "none";
@@ -1190,14 +1073,17 @@
     document.getElementById("vizLegend").innerHTML = "";
     document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:36px;text-align:center;">Fetching live position chart...</div>`;
     document.getElementById("vizTicket").textContent = "";
-    document.getElementById("vizModal").classList.add("open");
+    openDialog(document.getElementById("vizModal"));
     try {
-      const res = await api(`/api/positions/chart?id=${encodeURIComponent(posId)}`);
+      const res = await api(`/api/positions/chart?id=${encodeURIComponent(posId)}`, "GET", null, { signal: req.signal });
+      if (!chartGuard.isCurrent(req.id)) return;
       const c = res.chart;
       if (c.chart_type === "timeflies_payoff") renderTimefliesChart(c);
       else renderJdbChart(c);
     } catch (err) {
-      document.getElementById("vizSvgHost").innerHTML = `<div style="color:var(--red);padding:20px;">Error: ${err.message}</div>`;
+      if (err && err.name === "AbortError") return;
+      if (!chartGuard.isCurrent(req.id)) return;
+      document.getElementById("vizSvgHost").innerHTML = `<div style="color:var(--red);padding:20px;">Error: ${esc(err.message)}</div>`;
     }
   }
 
@@ -1216,8 +1102,8 @@
     } else {
       panel.style.display = "block";
       document.getElementById("spreadPresets").innerHTML = suggs.map((s, idx) => `
-        <button class="sm" style="border-color:${s.fits_1r ? 'var(--green-border)' : 'var(--border-strong)'}" onclick="applySpreadPreset(${idx})">
-          ${s.tier_label}: <b>${s.legs}</b> (Est $${s.est_debit}, ${s.est_rr}x, ${s.fits_1r ? s.contracts_1r + 'x fits 1R' : '>1R'})
+        <button type="button" class="sm" style="border-color:${s.fits_1r ? 'var(--green-border)' : 'var(--border-strong)'}" data-action="apply-spread-preset" data-idx="${idx}">
+          ${esc(s.tier_label)}: <b>${esc(s.legs)}</b> (Est $${esc(s.est_debit)}, ${esc(s.est_rr)}x, ${s.fits_1r ? esc(s.contracts_1r) + 'x fits 1R' : '&gt;1R'})
         </button>
       `).join("");
       applySpreadPreset(suggs.findIndex(x => x.fits_1r) >= 0 ? suggs.findIndex(x => x.fits_1r) : 0);
@@ -1459,30 +1345,50 @@
   function renderTimefliesChart(c) {
     const vm = c.vol_metrics, pts = c.points || [], be = c.breakevens || {};
     const vrpColor = vm.vrp_pass ? "var(--green)" : "var(--red)";
-    document.getElementById("vizTitle").textContent = `${c.symbol} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) · ${humanState(c.state)}`;
-    document.getElementById("vizSubtitle").textContent = `Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}`;
+    const isOpen = Boolean(c.is_open_position);
+    const entrySpot = c.entry_spot ?? c.spot;
+    const curMove = Number(c.current_move_pct ?? 0);
+    const hasEstPnl = c.est_live_pnl_usd != null;
+    const estPnl = hasEstPnl ? Number(c.est_live_pnl_usd) : null;
+    const estBpPct = c.est_live_bp_pct != null ? Number(c.est_live_bp_pct) : null;
+    const pnlCol = estPnl == null ? "var(--text)" : (estPnl >= 0 ? "var(--green)" : "var(--red)");
+    const exitBanner = c.exit_due_today ? " · ⚠ 2-DTE EXIT DUE TODAY" : "";
+
+    document.getElementById("vizTitle").textContent = isOpen
+      ? `${c.symbol} Open TimeFlies Position (${c.lots}x lot) · Entered ${c.entry_date || ""}${exitBanner}`
+      : `${c.symbol} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) · ${humanState(c.state)}`;
+    document.getElementById("vizSubtitle").textContent = isOpen
+      ? `Entry ${entrySpot} -> Live ${c.spot} (${curMove >= 0 ? "+" : ""}${curMove}%) · Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}${c.exit_due_today ? " (CLOSE BEFORE US CLOSE)" : ""}`
+      : `Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}`;
     document.getElementById("vizTicket").textContent = `Combo A: ${c.combo_a}   ||   Combo B: ${c.combo_b}`;
+
+    const openPnlCard = isOpen && hasEstPnl
+      ? `<div class="viz-stat" style="border-color:${pnlCol}"><span>Est. Live PnL (Verify in Broker)</span><b class="mono" style="color:${pnlCol}">${estPnl >= 0 ? "+" : ""}${fmtUsd(estPnl)}${estBpPct != null ? ` (${estBpPct >= 0 ? "+" : ""}${estBpPct}% BP)` : ""}</b></div>`
+      : `<div class="viz-stat" style="border-color:${vrpColor}"><span>VRP Hard Guard (IV - RV)</span><b class="mono" style="color:${vrpColor}">${vm.vrp_pts >= 0 ? "+" : ""}${vm.vrp_pts} pts (${vm.vrp_pass ? "PASS" : "NO ENTRY"})</b></div>`;
+
     document.getElementById("vizMetrics").innerHTML = `
-      <div class="viz-stat"><span>Current Spot</span><b class="mono">${c.spot}</b></div>
+      <div class="viz-stat"><span>${isOpen ? "Entry → Live Spot" : "Current Spot"}</span><b class="mono">${isOpen ? `${entrySpot} → ${c.spot} (${curMove >= 0 ? "+" : ""}${curMove}%)` : c.spot}</b></div>
       <div class="viz-stat"><span>Deployed BP</span><b class="mono">${fmtUsd(c.deployed_bp_usd)}</b></div>
       <div class="viz-stat"><span>TP / SL (+10% / -18%)</span><b class="mono nowrap"><span style="color:var(--green)">+${fmtUsd(c.tp_usd)}</span> / <span style="color:var(--red)">${fmtUsd(c.sl_usd)}</span></b></div>
-      <div class="viz-stat"><span>2-DTE Breakevens</span><b class="mono">${be.downside ?? '—'} (${be.downside_pct ?? '—'}%) to ${be.upside ?? '—'} (+${be.upside_pct ?? '—'}%)</b></div>
-      <div class="viz-stat"><span>IV vs Cap (${vm.vol_symbol})</span><b class="mono">${vm.atm_iv_pct}% / &le;${vm.max_iv_cap_pct}%</b></div>
-      <div class="viz-stat" style="border-color:${vrpColor}"><span>VRP Hard Guard (IV - RV)</span><b class="mono" style="color:${vrpColor}">${vm.vrp_pts >= 0 ? '+' : ''}${vm.vrp_pts} pts (${vm.vrp_pass ? 'PASS' : 'NO ENTRY'})</b></div>
+      <div class="viz-stat"><span>2-DTE Breakevens</span><b class="mono">${be.downside ?? "—"} (${be.downside_pct ?? "—"}%) to ${be.upside ?? "—"} (${be.upside_pct != null && be.upside_pct >= 0 ? "+" : ""}${be.upside_pct ?? "—"}%)</b></div>
+      <div class="viz-stat"><span>Hard 2-DTE Exit</span><b class="mono" style="color:${c.exit_due_today ? "var(--amber)" : "var(--text)"}">${esc(c.hard_exit_date)}${c.exit_due_today ? " · EXIT TODAY" : ""}</b></div>
+      ${openPnlCard}
     `;
     const g = c.greeks || {};
     document.getElementById("vizLegend").innerHTML = `
       <span>Delta: <b>${g.delta}</b></span>
       <span>Theta: <b style="color:var(--green)">+$${g.theta_per_day_usd}/day</b></span>
       <span>Vega: <b>+$${g.vega_per_1pct_iv_usd}/1%IV</b></span>
+      ${isOpen ? `<span style="color:#38bdf8;font-weight:700;">● Blue marker = YOU ARE HERE (${c.spot}, ${curMove >= 0 ? "+" : ""}${curMove}%)</span>` : ""}
       <span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover curve points for 2-DTE PnL</span>
     `;
 
-    const W = 880, H = 330, padL = 62, padR = 24, padT = 20, padB = 34;
+    const W = 880, H = 330, padL = 62, padR = 24, padT = 24, padB = 34;
     const plotW = W - padL - padR, plotH = H - padT - padB;
-    const pnls = pts.map(p => p.pnl).concat([0, c.tp_usd, c.sl_usd]);
-    const yMin = Math.min(...pnls) * 1.12, yMax = Math.max(...pnls) * 1.15;
-    const xMin = pts[0].move_pct, xMax = pts[pts.length - 1].move_pct;
+    const pnls = pts.map(p => p.pnl).concat([0, c.tp_usd, c.sl_usd]).concat(estPnl != null ? [estPnl] : []);
+    const yMin = Math.min(...pnls) * 1.15, yMax = Math.max(...pnls) * 1.18;
+    const rawX = pts.map(p => p.move_pct).concat(isOpen ? [curMove] : []);
+    const xMin = Math.min(...rawX), xMax = Math.max(...rawX);
     const xOf = (mv) => padL + ((mv - xMin) / Math.max(0.01, xMax - xMin)) * plotW;
     const yOf = (v) => padT + ((yMax - v) / Math.max(1, yMax - yMin)) * plotH;
     const y0 = yOf(0);
@@ -1494,13 +1400,32 @@
       svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10.5" font-family="monospace">${fmtUsd(Math.round(v))}</text>`;
     }
 
+    // 2-DTE Breakeven shaded zone & vertical guides
+    const beLoPct = be.downside_pct != null ? Number(be.downside_pct) : null;
+    const beHiPct = be.upside_pct != null ? Number(be.upside_pct) : null;
+    if (beLoPct != null && beHiPct != null && beHiPct > beLoPct) {
+      const xLo = Math.max(padL, Math.min(W - padR, xOf(beLoPct)));
+      const xHi = Math.max(padL, Math.min(W - padR, xOf(beHiPct)));
+      if (xHi > xLo) {
+        svg += `<rect x="${xLo.toFixed(1)}" y="${padT}" width="${(xHi - xLo).toFixed(1)}" height="${plotH}" fill="rgba(34,197,94,0.05)"/>`;
+      }
+      if (beLoPct >= xMin && beLoPct <= xMax) {
+        svg += `<line x1="${xLo.toFixed(1)}" y1="${padT}" x2="${xLo.toFixed(1)}" y2="${H - padB}" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3,3"/>`;
+        svg += `<text x="${(xLo + 3).toFixed(1)}" y="${H - padB - 6}" fill="#f59e0b" font-size="9.5" font-family="monospace">BE ${be.downside}</text>`;
+      }
+      if (beHiPct >= xMin && beHiPct <= xMax) {
+        svg += `<line x1="${xHi.toFixed(1)}" y1="${padT}" x2="${xHi.toFixed(1)}" y2="${H - padB}" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3,3"/>`;
+        svg += `<text x="${(xHi + 3).toFixed(1)}" y="${H - padB - 6}" fill="#f59e0b" font-size="9.5" font-family="monospace">BE ${be.upside}</text>`;
+      }
+    }
+
     svg += `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#525866" stroke-width="1.3"/>`;
     svg += `<line x1="${padL}" y1="${yOf(c.tp_usd)}" x2="${W - padR}" y2="${yOf(c.tp_usd)}" stroke="#22c55e" stroke-width="1.3" stroke-dasharray="5,4"/>`;
     svg += `<text x="${W - padR - 4}" y="${yOf(c.tp_usd) - 4}" text-anchor="end" fill="#22c55e" font-size="10" font-family="monospace">TP +$${Math.round(c.tp_usd)} (+10% BP)</text>`;
     svg += `<line x1="${padL}" y1="${yOf(c.sl_usd)}" x2="${W - padR}" y2="${yOf(c.sl_usd)}" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="5,4"/>`;
     svg += `<text x="${W - padR - 4}" y="${yOf(c.sl_usd) + 12}" text-anchor="end" fill="#ef4444" font-size="10" font-family="monospace">SL -$${Math.abs(Math.round(c.sl_usd))} (-18% BP)</text>`;
-    svg += `<line x1="${xOf(0)}" y1="${padT}" x2="${xOf(0)}" y2="${H - padB}" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="3,3"/>`;
-    svg += `<text x="${xOf(0) + 4}" y="${padT + 12}" fill="#d1d5db" font-size="10" font-family="monospace">SPOT ${c.spot}</text>`;
+    svg += `<line x1="${xOf(0)}" y1="${padT}" x2="${xOf(0)}" y2="${H - padB}" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${xOf(0) - 4}" y="${padT + 12}" text-anchor="end" fill="#9ca3af" font-size="10" font-family="monospace">${isOpen ? `ENTRY ${entrySpot}` : `SPOT ${c.spot}`}</text>`;
 
     const polyPts = pts.map(p => `${xOf(p.move_pct).toFixed(1)},${yOf(p.pnl).toFixed(1)}`);
     const areaPts = [`${xOf(pts[0].move_pct).toFixed(1)},${y0.toFixed(1)}`, ...polyPts, `${xOf(pts[pts.length - 1].move_pct).toFixed(1)},${y0.toFixed(1)}`];
@@ -1510,8 +1435,36 @@
     pts.forEach((p, i) => {
       const cx = xOf(p.move_pct), cy = yOf(p.pnl), col = p.pnl >= 0 ? "#22c55e" : "#ef4444";
       svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${col}" stroke="#101114" stroke-width="1.5" data-idx="${i}" class="tf-dot" style="cursor:pointer;"/>`;
-      svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${p.move_pct > 0 ? '+' : ''}${p.move_pct}%</text>`;
+      svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${p.move_pct > 0 ? "+" : ""}${p.move_pct}%</text>`;
     });
+
+    // Plot unmistakable LIVE "YOU ARE HERE" position marker for open TimeFlies trades
+    if (isOpen) {
+      const xNow = xOf(curMove);
+      // Interpolate curve PnL if est_live_pnl_usd is absent
+      let yMarkerVal = estPnl;
+      if (yMarkerVal == null && pts.length >= 2) {
+        let interp = pts[0].pnl;
+        for (let i = 0; i < pts.length - 1; i++) {
+          if (curMove >= pts[i].move_pct && curMove <= pts[i + 1].move_pct) {
+            const frac = (curMove - pts[i].move_pct) / Math.max(1e-6, pts[i + 1].move_pct - pts[i].move_pct);
+            interp = pts[i].pnl + frac * (pts[i + 1].pnl - pts[i].pnl);
+            break;
+          }
+        }
+        yMarkerVal = interp;
+      }
+      const yNow = yOf(yMarkerVal ?? 0);
+      const markerCol = (yMarkerVal ?? 0) >= 0 ? "#38bdf8" : "#fb7185";
+      const anchorSide = xNow > W - 210 ? "end" : "start";
+      const labelDx = anchorSide === "end" ? -10 : 10;
+      const pnlLbl = estPnl != null ? ` · Est ${estPnl >= 0 ? "+" : ""}${fmtUsd(estPnl)}` : "";
+      svg += `<line x1="${xNow.toFixed(1)}" y1="${padT}" x2="${xNow.toFixed(1)}" y2="${H - padB}" stroke="${markerCol}" stroke-width="2" stroke-dasharray="4,2"/>`;
+      svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="10" fill="${markerCol}" opacity="0.22"/>`;
+      svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="5.5" fill="${markerCol}" stroke="#101114" stroke-width="2"/>`;
+      svg += `<text x="${(xNow + labelDx).toFixed(1)}" y="${Math.max(padT + 14, yNow - 10).toFixed(1)}" text-anchor="${anchorSide}" fill="${markerCol}" font-size="11" font-weight="700" font-family="monospace">YOU ARE HERE: ${c.spot} (${curMove >= 0 ? "+" : ""}${curMove}%)${pnlLbl}</text>`;
+    }
+
     svg += `</svg>`;
     const host = document.getElementById("vizSvgHost");
     host.innerHTML = svg;
@@ -1519,7 +1472,7 @@
       el.addEventListener("mouseenter", () => {
         const p = pts[Number(el.dataset.idx)];
         document.getElementById("vizHoverInfo").textContent =
-          `Move ${p.move_pct > 0 ? '+' : ''}${p.move_pct}% (Spot ${p.spot}) | Assumed IV ${p.iv}% | Est PnL ${p.pnl >= 0 ? '+' : ''}$${p.pnl} (${p.roc >= 0 ? '+' : ''}${p.roc}% ROC)`;
+          `Move ${p.move_pct > 0 ? "+" : ""}${p.move_pct}% (Spot ${p.spot}) | Assumed IV ${p.iv}% | Est PnL ${p.pnl >= 0 ? "+" : ""}$${p.pnl} (${p.roc >= 0 ? "+" : ""}${p.roc}% ROC)`;
       });
     });
   }
@@ -1555,15 +1508,15 @@
       const a = res.audit;
       const col = a.verdict.startsWith("PASS") ? "var(--green)" : "var(--red)";
       document.getElementById("spreadAuditResult").innerHTML =
-        `<b style="color:${col}">[${a.verdict}]</b> Mid Debit $${a.mid_debit} (Worst $${a.worst_debit}) · R/R <b>${a.rr_mid}x</b> (Worst ${a.rr_worst}x) · Half-Spread ${a.max_half_spread_pct}% · BE ${a.breakeven_mid} · <b>${a.contracts_1r}x</b> for 1R ($${a.total_risk_usd})`;
+        `<b style="color:${col}">[${esc(a.verdict)}]</b> Mid Debit $${esc(a.mid_debit)} (Worst $${esc(a.worst_debit)}) · R/R <b>${esc(a.rr_mid)}x</b> (Worst ${esc(a.rr_worst)}x) · Half-Spread ${esc(a.max_half_spread_pct)}% · BE ${esc(a.breakeven_mid)} · <b>${esc(a.contracts_1r)}x</b> for 1R ($${esc(a.total_risk_usd)})`;
     } catch (err) {
-      document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">${err.message}</span>`;
+      document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`;
     }
   };
 
-  document.getElementById("btnCloseViz").onclick = () => document.getElementById("vizModal").classList.remove("open");
+  document.getElementById("btnCloseViz").onclick = () => closeDialog(document.getElementById("vizModal"));
   document.getElementById("btnVizFill").onclick = () => {
-    document.getElementById("vizModal").classList.remove("open");
+    closeDialog(document.getElementById("vizModal"));
     if (vizSignalKey) openFillModal(encodeURIComponent(vizSignalKey));
   };
 
@@ -1611,23 +1564,54 @@
     document.getElementById("fNotes").value = sig.execution_summary.slice(0, 180);
     syncFillComboVisibility();
     recalcComboBp();
-    document.getElementById("fillModal").classList.add("open");
+    openDialog(document.getElementById("fillModal"));
   }
 
   async function dismissSig(encKey) {
-    const key = decodeURIComponent(encKey);
-    const res = await api("/api/signals/dismiss", "POST", { signal_key: key });
-    renderAll(res.state);
+    try {
+      const key = decodeURIComponent(encKey);
+      const res = await api("/api/signals/dismiss", "POST", { signal_key: key });
+      renderAll(res.state);
+      showToast("Signal dismissed.", "info");
+    } catch (err) {
+      showToast(err.message || "Failed to dismiss signal.", "error");
+    }
   }
 
-  async function closePos(id) {
-    const raw = prompt(`Close position ${id}. Enter realized net PnL in USD (e.g. 420 or -180):`, "0");
-    if (raw === null) return;
-    const pnl = parseFloat(raw);
-    if (Number.isNaN(pnl)) return alert("Invalid number.");
-    const res = await api("/api/positions/close", "POST", { id, pnl });
-    renderAll(res.state);
+  function closePos(id) {
+    closePosIdPending = id;
+    document.getElementById("closePosTitle").textContent = `Close Position ${id}`;
+    document.getElementById("closePosSubtitle").textContent = "Record your realized net PnL (after broker commissions) to log this trade in the Journal.";
+    document.getElementById("closePosPnl").value = "0";
+    openDialog(document.getElementById("closePosModal"));
   }
+  document.getElementById("btnCancelClosePos").onclick = () => {
+    closePosIdPending = null;
+    closeDialog(document.getElementById("closePosModal"));
+  };
+  document.getElementById("btnConfirmClosePos").onclick = async (e) => {
+    if (!closePosIdPending) return;
+    const pnl = parseFloat(document.getElementById("closePosPnl").value);
+    if (Number.isNaN(pnl) || !Number.isFinite(pnl)) {
+      showToast("Please enter a valid numeric PnL value.", "error");
+      return;
+    }
+    const btn = e.currentTarget;
+    const orig = btn.textContent;
+    btn.disabled = true; btn.textContent = "Closing...";
+    try {
+      const res = await api("/api/positions/close", "POST", { id: closePosIdPending, pnl });
+      const closedId = closePosIdPending;
+      closePosIdPending = null;
+      closeDialog(document.getElementById("closePosModal"));
+      renderAll(res.state, true);
+      showToast(`Closed ${closedId} (${pnl >= 0 ? "+" : ""}${fmtUsd(pnl)}).`, "success");
+    } catch (err) {
+      showToast(err.message || "Failed to close position.", "error");
+    } finally {
+      btn.disabled = false; btn.textContent = orig;
+    }
+  };
 
   function updateCustomVisibility() {
     const st = document.getElementById("cStrategy").value;
@@ -1653,11 +1637,16 @@
       document.getElementById("cStrategy").value = sm;
     }
     if (cap.enable_mean_reversion != null) document.getElementById("cEnableMr").checked = Boolean(cap.enable_mean_reversion);
+    const wlSel = document.getElementById("cWatchlist");
+    if (wlSel && appState && appState.active_watchlist) {
+      const targetWl = String(appState.active_watchlist);
+      if ([...wlSel.options].some(o => o.value === targetWl)) wlSel.value = targetWl;
+    }
     updateCustomVisibility();
-    document.getElementById("settingsModal").classList.add("open");
+    openDialog(document.getElementById("settingsModal"));
   }
   function closeSettingsModal() {
-    document.getElementById("settingsModal").classList.remove("open");
+    closeDialog(document.getElementById("settingsModal"));
   }
   document.getElementById("cStrategy").onchange = updateCustomVisibility;
   document.getElementById("btnSettings").onclick = openSettingsModal;
@@ -1682,12 +1671,18 @@
       });
       closeSettingsModal();
       renderAll(res.state);
-    } catch (err) { alert(err.message); }
+      showToast("Custom strategy & watchlist synced.", "success");
+    } catch (err) { showToast(err.message, "error"); }
     finally { btn.disabled = false; btn.textContent = "Apply Custom Setup & Sync"; }
   };
 
-  document.getElementById("btnCancelFill").onclick = () => document.getElementById("fillModal").classList.remove("open");
-  document.getElementById("btnConfirmFill").onclick = async () => {
+  document.getElementById("btnCancelFill").onclick = () => closeDialog(document.getElementById("fillModal"));
+  document.getElementById("btnConfirmFill").onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    const origTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Saving...";
     try {
       const comboA = parseFloat(document.getElementById("fComboABp").value) || 0;
       const comboB = parseFloat(document.getElementById("fComboBBp").value) || 0;
@@ -1703,16 +1698,24 @@
         stop_price: parseFloat(document.getElementById("fStop").value) || 0,
         notes: document.getElementById("fNotes").value,
       });
-      document.getElementById("fillModal").classList.remove("open");
-      renderAll(res.state);
-    } catch (err) { alert(err.message); }
+      closeDialog(document.getElementById("fillModal"));
+      renderAll(res.state, true);
+      showToast("Trade logged in Portfolio.", "success");
+    } catch (err) { showToast(err.message, "error"); }
+    finally {
+      btn.disabled = false;
+      btn.textContent = origTxt;
+    }
   };
 
   document.getElementById("btnPoll").onclick = async (e) => {
     const btn = e.currentTarget;
     const orig = btn.innerHTML;
     btn.disabled = true; btn.textContent = "Polling...";
-    try { renderAll((await api("/api/poll", "POST")).state); } catch (err) { alert(err.message); }
+    try {
+      renderAll((await api("/api/poll", "POST")).state);
+      setOfflineBanner("");
+    } catch (err) { showToast(err.message, "error"); }
     finally { btn.disabled = false; btn.innerHTML = orig; }
   };
 
@@ -1724,7 +1727,8 @@
       const refresh_cache = document.getElementById("chkRefresh").checked;
       renderAll((await api("/api/sync", "POST", { profile, refresh_cache })).state);
       closeSettingsModal();
-    } catch (err) { alert(err.message); }
+      showToast(`Synced setups for ${profile}.`, "success");
+    } catch (err) { showToast(err.message, "error"); }
     finally { btn.disabled = false; btn.textContent = "Sync Setups"; }
   };
 
@@ -1735,7 +1739,8 @@
       await api("/api/sync", "POST", { profile, refresh_cache: false });
       renderAll((await api("/api/poll", "POST")).state);
       closeSettingsModal();
-    } catch (err) { alert(err.message); }
+      showToast(`Switched active profile to ${profile}.`, "success");
+    } catch (err) { showToast(err.message, "error"); }
     finally { document.getElementById("btnSync").disabled = false; }
   };
 
@@ -1745,18 +1750,24 @@
     try {
       const res = await api("/api/actions/send-digest", "POST", { digest_type: "auto", force: true });
       renderAll(res.state);
-      alert(`${res.result.digest.title}\n\n${res.result.digest.summary_text}`);
-    } catch (err) { alert(err.message); }
+      showToast(`${res.result.digest.title} sent.`, "success", 6000);
+    } catch (err) { showToast(err.message, "error"); }
     finally { btn.disabled = false; btn.textContent = orig; }
   }
   document.getElementById("btnFeedDigest").onclick = (e) => runSendDigest(e.currentTarget);
 
   document.getElementById("btnAckAll").onclick = async () => {
-    renderAll((await api("/api/alerts/ack", "POST", {})).state);
+    try {
+      renderAll((await api("/api/alerts/ack", "POST", {})).state);
+      showToast("All alerts marked read.", "info");
+    } catch (err) { showToast(err.message, "error"); }
   };
 
   document.getElementById("btnNotif").onclick = async () => {
-    if (!("Notification" in window)) return alert("Browser notifications unavailable.");
+    if (!("Notification" in window)) {
+      showToast("Browser notifications are unavailable in this browser.", "warn");
+      return;
+    }
     const perm = await Notification.requestPermission();
     document.getElementById("btnNotif").textContent = perm === "granted" ? "Browser Alerts ON" : "Browser Alerts Blocked";
   };
@@ -1787,9 +1798,9 @@
     host.innerHTML = tickers.map(t => {
       const enc = encodeURIComponent(t.symbol);
       return `<span class="badge b-neutral" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;">
-        <b style="cursor:pointer;" onclick="inspectGlobalSymbol(decodeURIComponent('${enc}'))">${esc(t.symbol)}</b>
+        <button type="button" class="ghost sm" style="padding:0 2px;min-height:18px;font-weight:700;" data-action="inspect-symbol" data-sym="${enc}">${esc(t.symbol)}</button>
         <span class="muted">${esc(t.category)}</span>
-        <button class="ghost sm" style="padding:0 5px;min-height:18px;font-size:11px;" onclick="manageCustomTicker('remove', decodeURIComponent('${enc}'))" title="Remove from custom watchlist">&times;</button>
+        <button type="button" class="ghost sm" style="padding:0 5px;min-height:18px;font-size:11px;" data-action="manage-custom" data-op="remove" data-sym="${enc}" title="Remove from custom watchlist">&times;</button>
       </span>`;
     }).join("");
   }
@@ -1798,10 +1809,12 @@
     try {
       const res = await api("/api/discovery/watchlist", "POST", { action, symbol, category, notes });
       renderAll(res.state);
-    } catch (err) { alert(err.message); }
+      showToast(action === "add" ? `Added ${symbol} to custom watchlist.` : `Removed ${symbol} from custom watchlist.`, "success");
+    } catch (err) { showToast(err.message, "error"); }
   }
 
   async function openDiscoveryChart(symbol) {
+    const req = chartGuard.next();
     vizSignalKey = null;
     vizChartContext = null;
     document.getElementById("btnVizFill").style.display = "none";
@@ -1812,11 +1825,14 @@
     document.getElementById("vizLegend").innerHTML = "";
     document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:36px;text-align:center;">Fetching OHLC bars for ${esc(symbol)}...</div>`;
     document.getElementById("vizTicket").textContent = "";
-    document.getElementById("vizModal").classList.add("open");
+    openDialog(document.getElementById("vizModal"));
     try {
-      const res = await api(`/api/discovery/chart?symbol=${encodeURIComponent(symbol)}`);
+      const res = await api(`/api/discovery/chart?symbol=${encodeURIComponent(symbol)}`, "GET", null, { signal: req.signal });
+      if (!chartGuard.isCurrent(req.id)) return;
       renderJdbChart(res.chart);
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (!chartGuard.isCurrent(req.id)) return;
       document.getElementById("vizSvgHost").innerHTML = `<div style="color:var(--red);padding:20px;">Error: ${esc(err.message)}</div>`;
     }
   }
@@ -1841,8 +1857,8 @@
               ${badgesHtml}
             </div>
             <div style="display:flex;gap:6px;">
-              <button class="primary sm" onclick="openDiscoveryChart(decodeURIComponent('${enc}'))">Chart</button>
-              <button class="success sm" onclick="manageCustomTicker('add', decodeURIComponent('${enc}'), 'Custom_Discovery', decodeURIComponent('${encodeURIComponent(it.summary || '')}'))">+ Track in Watchlist</button>
+              <button type="button" class="primary sm" data-action="open-disc-chart" data-sym="${enc}">Chart</button>
+              <button type="button" class="success sm" data-action="manage-custom" data-op="add" data-sym="${enc}" data-cat="Custom_Discovery" data-note="${encodeURIComponent(it.summary || '')}">+ Track in Watchlist</button>
             </div>
           </div>
           <div class="mono" style="font-size:12.5px;margin-bottom:6px;">
@@ -1870,7 +1886,7 @@
       }
       host.innerHTML = hits.map(h => {
         const enc = encodeURIComponent(h.symbol);
-        return `<button class="ghost sm" onclick="inspectGlobalSymbol(decodeURIComponent('${enc}'))">
+        return `<button type="button" class="ghost sm" data-action="inspect-symbol" data-sym="${enc}">
           <b>${esc(h.symbol)}</b> · ${esc(h.name)} <span class="muted">(${esc(h.exchange)})</span>
         </button>`;
       }).join("");
@@ -1922,8 +1938,8 @@
           <td class="mono right">${r.rsi2}</td>
           <td class="mono" style="font-size:11.5px;max-width:320px;">${esc(r.execution_ticket)}</td>
           <td class="right" style="white-space:nowrap;">
-            <button class="primary sm" style="margin-right:4px;" onclick="openDiscoveryChart(decodeURIComponent('${enc}'))">Chart</button>
-            <button class="success sm" onclick="manageCustomTicker('add', decodeURIComponent('${enc}'), decodeURIComponent('${encodeURIComponent(r.category)}'), decodeURIComponent('${encodeURIComponent(r.summary)}'))">+ Track</button>
+            <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-disc-chart" data-sym="${enc}">Chart</button>
+            <button type="button" class="success sm" data-action="manage-custom" data-op="add" data-sym="${enc}" data-cat="${encodeURIComponent(r.category)}" data-note="${encodeURIComponent(r.summary)}">+ Track</button>
           </td>
         </tr>`;
       }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:24px;">No opportunities matched in this scan.</td></tr>`;
@@ -2030,7 +2046,7 @@
 
         const trackBtn = r.in_watchlist
           ? `<span class="badge b-filled">Tracked &#10003;</span>`
-          : `<button class="success sm" onclick="manageCustomTicker('add', decodeURIComponent('${enc}'), 'JDB_X_Feed', decodeURIComponent('${encodeURIComponent(r.verdict_note || '')}'))">+ Track</button>`;
+          : `<button type="button" class="success sm" data-action="manage-custom" data-op="add" data-sym="${enc}" data-cat="JDB_X_Feed" data-note="${encodeURIComponent(r.verdict_note || '')}">+ Track</button>`;
 
         return `<tr>
           <td>
@@ -2058,7 +2074,7 @@
             <div class="muted" style="margin-top:3px;max-width:240px;">${esc(r.verdict_note || "")}</div>
           </td>
           <td class="right" style="white-space:nowrap;">
-            <button class="primary sm" style="margin-right:4px;" onclick="openDiscoveryChart(decodeURIComponent('${enc}'))">Chart</button>
+            <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-disc-chart" data-sym="${enc}">Chart</button>
             ${trackBtn}
           </td>
         </tr>`;
@@ -2085,7 +2101,7 @@
                 <span class="muted mono">${esc((p.posted_at || "").slice(0, 16))}</span>
                 ${linkHtml}
               </div>
-              <button class="ghost sm" onclick="deleteJdbPostItem(decodeURIComponent('${encId}'))" title="Remove post">&times;</button>
+              <button type="button" class="ghost sm" data-action="delete-jdb-post" data-id="${encId}" title="Remove post">&times;</button>
             </div>
             <div style="font-size:13px;color:var(--text-secondary);line-height:1.5;">${esc(p.text)}</div>
             ${cmps ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">${cmps}</div>` : ""}
@@ -2098,7 +2114,8 @@
     try {
       const res = await api("/api/jdb-feed/delete", "POST", { post_id: postId });
       renderAll(res.state);
-    } catch (err) { alert(err.message); }
+      showToast("Post removed.", "info");
+    } catch (err) { showToast(err.message, "error"); }
   }
 
   document.getElementById("btnJdbFeedCfgToggle").onclick = () => {
@@ -2170,8 +2187,91 @@
     }
   };
 
-  async function refresh() {
-    try { renderAll(await api("/api/state")); } catch (err) { console.error(err); }
+  // ── SINGLE DELEGATED EVENT DISPATCHER (CSP script-src 'self', zero inline onclick) ─
+  function dispatchDataAction(el, e) {
+    const action = el.dataset.action;
+    if (!action) return;
+    if (el.tagName === "A") e.preventDefault();
+    switch (action) {
+      case "switch-tab":
+        switchTab(el.dataset.tab || "today", el.dataset.sub || null);
+        break;
+      case "select-signal":
+        if (el.dataset.key) selectActionSignal(el.dataset.key);
+        break;
+      case "open-viz":
+        if (el.dataset.key) openVizModal(el.dataset.key);
+        break;
+      case "open-pos-viz":
+        if (el.dataset.id) openPositionVizModal(decodeURIComponent(el.dataset.id));
+        break;
+      case "open-fill":
+        if (el.dataset.key) openFillModal(el.dataset.key);
+        break;
+      case "dismiss-sig":
+        if (el.dataset.key) dismissSig(el.dataset.key);
+        break;
+      case "close-pos":
+        if (el.dataset.id) closePos(decodeURIComponent(el.dataset.id));
+        break;
+      case "copy-ticket":
+        copyInspectorTicket(el);
+        break;
+      case "apply-spread-preset":
+        applySpreadPreset(Number(el.dataset.idx || 0));
+        break;
+      case "inspect-symbol":
+        if (el.dataset.sym) inspectGlobalSymbol(decodeURIComponent(el.dataset.sym));
+        break;
+      case "open-disc-chart":
+        if (el.dataset.sym) openDiscoveryChart(decodeURIComponent(el.dataset.sym));
+        break;
+      case "manage-custom":
+        if (el.dataset.sym) {
+          manageCustomTicker(
+            el.dataset.op || "add",
+            decodeURIComponent(el.dataset.sym),
+            decodeURIComponent(el.dataset.cat || "Custom_Discovery"),
+            decodeURIComponent(el.dataset.note || ""),
+          );
+        }
+        break;
+      case "delete-jdb-post":
+        if (el.dataset.id) deleteJdbPostItem(decodeURIComponent(el.dataset.id));
+        break;
+      default:
+        break;
+    }
   }
+
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-action]");
+    if (el) dispatchDataAction(el, e);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const el = e.target.closest("[data-action]");
+    if (!el || el.tagName === "BUTTON" || el.tagName === "A") return;
+    e.preventDefault();
+    dispatchDataAction(el, e);
+  });
+
+  async function refresh() {
+    if (document.visibilityState === "hidden") return;
+    const req = refreshGuard.next();
+    try {
+      const state = await api("/api/state", "GET", null, { signal: req.signal, timeoutMs: 20000 });
+      if (!refreshGuard.isCurrent(req.id)) return;
+      setOfflineBanner("");
+      renderAll(state);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (!refreshGuard.isCurrent(req.id)) return;
+      setOfflineBanner(`Connection issue — showing last cached view (${err.message || "server unreachable"}).`);
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refresh();
+  });
   refresh();
   setInterval(refresh, 15000);

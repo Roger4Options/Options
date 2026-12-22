@@ -16,7 +16,7 @@ import math
 import statistics
 from typing import Any, Optional
 
-from options_lab.core.pricing import black_scholes_price as bs_price
+from options_lab.core.pricing import black_scholes_price as bs_price, bs_price_and_greeks
 from options_lab.core.data import Bar
 from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.indicators import compute_atr
@@ -60,11 +60,17 @@ def _solve_put_strike_by_delta(
     target_abs_delta: float = 0.25,
     step: float = 1.0,
 ) -> float:
-    """Find OTM put strike closest to target_abs_delta using lognormal approximation."""
-    # For N(-d1) ~= target_abs_delta: d1 ~= 0.6745 for 25-delta
-    z = 0.6745 if abs(target_abs_delta - 0.25) < 0.02 else 0.8416
-    raw_k = spot * math.exp(-z * iv * math.sqrt(max(t_years, 1e-4)))
-    return round(raw_k / step) * step
+    """Find OTM put strike closest to target_abs_delta via monotonic BS delta bisection."""
+    lo = max(step, spot * 0.50)
+    hi = spot * 1.02
+    for _ in range(28):
+        mid = 0.5 * (lo + hi)
+        _, delta, _, _, _ = bs_price_and_greeks(spot, mid, max(t_years, 1e-4), r, max(iv, 1e-3), "put")
+        if abs(delta) < target_abs_delta:
+            lo = mid
+        else:
+            hi = mid
+    return round((0.5 * (lo + hi)) / step) * step
 
 
 def run_vix_curl_b1_backtest(
@@ -118,12 +124,18 @@ def run_vix_curl_b1_backtest(
                 costs += fee + entry_slip + exit_slip
                 trades.append({"pnl": pnl, "hold": i - pos["idx"]})
                 pos = None
+            else:
+                mtm_pnl = (pos["credit"] - spread_val) * 100.0 * pos["qty"]
+                max_loss_mtm = (cfg.b1_spread_width - pos["credit"]) * 100.0 * pos["qty"]
+                mtm_eq = eq + max(mtm_pnl, -max_loss_mtm)
+                pk = max(pk, mtm_eq)
+                mdd = max(mdd, (pk - mtm_eq) / pk * 100.0)
 
         if pos is None:
             vix_peak = max(vixes[i - cfg.peak_lookback_days : i])
             if vix_peak >= thr and vix <= vix_peak * (1.0 - cfg.b1_curl_drop_pct):
-                t_entry = cfg.b1_dte / 365.0
-                k_short = _solve_put_strike_by_delta(b.close, t_entry, cfg.risk_free_rate, iv, 0.25, step=1.0)
+                t_entry = entry_trading_days / 252.0
+                k_short = _solve_put_strike_by_delta(b.close, t_entry, cfg.risk_free_rate, iv + 0.02, 0.25, step=1.0)
                 k_long = k_short - cfg.b1_spread_width
                 sp_px = bs_price(b.close, k_short, t_entry, cfg.risk_free_rate, iv + 0.02, "put")
                 lp_px = bs_price(b.close, k_long, t_entry, cfg.risk_free_rate, iv + 0.03, "put")
@@ -140,6 +152,27 @@ def run_vix_curl_b1_backtest(
                             "credit": credit,
                             "qty": qty,
                         }
+
+    # Mark and force-close any open position at end of series so unrealized PnL is not dropped
+    if pos is not None:
+        last_i = len(bars) - 1
+        last_b = bars[last_i]
+        last_iv = max(0.08, vixes[last_i] / 100.0)
+        dte_left = max(0, pos["exp_idx"] - last_i)
+        t_yr = max(1e-4, dte_left / 252.0)
+        sp_px = bs_price(last_b.close, pos["k_short"], t_yr, cfg.risk_free_rate, last_iv + 0.02, "put")
+        lp_px = bs_price(last_b.close, pos["k_long"], t_yr, cfg.risk_free_rate, last_iv + 0.03, "put")
+        spread_val = max(0.0, sp_px - lp_px)
+        fee = 2.60 * pos["qty"]
+        exit_slip = 10.0 * pos["qty"]
+        pnl = (pos["credit"] - spread_val) * 100.0 * pos["qty"] - fee - exit_slip
+        max_loss = (cfg.b1_spread_width - pos["credit"]) * 100.0 * pos["qty"] + fee
+        pnl = max(pnl, -max_loss)
+        eq += pnl
+        pk = max(pk, eq)
+        mdd = max(mdd, (pk - eq) / pk * 100.0)
+        costs += fee + 10.0 * pos["qty"] + exit_slip
+        trades.append({"pnl": pnl, "hold": last_i - pos["idx"]})
 
     return _summarize_bt(
         variant=f"B1: VIX>={thr:.0f} Curl -> XSP 10pt Put Spread",
@@ -192,7 +225,8 @@ def run_vix_curl_b2_backtest(
             hit_vix = vix <= pos["entry_vix"] * (1.0 - cfg.b2_vix_crush_exit_pct)
             hit_time = hold >= cfg.b2_max_hold_days
             if hit_sl or hit_vix or hit_time:
-                ex_px = pos["stop"] if hit_sl else b.close
+                # S14 fix: realistic gap-down fill — if open gaps below stop, fill at open!
+                ex_px = min(pos["stop"], b.open) if hit_sl else b.close
                 c = rt_cost_1 * pos["qty"]
                 pnl = (ex_px - pos["entry"]) * pt_val * pos["qty"] - c
                 eq += pnl
@@ -201,12 +235,26 @@ def run_vix_curl_b2_backtest(
                 costs += c
                 trades.append({"pnl": pnl, "hold": hold})
                 pos = None
+            else:
+                mtm_eq = eq + (b.close - pos["entry"]) * pt_val * pos["qty"]
+                pk = max(pk, mtm_eq)
+                mdd = max(mdd, (pk - mtm_eq) / pk * 100.0)
 
         if pos is None:
             vix_peak = max(vixes[i - cfg.peak_lookback_days : i])
             if vix_peak >= thr and vix <= vix_peak * (1.0 - cfg.b2_curl_drop_pct):
                 stop_px = b.close - cfg.b2_stop_atr_mult * atr
                 pos = {"idx": i, "entry": b.close, "stop": stop_px, "entry_vix": vix, "qty": 1}
+
+    if pos is not None:
+        last_i = len(bars) - 1
+        c = rt_cost_1 * pos["qty"]
+        pnl = (bars[last_i].close - pos["entry"]) * pt_val * pos["qty"] - c
+        eq += pnl
+        pk = max(pk, eq)
+        mdd = max(mdd, (pk - eq) / pk * 100.0)
+        costs += c
+        trades.append({"pnl": pnl, "hold": last_i - pos["idx"]})
 
     return _summarize_bt(
         variant=f"B2: VIX>={thr:.0f} Curl -> 1x MES Relief Bounce",
@@ -231,12 +279,12 @@ def _summarize_bt(
     start_eq: float,
     mdd: float,
     costs: float,
-    start_date: Any,
-    end_date: Any,
+    start_date: dt.date,
+    end_date: dt.date,
 ) -> dict[str, Any]:
     n = len(trades)
     wins = [t["pnl"] for t in trades if t["pnl"] > 0]
-    losses = [t["pnl"] for t in trades if t["pnl"] <= 0]
+    losses = [t["pnl"] for t in trades if t["pnl"] < 0]
     pf = round(sum(wins) / abs(sum(losses)), 2) if losses else (99.9 if wins else 0.0)
     wr = round((len(wins) / n) * 100.0, 1) if n else 0.0
     yrs = max(0.5, (end_date - start_date).days / 365.25)

@@ -20,7 +20,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-title">Options Lab</span>
+          <h1 class="brand-title">Options Lab</h1>
           <span class="brand-sub">Personal Trading Desk</span>
         </div>
       </div>
@@ -53,6 +53,7 @@
   </header>
 
   <main>
+    <div id="offlineBanner" class="offline-banner" role="alert" hidden></div>
     <!-- Executive 4-Card KPI Strip -->
     <section class="kpi-grid kpi-grid-4" id="kpiGrid" aria-label="Portfolio KPIs"></section>
 
@@ -63,19 +64,19 @@
 
     <!-- Focused 3-Tab Workspace Navigation -->
     <nav class="workspace-tabs" id="workspaceTabs" role="tablist" aria-label="Desk Workspaces">
-      <button class="ws-tab active" role="tab" data-tab="today" aria-selected="true">
+      <button type="button" id="tab-today" class="ws-tab active" role="tab" data-tab="today" aria-controls="panel-today" aria-selected="true">
         Today <span class="tab-pill" id="tabBadgeToday">0</span>
       </button>
-      <button class="ws-tab" role="tab" data-tab="portfolio" aria-selected="false">
+      <button type="button" id="tab-portfolio" class="ws-tab" role="tab" data-tab="portfolio" aria-controls="panel-portfolio" aria-selected="false">
         Portfolio <span class="tab-pill" id="tabBadgePortfolio">0</span>
       </button>
-      <button class="ws-tab" role="tab" data-tab="explore" aria-selected="false">
+      <button type="button" id="tab-explore" class="ws-tab" role="tab" data-tab="explore" aria-controls="panel-explore" aria-selected="false">
         Explore <span class="tab-pill" id="tabBadgeExplore">0</span>
       </button>
     </nav>
 
     <!-- ══ TAB 1: TODAY (ACTION & RISK AT A GLANCE) ═══════════════════════ -->
-    <section class="tab-panel active" id="panel-today" role="tabpanel">
+    <section class="tab-panel active" id="panel-today" role="tabpanel" aria-labelledby="tab-today">
       <!-- Dedicated TimeFlies Weekly Sleeve Status Panel (shown when not in Action Queue) -->
       <div id="tfStatusHost"></div>
 
@@ -110,7 +111,7 @@
             <strong style="font-size:13.5px;">Open Positions &amp; Exposure</strong>
             <span class="muted" id="quickPosSummary">No open positions</span>
           </div>
-          <button class="ghost sm" onclick="switchTab('portfolio')">Open Portfolio &rarr;</button>
+          <button type="button" class="ghost sm" data-action="switch-tab" data-tab="portfolio">Open Portfolio &rarr;</button>
         </div>
         <div id="quickBetaStrip"></div>
         <div class="quick-pos-pills" id="quickPosPills"></div>
@@ -118,7 +119,7 @@
     </section>
 
     <!-- ══ TAB 2: PORTFOLIO (OPEN POSITIONS & JOURNAL) ════════════════════ -->
-    <section class="tab-panel" id="panel-portfolio" role="tabpanel">
+    <section class="tab-panel" id="panel-portfolio" role="tabpanel" aria-labelledby="tab-portfolio">
       <div class="sec-head">
         <h2 class="sec-title">
           Open Live Positions (<span id="posCount">0</span>)<span id="posUnrlHeader" class="tabular" style="font-size:13px;font-weight:700;margin-left:6px;"></span>
@@ -558,12 +559,35 @@
       </div>
       <div class="form-row"><label for="fNotes">Notes</label><input id="fNotes" /></div>
       <div class="modal-foot">
-        <button id="btnCancelFill" class="ghost">Cancel</button>
-        <button id="btnConfirmFill" class="success">Save Trade</button>
+        <button type="button" id="btnCancelFill" class="ghost">Cancel</button>
+        <button type="button" id="btnConfirmFill" class="success">Save Trade</button>
       </div>
     </div>
   </div>
 
-<script src="/app.js"></script>
+  <!-- ══ MODAL: CLOSE OPEN POSITION (non-blocking replacement for prompt) ═ -->
+  <div class="modal-backdrop" id="closePosModal" role="dialog" aria-modal="true" aria-labelledby="closePosTitle" aria-hidden="true">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <div>
+          <h3 id="closePosTitle">Close Position</h3>
+          <div class="muted" id="closePosSubtitle" style="margin-top:3px;"></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <label for="closePosPnl">Realized Net PnL (USD, e.g. 420 or -180)</label>
+        <input id="closePosPnl" type="number" step="0.01" value="0" />
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="btnCancelClosePos" class="ghost">Cancel</button>
+        <button type="button" id="btnConfirmClosePos" class="danger">Confirm Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Non-blocking Toast Host -->
+  <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
+
+<script type="module" src="/app.js"></script>
 </body>
 </html>

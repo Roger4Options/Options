@@ -32,8 +32,8 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
-from options_lab.core.pricing import bs_price_and_greeks, norm_cdf as _norm_cdf, norm_pdf as _norm_pdf, round_to_step
-from options_lab.strategies.jdb.backtest import compute_realized_vol
+from options_lab.core.pricing import bs_price_and_greeks, round_to_step
+from options_lab.core.indicators import compute_realized_vol
 
 
 # ---------------------------------------------------------------------------
@@ -558,7 +558,12 @@ class TimeFliesBacktester:
                             fees_and_slip=entry_slip + entry_comm,
                         )
 
-            equity_curve.append((bar.date, equity))
+            # Track true daily mark-to-market equity for drawdown (S13)
+            mtm_eq = equity
+            if active is not None:
+                cur_val_mtm, _ = _value_legs(active.legs, bar.date, bar.close, cur_iv, self.cfg)
+                mtm_eq = equity + (cur_val_mtm - active.net_entry_debit_per_lot) * active.lots - active.fees_and_slip
+            equity_curve.append((bar.date, mtm_eq))
 
         res = self._summarize(equity_curve, closed, skipped_by_vix)
         res["skipped_by_neg_vrp"] = skipped_by_neg_vrp
@@ -580,7 +585,7 @@ class TimeFliesBacktester:
             max_dd = max(max_dd, dd)
 
         wins = [t for t in trades if t.net_pnl > 0]
-        losses = [t for t in trades if t.net_pnl <= 0]
+        losses = [t for t in trades if t.net_pnl < 0]
         gross_win = sum(t.net_pnl for t in wins)
         gross_loss = abs(sum(t.net_pnl for t in losses))
         rocs = [t.roc_pct for t in trades]

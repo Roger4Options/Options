@@ -115,13 +115,21 @@ class TestJDBAdvisor(unittest.TestCase):
 
     def test_jdb_original_cake_cherry_proposal_and_rendering(self) -> None:
         acfg = AdvisorConfig(account_size=100_000.0, risk_per_trade=0.01, instrument_mode="jdb_original")
-        # Short C2 setup: Entry=280, Stop=290, Target=220 -> 1R=$1,000 (Cake=$667 -> 66 sh; Cherry=$333 -> K1/K2/K3 puts)
+        # Short C2 setup with $1k risk ($333 Cherry -> 0 affordable 12M put ladder sets on $280 stock -> M3 linear_only!)
         orig_s = build_jdb_original_proposal("short", 280.0, 290.0, 220.0, 0.25, 100_000.0, 1_000.0, acfg)
         self.assertEqual(orig_s["action"], "SHORT")
         self.assertEqual(orig_s["cake_shares"], 66)
+        self.assertEqual(orig_s["ladder_sets_for_cherry"], 0)
+        self.assertEqual(orig_s["actual_cherry_cost_usd"], 0.0)
         self.assertGreater(orig_s["strikes"]["K1"], orig_s["strikes"]["K2"])
         self.assertGreater(orig_s["strikes"]["K2"], orig_s["strikes"]["K3"])
-        self.assertGreater(orig_s["tail_rr_plus20pct"], orig_s["staged_rr_at_target"])
+        self.assertFalse(orig_s["passes_5x_staged"])
+        self.assertEqual(orig_s["recommended_vehicle"], "linear_only")
+
+        # Larger short account ($500k, $15k 1R -> $5k Cherry) can afford >= 1 put ladder set, showing tail > staged R/R
+        orig_s_big = build_jdb_original_proposal("short", 280.0, 290.0, 220.0, 0.25, 500_000.0, 15_000.0, acfg)
+        self.assertGreaterEqual(orig_s_big["ladder_sets_for_cherry"], 1)
+        self.assertGreater(orig_s_big["tail_rr_plus20pct"], orig_s_big["staged_rr_at_target"])
 
         # Long C3 setup with tight 3.7% stop and 3% risk ($3k -> 2/3=$2k Cake -> $54.2k notional > $50k 50% cap!)
         orig_l = build_jdb_original_proposal("long", 31.46, 30.30, 56.75, 0.28, 100_000.0, 3_000.0, acfg)
@@ -130,11 +138,10 @@ class TestJDBAdvisor(unittest.TestCase):
         self.assertLessEqual(orig_l["cake_notional_usd"], 50_000.0)
         self.assertLess(orig_l["strikes"]["K1"], orig_l["strikes"]["K2"])
         self.assertLess(orig_l["strikes"]["K2"], orig_l["strikes"]["K3"])
+        self.assertGreater(orig_l["tail_rr_plus20pct"], orig_l["staged_rr_at_target"])
 
         inst_o, sz_o = format_execution_cell({"jdb_original_proposal": orig_s}, "jdb_original")
-        # Short IWM-like put ladder has linear R/R 6.0x >= 5x but overpriced 12M put ladder < 5x -> flags linear_only!
-        self.assertFalse(orig_s["passes_5x_staged"])
-        self.assertEqual(orig_s["recommended_vehicle"], "linear_only")
+        # Short IWM-like put ladder has linear R/R 6.0x >= 5x but unaffordable/overpriced 12M put ladder -> flags linear_only!
         self.assertIn("100% Linear", inst_o)
         self.assertIn("FAILS 5x", sz_o)
 

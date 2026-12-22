@@ -1,7 +1,7 @@
 {
   "notes": "Copy to config/alerts.json (gitignored) or set TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID / DISCORD_WEBHOOK_URL env vars.",
   "console_enabled": true,
-  "windows_toast_enabled": true,
+  "desktop_notifications_enabled": false,
   "telegram_bot_token": "",
   "telegram_chat_id": "",
   "discord_webhook_url": ""

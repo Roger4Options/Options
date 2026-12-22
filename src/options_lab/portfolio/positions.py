@@ -6,10 +6,10 @@ import collections
 import dataclasses
 import datetime as dt
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any, Literal, Optional
+
+from options_lab.core.storage import atomic_write_json, file_lock as _positions_file_lock
 
 
 @dataclasses.dataclass
@@ -70,23 +70,11 @@ def load_positions(path: Optional[Path]) -> list[Position]:
 
 
 def save_positions(path: Path, positions: list[Position]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "positions": [dataclasses.asdict(p) for p in positions],
     }
-    raw = json.dumps(payload, indent=2) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=".positions_", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(raw)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_json(path, payload, prefix=".positions_")
 
 
 def add_position(
@@ -107,39 +95,51 @@ def add_position(
     target_price: Optional[float] = None,
     exit_by_date: Optional[str] = None,
 ) -> Position:
-    positions = load_positions(path)
-    edate = entry_date or dt.date.today().isoformat()
-    prefix = "TF" if sleeve == "timeflies" else ("MR" if sleeve == "mean_reversion" else "JDB")
-    sym_u = symbol.upper()
-    existing_ids = {p.id for p in positions}
-    base_id = f"{prefix}-{edate}-{sym_u}"
-    pid = base_id
-    suffix = 2
-    while pid in existing_ids:
-        pid = f"{base_id}-{suffix}"
-        suffix += 1
-    pos = Position(
-        id=pid,
-        sleeve=sleeve,
-        status="open",
-        symbol=sym_u,
-        category=category,
-        instrument=instrument,
-        direction=direction,
-        qty=qty,
-        entry_date=edate,
-        buying_power_usd=round(buying_power_usd, 2),
-        risk_usd=round(risk_usd, 2),
-        notes=notes,
-        entry_price=round(entry_price, 2) if entry_price is not None else None,
-        stop_price=round(stop_price, 2) if stop_price is not None else None,
-        k1_price=round(k1_price, 2) if k1_price is not None else None,
-        target_price=round(target_price, 2) if target_price is not None else None,
-        exit_by_date=exit_by_date,
-    )
-    positions.append(pos)
-    save_positions(path, positions)
-    return pos
+    if sleeve not in ("timeflies", "jdb", "mean_reversion", "mr"):
+        raise ValueError(f"Invalid sleeve '{sleeve}'.")
+    if direction not in ("long", "short", "neutral"):
+        raise ValueError(f"Invalid direction '{direction}'.")
+    sym_clean = str(symbol or "").strip().upper()
+    if not sym_clean:
+        raise ValueError("Position symbol cannot be empty.")
+    if int(qty) <= 0:
+        raise ValueError(f"Position qty must be > 0, got {qty}.")
+    if float(buying_power_usd) < 0 or float(risk_usd) < 0:
+        raise ValueError("Position buying_power_usd and risk_usd must be non-negative.")
+    with _positions_file_lock(path):
+        positions = load_positions(path)
+        edate = entry_date or dt.date.today().isoformat()
+        prefix = "TF" if sleeve == "timeflies" else ("MR" if sleeve == "mean_reversion" else "JDB")
+        sym_u = symbol.upper()
+        existing_ids = {p.id for p in positions}
+        base_id = f"{prefix}-{edate}-{sym_u}"
+        pid = base_id
+        suffix = 2
+        while pid in existing_ids:
+            pid = f"{base_id}-{suffix}"
+            suffix += 1
+        pos = Position(
+            id=pid,
+            sleeve=sleeve,
+            status="open",
+            symbol=sym_u,
+            category=category,
+            instrument=instrument,
+            direction=direction,
+            qty=qty,
+            entry_date=edate,
+            buying_power_usd=round(buying_power_usd, 2),
+            risk_usd=round(risk_usd, 2),
+            notes=notes,
+            entry_price=round(entry_price, 2) if entry_price is not None else None,
+            stop_price=round(stop_price, 2) if stop_price is not None else None,
+            k1_price=round(k1_price, 2) if k1_price is not None else None,
+            target_price=round(target_price, 2) if target_price is not None else None,
+            exit_by_date=exit_by_date,
+        )
+        positions.append(pos)
+        save_positions(path, positions)
+        return pos
 
 
 def close_position(
@@ -148,15 +148,22 @@ def close_position(
     realized_pnl_usd: float,
     exit_date: Optional[str] = None,
 ) -> Position:
-    positions = load_positions(path)
-    for p in positions:
-        if p.id == position_id:
-            p.status = "closed"
-            p.exit_date = exit_date or dt.date.today().isoformat()
-            p.realized_pnl_usd = round(realized_pnl_usd, 2)
-            save_positions(path, positions)
-            return p
-    raise KeyError(f"Position id not found: {position_id}")
+    with _positions_file_lock(path):
+        positions = load_positions(path)
+        for p in positions:
+            if p.id == position_id:
+                # M12 fix: refuse to overwrite an already-closed position!
+                if p.status == "closed":
+                    raise ValueError(
+                        f"Position '{position_id}' is already closed "
+                        f"(exit_date={p.exit_date}, realized_pnl=${p.realized_pnl_usd})."
+                    )
+                p.status = "closed"
+                p.exit_date = exit_date or dt.date.today().isoformat()
+                p.realized_pnl_usd = round(realized_pnl_usd, 2)
+                save_positions(path, positions)
+                return p
+        raise KeyError(f"Position id not found: {position_id}")
 
 
 def summarize_open_positions(
@@ -181,12 +188,14 @@ def summarize_open_positions(
     mr_used_bp = sum(p.buying_power_usd for p in mr_open)
     mr_used_risk = sum(p.risk_usd for p in mr_open)
 
-    jdb_rem_risk = max(0.0, jdb_max_open_risk_usd - jdb_used_risk)
+    # S7 fix: include open mean-reversion directional risk in combined open risk budget!
+    combined_dir_risk = jdb_used_risk + mr_used_risk
+    jdb_rem_risk = max(0.0, jdb_max_open_risk_usd - combined_dir_risk)
     tf_rem_bp = max(0.0, tf_target_bp_usd - tf_used_bp)
 
-    if jdb_used_risk > jdb_max_open_risk_usd + 1e-6:
+    if combined_dir_risk > jdb_max_open_risk_usd + 1e-6:
         jdb_cap_status = "OVER_CAP"
-    elif jdb_used_risk >= jdb_max_open_risk_usd * 0.90 and jdb_max_open_risk_usd > 0:
+    elif combined_dir_risk >= jdb_max_open_risk_usd * 0.90 and jdb_max_open_risk_usd > 0:
         jdb_cap_status = "NEAR_OR_AT_CAP"
     else:
         jdb_cap_status = "OK"

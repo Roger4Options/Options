@@ -155,13 +155,19 @@ def compute_signal_simulated_pnl(
             "note": "Waiting for live price",
         }
 
+    pos_sleeve: Literal["timeflies", "jdb", "mr"] = (
+        "timeflies" if sleeve == "timeflies" else ("mr" if sleeve == "mr" else "jdb")
+    )
+    pos_dir: Literal["long", "short", "neutral"] = (
+        "short" if direction == "short" else ("neutral" if direction == "neutral" else "long")
+    )
     syn_pos = Position(
         id="SIM",
-        sleeve=sleeve,
+        sleeve=pos_sleeve,
         symbol=str(sig.get("symbol", "")),
         category=str(sig.get("category", "")),
         instrument=inst,
-        direction=direction,
+        direction=pos_dir,
         qty=qty,
         buying_power_usd=bp,
         risk_usd=risk,
@@ -296,13 +302,25 @@ def _estimate_open_unrealized(
     inst = pos.instrument.lower()
 
     if inst in ("linear_shares", "shares", "stock"):
-        upnl = round(sign * (px - ep) * pos.qty, 2)
+        from options_lab.app.discovery import currency_to_usd_rate, infer_exchange_and_currency
+
+        exch = infer_exchange_and_currency(pos.symbol)
+        div = float(exch.get("price_divisor", 1.0))
+        ccy = str(exch.get("display_ccy", "USD"))
+        fx_usd = currency_to_usd_rate(ccy)
+        # Convert LSE pence (GBp) -> GBP cleanly; detect if user logged entry_price in GBP while Yahoo quote is GBp
+        px_disp = px / div
+        ep_disp = ep / div if (div > 1.0 and ep > px_disp * 15.0) else ep
+        move_pct_disp = round(((px_disp / ep_disp) - 1.0) * 100.0, 2) if ep_disp > 0 else move_pct
+        upnl_local = sign * (px_disp - ep_disp) * pos.qty
+        upnl = round(upnl_local * fx_usd, 2)
         ur = round(upnl / risk, 2) if risk > 0 else None
         ubp = round((upnl / bp) * 100.0, 1) if bp > 0 else None
+        note = "Exact linear mark" if ccy == "USD" else f"Linear mark ({ccy}->{ 'USD' } @ {fx_usd:.3f})"
         return {
-            "live_price": px, "unrealized_pnl_usd": upnl, "unrealized_r": ur,
-            "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct,
-            "is_estimate": False, "mark_note": "Exact linear mark",
+            "live_price": round(px_disp, 2), "unrealized_pnl_usd": upnl, "unrealized_r": ur,
+            "unrealized_bp_pct": ubp, "underlying_move_pct": move_pct_disp,
+            "is_estimate": ccy != "USD", "mark_note": note,
         }
 
     if inst in ("cme_micro_future", "cme_emini_future"):
@@ -626,9 +644,10 @@ def compute_portfolio_analytics(
             if mk.get("is_estimate"):
                 has_estimated_marks = True
 
-    # Closed-trade statistics & equity curve
+    # Closed-trade statistics & equity curve (D3: breakeven == 0 is NOT counted as a loss!)
     wins: list[float] = []
     losses: list[float] = []
+    breakevens = 0
     r_vals: list[float] = []
     equity = initial_capital
     peak = equity
@@ -642,8 +661,10 @@ def compute_portfolio_analytics(
         r_vals.append(r_mult)
         if pnl > 0:
             wins.append(pnl)
-        else:
+        elif pnl < 0:
             losses.append(pnl)
+        else:
+            breakevens += 1
 
         slv = by_sleeve.setdefault(
             p.sleeve,
@@ -863,7 +884,8 @@ def check_candidate_correlation_cap(
 ) -> dict[str, Any]:
     """Check whether adding a candidate JDB trade would breach the correlated equity directional cap."""
     d = (direction or "").lower()
-    if category not in EQUITY_BETA_CATEGORIES or d not in ("long", "short") or candidate_risk_usd <= 0:
+    # S8 fix: use `_is_equity_beta_category` consistently with `compute_directional_exposure`
+    if not _is_equity_beta_category(category) or d not in ("long", "short") or candidate_risk_usd <= 0:
         return {"would_breach": False, "badge": None, "warning": None}
 
     cur_side = float(exposure["equity_long_risk_usd"] if d == "long" else exposure["equity_short_risk_usd"])

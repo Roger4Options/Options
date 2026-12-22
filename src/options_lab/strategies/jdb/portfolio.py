@@ -285,9 +285,41 @@ class JDBPortfolioBacktester:
                     skipped_by_risk_cap += 1
                     continue
 
-                open_trades.append(self.engines[sig.ticker]._open_trade(sig, equity))
+                tr = self.engines[sig.ticker]._open_trade(sig, equity)
+                sig_bar_idx = self.date_index[sig.ticker].get(d)
+                sig_bar = self.engines[sig.ticker].bars[sig_bar_idx] if sig_bar_idx is not None else None
+                if sig.component == "C2_FIB50_SHORT" and sig_bar is not None and sig_bar.high >= sig.stop_price:
+                    tr.cake_exit_price = sig.stop_price
+                    tr.cake_exit_bar = sig_bar_idx
+                    tr.cake_exit_reason = "SL_same_bar"
+                    tr.cake_closed = True
+                    cake_pnl = (tr.cake_entry_price - sig.stop_price) * tr.cake_units
+                    for l in tr.option_legs:
+                        l.exit_price = 0.0
+                        l.exit_bar = sig_bar_idx
+                        l.exit_reason = "SL_same_bar"
+                        l.closed = True
+                    opt_pnl = sum(l.pnl for l in tr.option_legs)
+                    tr.total_pnl = cake_pnl + opt_pnl
+                    tr.r_multiple = tr.total_pnl / tr.risk_budget if tr.risk_budget > 0 else 0.0
+                    tr.exit_bar = sig_bar_idx
+                    tr.exit_date = d
+                    tr.closed = True
+                    equity += tr.total_pnl
+                    closed_trades.append(tr)
+                else:
+                    open_trades.append(tr)
 
-            equity_curve.append((d, equity))
+            # S13 fix: mark-to-market open linear equity for realistic intra-trade Max Drawdown
+            open_mtm = 0.0
+            for tr in open_trades:
+                if not tr.cake_closed and tr.cake_units > 0:
+                    b_idx = self.date_index[tr.signal.ticker].get(d)
+                    if b_idx is not None:
+                        px_now = self.engines[tr.signal.ticker].bars[b_idx].close
+                        s_dir = 1.0 if tr.signal.direction == "long" else -1.0
+                        open_mtm += s_dir * (px_now - tr.cake_entry_price) * tr.cake_units
+            equity_curve.append((d, equity + open_mtm))
 
         # Capture scanner diagnostics (recent signals + currently armed C2 setups) BEFORE end-of-data forced close
         for sym, eng in self.engines.items():
@@ -375,7 +407,7 @@ class JDBPortfolioBacktester:
             max_dd = max(max_dd, dd)
 
         wins = [tr for tr in trades if tr.total_pnl > 0]
-        losses = [tr for tr in trades if tr.total_pnl <= 0]
+        losses = [tr for tr in trades if tr.total_pnl < 0]
         gross_win = sum(tr.total_pnl for tr in wins)
         gross_loss = abs(sum(tr.total_pnl for tr in losses))
         r_multiples = [tr.r_multiple for tr in trades]

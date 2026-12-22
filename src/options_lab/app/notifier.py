@@ -17,6 +17,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 
+from options_lab.core.http import safe_http_post_json, validate_public_https_url
+
+
 def _sanitize_notification_text(text: str, max_len: int) -> str:
     """Strip ASCII control characters and collapse whitespace before passing to OS notification tools."""
     cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
@@ -24,8 +27,10 @@ def _sanitize_notification_text(text: str, max_len: int) -> str:
 
 
 def _is_safe_https_url(url: str) -> bool:
-    parsed = urllib.parse.urlparse(url.strip())
-    return parsed.scheme == "https" and bool(parsed.netloc)
+    try:
+        return bool(validate_public_https_url(url, resolve_dns=False))
+    except ValueError:
+        return False
 
 
 @dataclasses.dataclass
@@ -88,29 +93,24 @@ class AlertNotifier:
 
     def _send_telegram(self, title: str, message: str) -> bool:
         url = f"https://api.telegram.org/bot{self.cfg.telegram_bot_token}/sendMessage"
-        body = json.dumps({"chat_id": self.cfg.telegram_chat_id, "text": f"{title}\n{message}"}).encode("utf-8")
-        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                return 200 <= resp.status < 300
-        except (urllib.error.URLError, TimeoutError, OSError):
+            safe_http_post_json(url, {"chat_id": self.cfg.telegram_chat_id, "text": f"{title}\n{message}"}, timeout=8.0)
+            return True
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return False
 
     def _send_discord(self, title: str, message: str, severity: str) -> bool:
         if not _is_safe_https_url(self.cfg.discord_webhook_url):
             return False
         color = 0x22C55E if severity == "ACTION" else (0xF59E0B if severity == "WARN" else 0x3B82F6)
-        body = json.dumps({"embeds": [{"title": title, "description": message, "color": color}]}).encode("utf-8")
-        req = urllib.request.Request(
-            self.cfg.discord_webhook_url,
-            data=body,
-            headers={"Content-Type": "application/json", "User-Agent": "OptionsLab/2.0"},
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                return 200 <= resp.status < 300
-        except (urllib.error.URLError, TimeoutError, OSError):
+            safe_http_post_json(
+                self.cfg.discord_webhook_url,
+                {"embeds": [{"title": title, "description": message, "color": color}]},
+                timeout=8.0,
+            )
+            return True
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return False
 
     def _send_desktop_notification(self, title: str, message: str) -> bool:

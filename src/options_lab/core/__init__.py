@@ -1,5 +1,17 @@
-"""Shared core primitives: option pricing, Yahoo data/caching, and EU execution instruments."""
+"""Shared core primitives: calendar, indicators, pricing, data/caching, HTTP, storage, metrics, and instruments."""
 
+from options_lab.core.calendar import (
+    count_us_trading_days,
+    is_timeflies_entry_window,
+    is_us_early_close_day,
+    is_us_market_holiday,
+    is_us_market_hours,
+    next_weekly_fridays,
+    previous_us_trading_day,
+    snap_occ_friday_expiry,
+    to_ny_time,
+    us_market_close_minutes,
+)
 from options_lab.core.data import (
     Bar,
     bars_per_year_for_timeframe,
@@ -9,12 +21,36 @@ from options_lab.core.data import (
     resample_bars,
     save_csv_bars,
 )
+from options_lab.core.http import (
+    safe_http_get_bytes,
+    safe_http_get_text,
+    safe_http_post_json,
+    validate_public_https_url,
+)
+from options_lab.core.indicators import (
+    compute_atr,
+    compute_bollinger,
+    compute_ema,
+    compute_ibs,
+    compute_realized_vol,
+    compute_rsi,
+    compute_sma,
+)
 from options_lab.core.instruments import (
     CME_FUTURES_SPECS,
+    InstrumentMode,
+    VALID_INSTRUMENT_MODES,
     build_futures_proposal,
     build_jdb_original_proposal,
     build_vertical_spread_proposal,
     format_execution_cell,
+    select_most_efficient_instrument,
+)
+from options_lab.core.metrics import (
+    compute_equity_sharpe,
+    compute_max_drawdown_pct,
+    compute_profit_factor,
+    summarize_trade_stats,
 )
 from options_lab.core.pricing import (
     black_scholes_price,
@@ -24,24 +60,66 @@ from options_lab.core.pricing import (
     round_exchange_strike,
     round_to_step,
 )
+from options_lab.core.profiles import (
+    DEFAULT_BARBELL_MAX_ACCOUNT_USD,
+    list_profiles,
+    load_profile,
+    load_profiles_config,
+)
+from options_lab.core.storage import atomic_write_json, atomic_write_text, file_lock
 
 __all__ = [
     "Bar",
     "CME_FUTURES_SPECS",
+    "DEFAULT_BARBELL_MAX_ACCOUNT_USD",
+    "InstrumentMode",
+    "VALID_INSTRUMENT_MODES",
+    "atomic_write_json",
+    "atomic_write_text",
     "bars_per_year_for_timeframe",
     "black_scholes_price",
     "bs_price_and_greeks",
     "build_futures_proposal",
     "build_jdb_original_proposal",
     "build_vertical_spread_proposal",
+    "compute_atr",
+    "compute_bollinger",
+    "compute_ema",
+    "compute_equity_sharpe",
+    "compute_ibs",
+    "compute_max_drawdown_pct",
+    "compute_profit_factor",
+    "compute_realized_vol",
+    "compute_rsi",
+    "compute_sma",
+    "count_us_trading_days",
     "fetch_yahoo_bars",
+    "file_lock",
     "format_execution_cell",
+    "is_timeflies_entry_window",
+    "is_us_early_close_day",
+    "is_us_market_holiday",
+    "is_us_market_hours",
+    "list_profiles",
     "load_csv_bars",
     "load_or_fetch_yahoo_bars",
+    "load_profile",
+    "load_profiles_config",
+    "next_weekly_fridays",
     "norm_cdf",
     "norm_pdf",
+    "previous_us_trading_day",
     "resample_bars",
     "round_exchange_strike",
     "round_to_step",
+    "safe_http_get_bytes",
+    "safe_http_get_text",
+    "safe_http_post_json",
     "save_csv_bars",
+    "select_most_efficient_instrument",
+    "snap_occ_friday_expiry",
+    "summarize_trade_stats",
+    "to_ny_time",
+    "us_market_close_minutes",
+    "validate_public_https_url",
 ]

@@ -1,5 +1,6 @@
 {
-  "notes": "Key U.S. macro volatility events (FOMC decisions, CPI releases, NFP payrolls) for TimeFlies & JDB blackout warnings.",
+  "notes": "Key U.S. macro volatility events (FOMC decisions, CPI releases, NFP payrolls) for TimeFlies & JDB blackout warnings. FOMC dates verified against Federal Reserve schedule.",
+  "valid_until": "2027-06-30",
   "events": [
     {"date": "2026-12-16", "type": "FOMC", "label": "FOMC Rate Decision & SEP"},
     {"date": "2027-01-08", "type": "NFP", "label": "US Non-Farm Payrolls"},
@@ -16,7 +17,7 @@
     {"date": "2027-05-07", "type": "NFP", "label": "US Non-Farm Payrolls"},
     {"date": "2027-05-12", "type": "CPI", "label": "US CPI Inflation"},
     {"date": "2027-06-04", "type": "NFP", "label": "US Non-Farm Payrolls"},
-    {"date": "2027-06-09", "type": "CPI", "label": "US CPI Inflation"},
-    {"date": "2027-06-16", "type": "FOMC", "label": "FOMC Rate Decision & SEP"}
+    {"date": "2027-06-09", "type": "FOMC", "label": "FOMC Rate Decision & SEP (June 8-9)"},
+    {"date": "2027-06-10", "type": "CPI", "label": "US CPI Inflation"}
   ]
 }

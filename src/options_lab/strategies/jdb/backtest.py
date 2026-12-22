@@ -36,11 +36,16 @@ from options_lab.core.data import (
     bars_per_year_for_timeframe,
     fetch_yahoo_bars,
     load_csv_bars,
-    load_or_fetch_yahoo_bars,
     resample_bars,
-    save_csv_bars,
 )
-from options_lab.core.pricing import black_scholes_price, norm_cdf as _norm_cdf
+from options_lab.core.indicators import (
+    compute_bollinger,
+    compute_ema,
+    compute_realized_vol,
+    compute_rsi,
+    compute_sma,
+)
+from options_lab.core.pricing import black_scholes_price
 
 
 # ---------------------------------------------------------------------------
@@ -175,85 +180,9 @@ class Trade:
 
 
 # ---------------------------------------------------------------------------
-# Indicators (Strictly Causal) — Black-Scholes & Data imported from options_lab.core
+# Indicators (Strictly Causal) — Canonical implementations live in options_lab.core.indicators
+# (Re-exported here for backwards compatibility.)
 # ---------------------------------------------------------------------------
-
-def compute_sma(values: list[float], period: int) -> list[Optional[float]]:
-    out: list[Optional[float]] = [None] * len(values)
-    if period <= 0 or len(values) < period:
-        return out
-    running = sum(values[:period])
-    out[period - 1] = running / period
-    for i in range(period, len(values)):
-        running += values[i] - values[i - period]
-        out[i] = running / period
-    return out
-
-
-def compute_ema(values: list[float], period: int) -> list[Optional[float]]:
-    out: list[Optional[float]] = [None] * len(values)
-    if period <= 0 or len(values) < period:
-        return out
-    seed = sum(values[:period]) / period
-    out[period - 1] = seed
-    alpha = 2.0 / (period + 1.0)
-    prev = seed
-    for i in range(period, len(values)):
-        prev = alpha * values[i] + (1.0 - alpha) * prev
-        out[i] = prev
-    return out
-
-
-def compute_bollinger(
-    values: list[float], period: int = 20, num_std: float = 2.0
-) -> tuple[list[Optional[float]], list[Optional[float]], list[Optional[float]]]:
-    mid = compute_sma(values, period)
-    upper: list[Optional[float]] = [None] * len(values)
-    lower: list[Optional[float]] = [None] * len(values)
-    for i in range(period - 1, len(values)):
-        window = values[i - period + 1 : i + 1]
-        m = mid[i]
-        assert m is not None
-        variance = sum((x - m) ** 2 for x in window) / period
-        sd = math.sqrt(variance)
-        upper[i] = m + num_std * sd
-        lower[i] = m - num_std * sd
-    return upper, mid, lower
-
-
-def compute_rsi(values: list[float], period: int = 14) -> list[Optional[float]]:
-    n = len(values)
-    out: list[Optional[float]] = [None] * n
-    if n <= period:
-        return out
-    gains = [max(0.0, values[i] - values[i - 1]) for i in range(1, period + 1)]
-    losses = [max(0.0, values[i - 1] - values[i]) for i in range(1, period + 1)]
-    avg_gain = sum(gains) / period
-    avg_loss = sum(losses) / period
-    out[period] = 100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
-    for i in range(period + 1, n):
-        delta = values[i] - values[i - 1]
-        gain = max(0.0, delta)
-        loss = max(0.0, -delta)
-        avg_gain = (avg_gain * (period - 1) + gain) / period
-        avg_loss = (avg_loss * (period - 1) + loss) / period
-        out[i] = 100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
-    return out
-
-
-def compute_realized_vol(values: list[float], bars_per_year: float, window: int = 20) -> list[float]:
-    n = len(values)
-    vols = [0.30] * n
-    log_rets: list[Optional[float]] = [None] * n
-    for i in range(1, n):
-        if values[i] > 0 and values[i - 1] > 0:
-            log_rets[i] = math.log(values[i] / values[i - 1])
-    for i in range(window, n):
-        sample = [r for r in log_rets[i - window + 1 : i + 1] if r is not None]
-        if len(sample) >= 5:
-            sd = statistics.stdev(sample)
-            vols[i] = max(0.12, min(1.50, sd * math.sqrt(bars_per_year)))
-    return vols
 
 
 # ---------------------------------------------------------------------------
@@ -809,8 +738,9 @@ class JDBBacktester:
                         c2.armed = False
                     elif bar.high >= entry_50 and target_200 < entry_50:
                         fill_e = max(entry_50, bar.open)
-                        # Ensure remaining distance to stop meets min_stop_dist_pct and bar didn't blow past stop
-                        if fill_e < stop_70 and bar.high < stop_70 and (stop_70 - fill_e) / fill_e >= self.cfg.min_stop_dist_pct:
+                        # M2 fix (no look-ahead): do NOT skip bars where bar.high >= stop_70!
+                        # A resting limit order at entry_50 gets filled and then stopped out on the same bar (-1R).
+                        if fill_e < stop_70 and (stop_70 - fill_e) / fill_e >= self.cfg.min_stop_dist_pct:
                             rr = self._effective_rr_with_cake_cherry(
                                 fill_e, stop_70, target_200, "short", t, low_iv_regime=True
                             )
@@ -818,6 +748,8 @@ class JDBBacktester:
                                 tags = [c2.reason, "low_IV_retracement"]
                                 if neg_div:
                                     tags.append("C4_neg_RSI_div")
+                                if bar.high >= stop_70:
+                                    tags.append("same_bar_stop_hit")
                                 new_signals.append(
                                     Signal(
                                         t, bar.date, "C2_FIB50_SHORT", "short", fill_e, stop_70, target_200,
@@ -909,9 +841,37 @@ class JDBBacktester:
             for sig in new_signals:
                 all_signals.append(sig)
                 if not any(tr.signal.direction == sig.direction and not tr.cake_closed for tr in open_trades):
-                    open_trades.append(self._open_trade(sig, equity))
+                    tr = self._open_trade(sig, equity)
+                    # M2 fix: if a C2 limit entry was filled and stopped out on the same bar, book the -1R stop loss immediately!
+                    if sig.component == "C2_FIB50_SHORT" and bar.high >= sig.stop_price:
+                        tr.cake_exit_price = sig.stop_price
+                        tr.cake_exit_bar = t
+                        tr.cake_exit_reason = "SL_same_bar"
+                        tr.cake_closed = True
+                        cake_pnl = (tr.cake_entry_price - sig.stop_price) * tr.cake_units
+                        for l in tr.option_legs:
+                            l.exit_price = 0.0
+                            l.exit_bar = t
+                            l.exit_reason = "SL_same_bar"
+                            l.closed = True
+                        opt_pnl = sum(l.pnl for l in tr.option_legs)
+                        tr.total_pnl = cake_pnl + opt_pnl
+                        tr.r_multiple = tr.total_pnl / tr.risk_budget if tr.risk_budget > 0 else 0.0
+                        tr.exit_bar = t
+                        tr.exit_date = bar.date
+                        tr.closed = True
+                        equity += tr.total_pnl
+                        closed_trades.append(tr)
+                    else:
+                        open_trades.append(tr)
 
-            equity_curve.append((bar.date, equity))
+            # S13 fix: mark-to-market open linear equity so max drawdown captures intra-trade drawdowns
+            open_mtm = 0.0
+            for tr in open_trades:
+                if not tr.cake_closed and tr.cake_units > 0:
+                    s_dir = 1.0 if tr.signal.direction == "long" else -1.0
+                    open_mtm += s_dir * (bar.close - tr.cake_entry_price) * tr.cake_units
+            equity_curve.append((bar.date, equity + open_mtm))
 
         # Force mark-to-market close of any remaining open trades at the final bar
         if self.bars:
@@ -940,7 +900,7 @@ class JDBBacktester:
             max_dd = max(max_dd, dd)
 
         wins = [tr for tr in trades if tr.total_pnl > 0]
-        losses = [tr for tr in trades if tr.total_pnl <= 0]
+        losses = [tr for tr in trades if tr.total_pnl < 0]
         gross_win = sum(tr.total_pnl for tr in wins)
         gross_loss = abs(sum(tr.total_pnl for tr in losses))
         r_multiples = [tr.r_multiple for tr in trades]

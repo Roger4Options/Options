@@ -64,7 +64,7 @@ class BarbellConfig:
     timeflies_capital: float = 3_000.0          # Total cash sleeve reserved for TimeFlies (default $3,000)
     timeflies_target_bp: float = 1_000.0        # Target deployed Buying Power per TimeFlies position (~$1,000 inside $3k sleeve)
     jdb_risk_pct_of_sleeve: float = 0.03        # 3% of JDB sleeve ($510 on $17k = 2.55% of total $20k)
-    jdb_instrument: Literal["options", "mes", "both", "jdb_original"] = "both"  # options, mes, both, or jdb_original
+    jdb_instrument: Literal["auto", "options", "mes", "emini", "both", "jdb_original"] = "both"
     max_barbell_account_usd: float = 35_000.0   # Barbell (TimeFlies + JDB) is reserved for small accounts <= $35k
     allow_large_barbell: bool = False           # Must explicitly pass --force-barbell to run Barbell above $35k
     jdb_min_rr: float = 5.0
@@ -399,13 +399,15 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     s1 = report["sleeve1_timeflies"]
     s2 = report["sleeve2_jdb"]
 
-    inst_mode: Literal["options", "mes", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
+    inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
     jdb_role_label = {
+        "auto": "Auto-Selected Best Vehicle (CME Futures / EU Spreads / Cake+Cherry)",
         "options": "EU Vertical Option Spreads",
         "mes": "CME Micro Futures (`MES`/`MNQ`/`M2K` -> Opts Fallback)",
+        "emini": "CME E-Mini Futures (`ES`/`NQ`/`RTY` -> Micro/Opts Fallback)",
         "both": "EU Options Spreads + CME Micro Futures (`MES`/`MNQ`/`M2K`)",
         "jdb_original": "Original JDB Cake (2/3 Shares) + Cherry (1/3 K1/K2/K3 Ladder)",
-    }[inst_mode]
+    }.get(inst_mode, "EU Options Spreads + CME Futures")
 
     lines: list[str] = [
         f"# Unified EU Options Barbell Action Plan — `{report['as_of']}`",
@@ -515,13 +517,14 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             )
 
     # Sleeve 2 — JDB EU Spreads / CME Micro Futures (MES/MNQ/M2K/MGC)
-    inst_mode: Literal["options", "mes", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
     inst_col_name = {
+        "auto": "Auto-Selected Best Vehicle",
         "options": "EU Vertical Spread (`~180d`)",
         "mes": "CME Micro Futures (`MES`/`MNQ`/`M2K` -> Opts Fallback)",
+        "emini": "CME E-Mini Futures (`ES`/`NQ`/`RTY` -> Micro/Opts Fallback)",
         "both": "EU Options Spread / CME Micro Futures (`MES`/`MNQ`/`M2K`)",
         "jdb_original": "Original JDB Cake (2/3 Shares) + Cherry (1/3 K1/K2/K3 Ladder)",
-    }[inst_mode]
+    }.get(inst_mode, "EU Options Spread / CME Futures")
 
     lines.extend([
         "",
@@ -691,8 +694,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if bcfg.jdb_short_regime_ticker not in tickers:
             tickers.append(bcfg.jdb_short_regime_ticker)
             cat_map[bcfg.jdb_short_regime_ticker] = "Regime_Ref"
-        jdb_w, _ = fetch_watchlist_bars(tickers, "W", bcfg.years_weekly, args.cache_dir, args.refresh_cache)
-        jdb_m, _ = fetch_watchlist_bars(tickers, "M", bcfg.years_monthly, args.cache_dir, args.refresh_cache)
+        jdb_w, _ = fetch_watchlist_bars(tickers, "W", bcfg.years_weekly, args.cache_dir, args.refresh_cache, drop_incomplete=True)
+        jdb_m, _ = fetch_watchlist_bars(tickers, "M", bcfg.years_monthly, args.cache_dir, args.refresh_cache, drop_incomplete=True)
         tf_map = {}
         for sym in [s.strip().upper() for s in args.tf_symbols.split(",") if s.strip()]:
             try:

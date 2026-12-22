@@ -38,11 +38,16 @@ from options_lab.app.discovery import (
     validate_symbol,
 )
 from options_lab.core.data import load_or_fetch_yahoo_bars
+from options_lab.core.http import safe_http_get_text, validate_public_https_url
+from options_lab.core.storage import atomic_write_json as _core_atomic_write_json, file_lock
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
 
 _HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 _CASHTAG_RE = re.compile(r"(?<![A-Za-z0-9_])\$([A-Z]{1,5}(?:\.[A-Z]{1,2}|-[A-Z])?)(?![A-Za-z0-9])")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+# Currency codes that should never be extracted even with `$` (e.g. `$USD`, `$EUR`)
+_CASHTAG_IGNORE = {"USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "DKK", "SEK", "NOK"}
 
 # Common English/finance tokens that must NEVER be matched as bare tickers without `$`
 _STOP_WORDS = {
@@ -105,35 +110,15 @@ def validate_handle(handle: str) -> str:
 
 
 def validate_https_url(url: str) -> str:
-    u = str(url or "").strip()
-    if not u:
-        return ""
-    parsed = urllib.parse.urlparse(u)
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        raise ValueError("Feed/Post URL must start with https:// and include a valid host.")
-    host = (parsed.hostname or "").lower()
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.startswith("169.254."):
-        raise ValueError("Local/private feed URLs are not allowed.")
-    return u
+    return validate_public_https_url(url, resolve_dns=False)
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(payload, indent=2) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=".jdb_feed_", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(raw)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    _core_atomic_write_json(path, payload, prefix=".jdb_feed_")
 
 
-def load_social_config(root_dir: Path) -> dict[str, Any]:
+def _load_social_file_only(root_dir: Path) -> dict[str, Any]:
+    """Read raw config/social.json WITHOUT overlaying env vars (S1: never write env tokens to disk!)."""
     cfg: dict[str, Any] = {
         "handle": "JDB_trading",
         "rss_feed_url": "",
@@ -149,6 +134,11 @@ def load_social_config(root_dir: Path) -> dict[str, Any]:
                 cfg.update(raw)
         except (OSError, json.JSONDecodeError):
             pass
+    return cfg
+
+
+def load_social_config(root_dir: Path) -> dict[str, Any]:
+    cfg = _load_social_file_only(root_dir)
     env_tok = os.environ.get("X_BEARER_TOKEN", "").strip()
     if env_tok:
         cfg["x_bearer_token"] = env_tok
@@ -177,19 +167,20 @@ def public_social_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def save_social_config(root_dir: Path, updates: dict[str, Any]) -> dict[str, Any]:
-    cfg = load_social_config(root_dir)
-    if "handle" in updates and updates["handle"] is not None:
-        cfg["handle"] = validate_handle(str(updates["handle"]))
-    if "rss_feed_url" in updates and updates["rss_feed_url"] is not None:
-        cfg["rss_feed_url"] = validate_https_url(str(updates["rss_feed_url"]))
-    if "auto_add_to_watchlist" in updates:
-        cfg["auto_add_to_watchlist"] = bool(updates["auto_add_to_watchlist"])
-    if "x_bearer_token" in updates and str(updates["x_bearer_token"]).strip():
-        cfg["x_bearer_token"] = str(updates["x_bearer_token"]).strip()[:256]
-    # Do not accidentally persist env var if user didn't pass token and file didn't have one
+    # S1 fix: load ONLY disk file so X_BEARER_TOKEN env var is NEVER leaked into config/social.json!
     p = root_dir / "config" / "social.json"
-    _atomic_write_json(p, cfg)
-    return public_social_config(cfg)
+    with file_lock(p):
+        cfg = _load_social_file_only(root_dir)
+        if "handle" in updates and updates["handle"] is not None:
+            cfg["handle"] = validate_handle(str(updates["handle"]))
+        if "rss_feed_url" in updates and updates["rss_feed_url"] is not None:
+            cfg["rss_feed_url"] = validate_https_url(str(updates["rss_feed_url"]))
+        if "auto_add_to_watchlist" in updates:
+            cfg["auto_add_to_watchlist"] = bool(updates["auto_add_to_watchlist"])
+        if "x_bearer_token" in updates and str(updates["x_bearer_token"]).strip():
+            cfg["x_bearer_token"] = str(updates["x_bearer_token"]).strip()[:256]
+        _atomic_write_json(p, cfg)
+    return public_social_config(load_social_config(root_dir))
 
 
 def load_jdb_posts_store(path: Path) -> dict[str, Any]:
@@ -247,12 +238,13 @@ def parse_jdb_post(text: str, known_tickers: set[str] | None = None) -> dict[str
     clean = re.sub(r"\s+", " ", html.unescape(_HTML_TAG_RE.sub(" ", str(text or "")))).strip()
     low = clean.lower()
 
-    # 1. Tickers: explicit $CASHTAG first, then unambiguous known watchlist symbols
+    # 1. Tickers: explicit $CASHTAG first (allows $SPY, $QQQ, etc.; ignores currency codes like $USD),
+    # then unambiguous known watchlist symbols
     tickers: list[str] = []
     seen: set[str] = set()
     for m in _CASHTAG_RE.finditer(clean):
         sym = m.group(1).upper()
-        if sym in _STOP_WORDS or len(sym) < 1:
+        if sym in _CASHTAG_IGNORE or len(sym) < 1:
             continue
         try:
             sym = validate_symbol(sym)
@@ -335,26 +327,27 @@ def parse_jdb_post(text: str, known_tickers: set[str] | None = None) -> dict[str
     if any(w in low for w in ("vertical", "spread", "put spread", "call spread", "puts", "calls")):
         setup_hints.append("Options Execution")
 
-    # 5. Extract Explicit Price Levels Mentioned by JDB
+    # 5. Extract Explicit Price Levels Mentioned by JDB (D1: supports comma-separated thousands like 1,234.50)
+    num_pat = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     entry_px = _extract_level(
         clean,
         [
-            r"(?:entry|enter|trigger|limit|bounce|at|@)\s*(?:around|near|~|:|=)?\s*\$?(\d+(?:\.\d+)?)",
+            rf"(?:entry|enter|trigger|limit|bounce|at|@)\s*(?:around|near|~|:|=)?\s*\$?{num_pat}",
         ],
     )
     stop_px = _extract_level(
         clean,
         [
-            r"(?:\bsl\b|stop[\s-]*loss|\bstop\b|invalidation)\s*(?:at|@|near|~|:|=)?\s*\$?(\d+(?:\.\d+)?)",
+            rf"(?:\bsl\b|stop[\s-]*loss|\bstop\b|invalidation)\s*(?:at|@|near|~|:|=)?\s*\$?{num_pat}",
         ],
     )
     target_px = _extract_level(
         clean,
         [
-            r"(?:target|tgt|tp|ma200|200\s*ma)\s*(?:at|@|near|~|:|=)?\s*\$?(\d+(?:\.\d+)?)",
+            rf"(?:target|tgt|tp|ma200|200\s*ma)\s*(?:at|@|near|~|:|=)?\s*\$?{num_pat}",
         ],
     )
-    k1_px = _extract_level(clean, [r"\bk1\b\s*(?:at|@|near|~|:|=)?\s*\$?(\d+(?:\.\d+)?)"])
+    k1_px = _extract_level(clean, [rf"\bk1\b\s*(?:at|@|near|~|:|=)?\s*\$?{num_pat}"])
     rr_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:x\s*r/r|r/r|x\s*rr|:1\s*r/r)", low)
     rr_val = round(float(rr_match.group(1)), 1) if rr_match else None
 
@@ -566,12 +559,7 @@ def compare_ticker_jdb_vs_engine(
 
 
 def _http_get_text(url: str, headers: dict[str, str] | None = None, timeout: float = 10.0) -> str:
-    hdrs = {"User-Agent": "OptionsLab/1.0 (+local-research-desk)"}
-    if headers:
-        hdrs.update(headers)
-    req = urllib.request.Request(url, headers=hdrs)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    return safe_http_get_text(url, headers=headers, timeout=timeout, max_bytes=2 * 1024 * 1024, retries=1)
 
 
 def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> list[dict[str, Any]]:
@@ -607,6 +595,8 @@ def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> l
 
 def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[dict[str, Any]]:
     """Parse standard RSS 2.0 or Atom XML feed into normalized posts."""
+    if len(xml_text) > 2 * 1024 * 1024:
+        raise ValueError("RSS/Atom XML feed exceeds 2 MB safety limit.")
     root = ET.fromstring(xml_text)
     items: list[dict[str, Any]] = []
 
@@ -762,10 +752,13 @@ def ingest_jdb_post(
     }
 
     # Upsert newest-first, capped at max_posts
-    max_posts = int(load_social_config(root_dir).get("max_posts", 60) or 60)
-    updated = [record] + prior_posts
-    store["posts"] = updated[:max_posts]
-    save_jdb_posts_store(store_path, store)
+    with file_lock(store_path):
+        store = load_jdb_posts_store(store_path)
+        prior_posts_locked = [p for p in (store.get("posts") or []) if p.get("post_id") != pid]
+        max_posts = int(load_social_config(root_dir).get("max_posts", 60) or 60)
+        updated = [record] + prior_posts_locked
+        store["posts"] = updated[:max_posts]
+        save_jdb_posts_store(store_path, store)
     return record
 
 
@@ -802,10 +795,11 @@ def sync_remote_jdb_feed(
             new_records.append(rec)
             existing_ids.add(raw_post["post_id"])
 
-    store = load_jdb_posts_store(store_path)
-    store["last_sync_at"] = dt.datetime.now().isoformat(timespec="seconds")
-    store["last_sync_note"] = fetched.get("note", "")
-    save_jdb_posts_store(store_path, store)
+    with file_lock(store_path):
+        store = load_jdb_posts_store(store_path)
+        store["last_sync_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        store["last_sync_note"] = fetched.get("note", "")
+        save_jdb_posts_store(store_path, store)
     return {
         "ok": bool(fetched.get("ok")),
         "source": fetched.get("source"),
@@ -817,10 +811,11 @@ def sync_remote_jdb_feed(
 
 def delete_jdb_post(root_dir: Path, post_id: str) -> dict[str, Any]:
     store_path = root_dir / "data" / "jdb_posts.json"
-    store = load_jdb_posts_store(store_path)
-    store["posts"] = [p for p in (store.get("posts") or []) if p.get("post_id") != post_id]
-    save_jdb_posts_store(store_path, store)
-    return store
+    with file_lock(store_path):
+        store = load_jdb_posts_store(store_path)
+        store["posts"] = [p for p in (store.get("posts") or []) if p.get("post_id") != post_id]
+        save_jdb_posts_store(store_path, store)
+        return store
 
 
 def build_jdb_feed_payload(root_dir: Path) -> dict[str, Any]:

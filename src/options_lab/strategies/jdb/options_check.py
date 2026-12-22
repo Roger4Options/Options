@@ -147,7 +147,8 @@ def load_setups_from_json(path: Path) -> list[LiveSetupCheck]:
     out: list[LiveSetupCheck] = []
     for item in payload["setups"]:
         qs = tuple(LiveOptionQuote(**q) for q in item["quotes"])
-        assert len(qs) == 3
+        if len(qs) != 3:
+            raise ValueError(f"Setup '{item.get('ticker', '?')}' must provide exactly 3 option quotes, got {len(qs)}.")
         out.append(
             LiveSetupCheck(
                 ticker=item["ticker"],

@@ -30,10 +30,10 @@ import sys
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from options_lab.app.market_feed import is_us_market_holiday
+from options_lab.core.calendar import previous_us_trading_day as _previous_us_trading_day
 from options_lab.core.data import Bar
+from options_lab.core.indicators import compute_ema, compute_realized_vol
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
-from options_lab.strategies.jdb.backtest import compute_ema, compute_realized_vol
 from options_lab.strategies.timeflies.backtest import (
     SYMBOL_PROFILES,
     OptionContractLeg,
@@ -88,11 +88,7 @@ def compute_position_bpr_per_lot(
     return max(debit, down_bpr, up_bpr)
 
 
-def _previous_us_trading_day(d: dt.date) -> dt.date:
-    """Snap a date backward to the nearest open NYSE/CBOE trading day (OCC holiday expiration rule)."""
-    while d.weekday() >= 5 or is_us_market_holiday(d):
-        d -= dt.timedelta(days=1)
-    return d
+# _previous_us_trading_day imported from options_lab.core.calendar
 
 
 def next_weekly_fridays(as_of: dt.date, min_front_dte: int = 6) -> tuple[dt.date, dt.date]:

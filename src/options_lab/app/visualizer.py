@@ -59,12 +59,33 @@ def build_position_chart_payload(
 
     entry_px = float(pos.entry_price or 0.0)
     last_px = float(live_price or entry_px or 0.0)
-    ms_pl.setdefault("deployed_bp_usd", float(pos.buying_power_usd or 1000.0))
-    ms_pl.setdefault("recommended_bp_usd", float(pos.buying_power_usd or 1000.0))
-    ms_pl.setdefault("default_risk_usd", float(pos.risk_usd or 500.0))
-    ms_pl.setdefault("recommended_lots", max(1, int(pos.qty or 1)))
+    ms_pl["deployed_bp_usd"] = float(pos.buying_power_usd or ms_pl.get("deployed_bp_usd") or 1000.0)
+    ms_pl["recommended_bp_usd"] = float(pos.buying_power_usd or ms_pl.get("recommended_bp_usd") or 1000.0)
+    ms_pl["default_risk_usd"] = float(pos.risk_usd or ms_pl.get("default_risk_usd") or 500.0)
+    ms_pl["recommended_lots"] = max(1, int(pos.qty or 1))
+    ms_pl["entry_date"] = pos.entry_date
     if pos.exit_by_date:
-        ms_pl.setdefault("hard_exit_date", pos.exit_by_date)
+        ms_pl["hard_exit_date"] = pos.exit_by_date
+    if sleeve == "timeflies" and entry_px > 0 and last_px > 0:
+        from options_lab.app.journal import _estimate_open_unrealized
+        from options_lab.app.market_feed import LiveQuote
+        from options_lab.core.calendar import to_ny_time
+
+        ref_day = to_ny_time().date()
+        syn_q = LiveQuote(
+            symbol=pos.symbol,
+            price=last_px,
+            day_high=last_px,
+            day_low=last_px,
+            prev_close=entry_px,
+            change_pct=round(((last_px / entry_px) - 1.0) * 100.0, 2),
+            market_state="REGULAR",
+            as_of=ref_day.isoformat(),
+        )
+        mk = _estimate_open_unrealized(pos, syn_q, today=ref_day)
+        ms_pl["est_live_pnl_usd"] = mk.get("unrealized_pnl_usd")
+        ms_pl["est_live_bp_pct"] = mk.get("unrealized_bp_pct")
+        ms_pl["est_mark_note"] = mk.get("mark_note", "")
 
     synth_sig: dict[str, Any] = {
         "signal_key": f"POS:{pos.id}",
@@ -375,6 +396,23 @@ def evaluate_custom_broker_spread(
     risk_usd: float,
 ) -> dict[str, Any]:
     """Audit live broker Bid/Ask quotes for a custom vertical debit spread against <5% half-spread & R/R."""
+    import math as _math
+
+    for name, val in (
+        ("long_strike", long_strike),
+        ("short_strike", short_strike),
+        ("long_bid", long_bid),
+        ("long_ask", long_ask),
+        ("short_bid", short_bid),
+        ("short_ask", short_ask),
+        ("risk_usd", risk_usd),
+    ):
+        if not _math.isfinite(float(val)):
+            raise ValueError(f"Non-finite numeric value for '{name}': {val}")
+    if direction not in ("long", "short"):
+        raise ValueError(f"Invalid direction '{direction}': must be 'long' or 'short'.")
+    if long_strike <= 0 or short_strike <= 0 or risk_usd < 0:
+        raise ValueError("Strikes must be positive and risk_usd must be non-negative.")
     width = (long_strike - short_strike) if direction == "short" else (short_strike - long_strike)
     if width <= 0:
         raise ValueError("Invalid strike order for direction (for short: long_strike > short_strike; for long: short_strike > long_strike).")
@@ -436,9 +474,15 @@ def evaluate_custom_broker_spread(
 
 
 def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
+    from options_lab.core.calendar import to_ny_time
+
     sym = sig["symbol"]
     pl = sig.get("payload", {})
-    spot = float(sig.get("last_price") or sig.get("trigger_price") or 500.0)
+    is_open = bool(sig.get("tier") == "OPEN_POSITION" or sig.get("state") == "OPEN")
+    entry_spot = float(sig.get("trigger_price") or sig.get("last_price") or 500.0)
+    live_spot = float(sig.get("last_price") or entry_spot)
+    anchor_spot = entry_spot if (is_open and entry_spot > 0) else live_spot
+    spot = live_spot
     atm_iv = float(pl.get("atm_iv_pct", 20.0)) / 100.0
     max_iv = float(pl.get("max_iv_cap_pct", 25.0))
     rvol_20d = float(pl.get("rvol_20d_pct", atm_iv * 100.0))
@@ -463,7 +507,15 @@ def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
         max_utilization_pct=1.0,
         target_buying_power_usd=max(500.0, bp_target),
     )
-    ticket = build_live_friday_ticket(sym, dt.date.today(), spot, atm_iv, profile, acfg)
+    today_ny = to_ny_time().date()
+    ticket_as_of = today_ny
+    if is_open and pl.get("entry_date"):
+        try:
+            ticket_as_of = dt.date.fromisoformat(str(pl["entry_date"])[:10])
+        except ValueError:
+            ticket_as_of = today_ny
+
+    ticket = build_live_friday_ticket(sym, ticket_as_of, anchor_spot, atm_iv, profile, acfg)
     lots = max(1, int(pl.get("recommended_lots", ticket["recommended_lots"])))
     deployed_bp = round(float(pl.get("deployed_bp_usd", pl.get("recommended_bp_usd", ticket["deployed_buying_power_usd"]))), 2)
     tp_usd = round(deployed_bp * 0.10, 2)
@@ -499,11 +551,20 @@ def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
     be = dict(ticket["est_2dte_breakevens"])
     sig_lo = float(sig.get("stop_price") or 0.0)
     sig_hi = float(sig.get("target_price") or 0.0)
-    if sig_lo > 0 and sig_hi > sig_lo and spot > 0:
+    if sig_lo > 0 and sig_hi > sig_lo and anchor_spot > 0:
         be["downside"] = round(sig_lo, 2)
         be["upside"] = round(sig_hi, 2)
-        be["downside_pct"] = round(((sig_lo / spot) - 1.0) * 100.0, 2)
-        be["upside_pct"] = round(((sig_hi / spot) - 1.0) * 100.0, 2)
+        be["downside_pct"] = round(((sig_lo / anchor_spot) - 1.0) * 100.0, 2)
+        be["upside_pct"] = round(((sig_hi / anchor_spot) - 1.0) * 100.0, 2)
+
+    current_move_pct = round(((live_spot / anchor_spot) - 1.0) * 100.0, 2) if anchor_spot > 0 else 0.0
+    hard_exit_date = str(pl.get("hard_exit_date", ticket["hard_exit_date"]))
+    exit_due_today = bool(is_open and hard_exit_date and today_ny.isoformat() >= hard_exit_date)
+    inside_be = bool(
+        be.get("downside") is not None
+        and be.get("upside") is not None
+        and float(be["downside"]) <= live_spot <= float(be["upside"])
+    )
 
     return {
         "chart_type": "timeflies_payoff",
@@ -513,6 +574,13 @@ def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
         "execution_summary": exec_sum,
         "wait_note": sig.get("wait_note", ""),
         "spot": round(spot, 2),
+        "entry_spot": round(anchor_spot, 2),
+        "current_move_pct": current_move_pct,
+        "inside_breakevens": inside_be,
+        "est_live_pnl_usd": pl.get("est_live_pnl_usd"),
+        "est_live_bp_pct": pl.get("est_live_bp_pct"),
+        "est_mark_note": pl.get("est_mark_note", ""),
+        "exit_due_today": exit_due_today,
         "lots": lots,
         "deployed_bp_usd": deployed_bp,
         "tp_usd": tp_usd,
@@ -520,7 +588,7 @@ def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
         "breakevens": be,
         "front_expiry": pl.get("front_expiry", ticket["front_expiry"]),
         "back_expiry": pl.get("back_expiry", ticket["back_expiry"]),
-        "hard_exit_date": pl.get("hard_exit_date", ticket["hard_exit_date"]),
+        "hard_exit_date": hard_exit_date,
         "combo_a": combo_a,
         "combo_b": combo_b,
         "greeks": ticket["initial_greeks_per_lot"],

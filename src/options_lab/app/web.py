@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import threading
 import time
@@ -46,7 +47,10 @@ from options_lab.app.visualizer import (
     build_signal_chart_payload,
     evaluate_custom_broker_spread,
 )
+from options_lab.core.instruments import VALID_INSTRUMENT_MODES
 from options_lab.portfolio.positions import add_position, close_position, load_positions
+
+logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -100,11 +104,13 @@ class SignalAppController:
         db_path: Optional[Path] = None,
         positions_path: Optional[Path] = None,
         profile_override: Optional[dict[str, Any]] = None,
+        alerts_cfg_path: Optional[Path] = None,
+        cache_dir: Optional[Path] = None,
     ) -> None:
         self.root_dir = root_dir
         self.profiles_path = root_dir / "config" / "profiles.json"
-        self.alerts_cfg_path = root_dir / "config" / "alerts.json"
-        self.cache_dir = root_dir / "data" / "cache"
+        self.alerts_cfg_path = alerts_cfg_path if alerts_cfg_path is not None else (root_dir / "config" / "alerts.json")
+        self.cache_dir = cache_dir if cache_dir is not None else (root_dir / "data" / "cache")
         self.positions_path = positions_path or (root_dir / "data" / "positions.json")
         self.custom_tickers_path = self.positions_path.parent / "custom_tickers.json"
         self.db = SignalDB(db_path or (root_dir / "data" / "signals.db"))
@@ -119,9 +125,9 @@ class SignalAppController:
                     parsed_ov = json.loads(saved_ov)
                     if isinstance(parsed_ov, dict) and parsed_ov.get("name"):
                         self.profile_override = parsed_ov
-                except Exception:
-                    pass
-        self._op_lock = threading.Lock()
+                except (ValueError, TypeError):
+                    logger.warning("Ignoring malformed profile_override_json in app_meta")
+        self._op_lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -167,7 +173,9 @@ class SignalAppController:
         tf_cap = account if strategy_mode == "timeflies_only" else (0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else _finite_float(body.get("timeflies_capital", 3000.0), "timeflies_capital", min_val=0.0))
         tf_bp = 0.0 if strategy_mode in ("jdb_only", "mean_reversion_only") else _finite_float(body.get("timeflies_bp", min(1000.0, tf_cap)), "timeflies_bp", min_val=0.0)
         jdb_risk = _finite_float(body.get("jdb_risk", 0.02), "jdb_risk", min_val=0.001, max_val=0.25)
-        jdb_inst = str(body.get("jdb_instrument", "both"))
+        jdb_inst = str(body.get("jdb_instrument", "both")).strip().lower()
+        if jdb_inst not in VALID_INSTRUMENT_MODES:
+            raise ValueError(f"Unsupported jdb_instrument '{jdb_inst}'. Valid modes: {sorted(VALID_INSTRUMENT_MODES)}")
         refresh = bool(body.get("refresh_cache", False))
         watchlist_rel = _validate_watchlist_path(self.root_dir, body.get("watchlist"))
         tag_inst = "tf" if strategy_mode == "timeflies_only" else ("mr" if strategy_mode == "mean_reversion_only" else jdb_inst)
@@ -184,9 +192,10 @@ class SignalAppController:
             "allow_large_barbell": True,  # User explicitly chose Both in Custom Setup UI
             "description": f"Custom UI ({strategy_mode}{' + MR' if enable_mr and strategy_mode != 'mean_reversion_only' else ''}): ${account:,.0f}",
         }
-        self.profile_override = override
-        self.db.set_meta("profile_override_json", json.dumps(override))
-        return self.sync_now(profile_name=override["name"], refresh_cache=refresh)
+        with self._op_lock:
+            self.profile_override = override
+            self.db.set_meta("profile_override_json", json.dumps(override))
+            return self.sync_now(profile_name=override["name"], refresh_cache=refresh)
 
     def poll_now(self, market_closed_tag: Optional[bool] = None) -> dict[str, Any]:
         with self._op_lock:
@@ -206,32 +215,42 @@ class SignalAppController:
         return build_signal_chart_payload(sig, self.cache_dir)
 
     def get_position_chart(self, pos_id: str) -> dict[str, Any]:
-        positions = load_positions(self.positions_path)
-        pos = next((p for p in positions if p.id == pos_id), None)
-        if pos is None:
-            raise KeyError(f"Position not found: {pos_id}")
-        raw_q = self.db.get_meta("last_live_quotes_json") or "{}"
-        try:
-            quotes = json.loads(raw_q)
-        except Exception:
-            quotes = {}
-        q = quotes.get(pos.symbol)
-        live_px = float(q["price"]) if isinstance(q, dict) and q.get("price") is not None else None
-        matched = next(
-            (
-                s
-                for s in self.db.list_signals(self.active_profile)
-                if s["symbol"] == pos.symbol and s["sleeve"] == pos.sleeve
-            ),
-            None,
-        )
-        return build_position_chart_payload(pos, self.cache_dir, live_price=live_px, matched_signal=matched)
+        with self._op_lock:
+            positions = load_positions(self.positions_path)
+            pos = next((p for p in positions if p.id == pos_id), None)
+            if pos is None:
+                raise KeyError(f"Position not found: {pos_id}")
+            raw_q = self.db.get_meta("last_live_quotes_json") or "{}"
+            try:
+                quotes = json.loads(raw_q)
+            except (ValueError, TypeError):
+                quotes = {}
+            q = quotes.get(pos.symbol)
+            live_px = float(q["price"]) if isinstance(q, dict) and q.get("price") is not None else None
+            matched = next(
+                (
+                    s
+                    for s in self.db.list_signals(self.active_profile)
+                    if s["symbol"] == pos.symbol and s["sleeve"] == pos.sleeve
+                ),
+                None,
+            )
+            return build_position_chart_payload(pos, self.cache_dir, live_price=live_px, matched_signal=matched)
 
     def get_state(self) -> dict[str, Any]:
         snap = build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
         snap["discovery_universes"] = list_universe_packs(self.root_dir)
         snap["custom_tickers"] = load_custom_tickers(self.custom_tickers_path)
         snap["jdb_feed"] = build_jdb_feed_payload(self.root_dir)
+        active_wl = "config/watchlists/jdb_50.json"
+        if self.profile_override and self.profile_override.get("jdb_watchlist"):
+            active_wl = str(self.profile_override["jdb_watchlist"])
+        else:
+            for p in snap.get("profiles") or []:
+                if p.get("name") == snap.get("active_profile") and p.get("jdb_watchlist"):
+                    active_wl = str(p["jdb_watchlist"])
+                    break
+        snap["active_watchlist"] = active_wl
         return snap
 
     def _active_account_usd(self) -> float:
@@ -380,6 +399,9 @@ class SignalAppController:
             sig = self.db.get_signal(signal_key)
             if sig is None:
                 raise KeyError(f"Signal not found: {signal_key}")
+            # M12 fix: prevent accidental double-click / duplicate fills on an already-FILLED signal
+            if str(sig.get("state") or "").upper() == "FILLED":
+                raise ValueError(f"Signal '{signal_key}' is already marked FILLED.")
             payload = sig.get("payload", {})
             qty = int(body.get("qty", payload.get("recommended_qty", payload.get("recommended_lots", 1))))
             if qty < 1 or qty > 100_000:
@@ -469,6 +491,7 @@ class SignalAppController:
                         self.poll_now()
                     maybe_run_scheduled_jobs(self)
                 except Exception as exc:
+                    logger.exception("Background watcher tick failed")
                     self.db.set_meta("last_error", str(exc)[:240])
 
         self._thread = threading.Thread(target=_loop, name="options-lab-watcher", daemon=True)
@@ -476,13 +499,22 @@ class SignalAppController:
 
     def stop_background_watcher(self) -> None:
         self._stop_event.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
         self.db.set_meta("watcher_running", "false")
 
 
 def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            super().setup()
+            try:
+                self.request.settimeout(30.0)
+            except OSError:
+                pass
+
         def log_message(self, format: str, *args: Any) -> None:
-            return  # Keep terminal clean for signal alerts
+            logger.debug("HTTP %s - %s", self.address_string(), format % args)
 
         def _send_security_headers(self) -> None:
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -490,7 +522,7 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
             )
 
         def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
@@ -503,24 +535,43 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(raw)
 
-        def _read_json_body(self) -> dict[str, Any]:
+        def _read_json_body(self) -> tuple[Optional[dict[str, Any]], Optional[tuple[int, str]]]:
+            """Parse JSON request body strictly (S12: reject malformed JSON / >1MB payloads instead of silently using {})."""
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None or str(raw_len).strip() == "":
+                return {}, None
             try:
-                length = int(self.headers.get("Content-Length", "0") or 0)
+                length = int(raw_len)
             except ValueError:
-                return {}
-            if length <= 0 or length > 1_048_576:
-                return {}
+                return None, (int(HTTPStatus.BAD_REQUEST), "Invalid Content-Length header.")
+            if length < 0:
+                return None, (int(HTTPStatus.BAD_REQUEST), "Negative Content-Length header.")
+            if length == 0:
+                return {}, None
+            if length > 1_048_576:
+                return None, (int(HTTPStatus.REQUEST_ENTITY_TOO_LARGE), "Request body exceeds 1 MB limit.")
             raw = self.rfile.read(length)
             try:
                 parsed = json.loads(raw.decode("utf-8"))
-                return parsed if isinstance(parsed, dict) else {}
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return {}
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return None, (int(HTTPStatus.BAD_REQUEST), f"Malformed JSON body: {exc}")
+            if not isinstance(parsed, dict):
+                return None, (int(HTTPStatus.BAD_REQUEST), "JSON request body must be an object.")
+            return parsed, None
 
         def do_GET(self) -> None:
             if not _is_allowed_local_host(self.headers.get("Host") or ""):
                 self._send_json({"ok": False, "error": "Forbidden Host header."}, status=HTTPStatus.FORBIDDEN)
                 return
+            try:
+                self._handle_get()
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            except Exception:
+                logger.exception("Unhandled error in GET %s", self.path)
+                self._send_json({"ok": False, "error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _handle_get(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             if path in ("/", "/index.html"):
@@ -552,6 +603,21 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(js)
+                return
+            if path.startswith("/js/") and path.endswith(".js"):
+                js_dir = (STATIC_DIR / "js").resolve()
+                cand = (STATIC_DIR / path.lstrip("/")).resolve()
+                if not cand.is_relative_to(js_dir) or not cand.is_file():
+                    self._send_json({"ok": False, "error": "Not found"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                js_mod = cand.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self._send_security_headers()
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(js_mod)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(js_mod)
                 return
             if path == "/favicon.ico":
                 self.send_response(HTTPStatus.NO_CONTENT)
@@ -619,7 +685,7 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             if path == "/api/jdb-feed":
                 self._send_json({"ok": True, "feed": build_jdb_feed_payload(ctrl.root_dir)})
                 return
-            self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
+            self._send_json({"ok": False, "error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def _check_csrf(self) -> bool:
             """Reject cross-origin / DNS-rebinding / non-JSON form POSTs."""
@@ -636,12 +702,23 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
             return True
 
         def do_POST(self) -> None:
-            body = self._read_json_body()
             if not self._check_csrf():
+                # Drain small unread POST payload so Windows TCP doesn't send RST (WinError 10053) before client reads 403
+                try:
+                    clen = min(max(0, int(self.headers.get("Content-Length", "0") or "0")), 4096)
+                    if clen > 0:
+                        self.rfile.read(clen)
+                except Exception:
+                    pass
                 self._send_json(
                     {"ok": False, "error": "Forbidden: JSON Content-Type and X-OptionsLab-Client header required."},
                     status=HTTPStatus.FORBIDDEN,
                 )
+                return
+            body, body_err = self._read_json_body()
+            if body_err is not None or body is None:
+                status_code, msg = body_err or (int(HTTPStatus.BAD_REQUEST), "Invalid JSON body.")
+                self._send_json({"ok": False, "error": msg}, status=status_code)
                 return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
@@ -654,8 +731,9 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                     self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
                     return
                 if path == "/api/custom-sync":
-                    res = ctrl.sync_custom(body)
-                    ctrl.poll_now()
+                    with ctrl._op_lock:
+                        res = ctrl.sync_custom(body)
+                        ctrl.poll_now()
                     self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
                     return
                 if path == "/api/poll":
@@ -736,9 +814,12 @@ def _make_handler(ctrl: SignalAppController) -> type[BaseHTTPRequestHandler]:
                     )
                     self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
                     return
-                self._send_json({"error": "Unknown endpoint"}, status=HTTPStatus.NOT_FOUND)
-            except Exception as exc:
+                self._send_json({"ok": False, "error": "Unknown endpoint"}, status=HTTPStatus.NOT_FOUND)
+            except (ValueError, KeyError, TypeError) as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            except Exception:
+                logger.exception("Unhandled error in POST %s", path)
+                self._send_json({"ok": False, "error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
     return Handler
 
@@ -779,19 +860,24 @@ def run_web_app(
     url = f"http://{host}:{port}"
     print(f"\n=== Options Lab Signal-to-Entry App running at {url} ===", flush=True)
     print(f"Profile: {ctrl.active_profile} | Fast Poll: every {poll_interval_sec}s | Press Ctrl+C to stop.\n", flush=True)
+    browser_timer: Optional[threading.Timer] = None
     if open_browser:
         def _safe_open() -> None:
             try:
                 webbrowser.open(url)
             except Exception:
-                pass
-        threading.Timer(0.6, _safe_open).start()
+                logger.debug("Failed to auto-open browser", exc_info=True)
+        browser_timer = threading.Timer(0.6, _safe_open)
+        browser_timer.daemon = True
+        browser_timer.start()
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n[App] Shutting down watcher and server...", flush=True)
     finally:
+        if browser_timer is not None:
+            browser_timer.cancel()
         ctrl.stop_background_watcher()
         server.server_close()
     return 0
@@ -835,13 +921,21 @@ def run_headless_watcher(
 
     _tick()
     if once:
+        try:
+            maybe_run_scheduled_jobs(ctrl)
+        except Exception as exc:
+            print(f"[Watch] Scheduled job warning: {exc}", flush=True)
         return 0
     print(f"[Watch] Polling every {poll_interval_sec}s (Ctrl+C to stop)...", flush=True)
     try:
         while True:
             time.sleep(poll_interval_sec)
-            if not market_hours_only or is_us_market_hours():
-                _tick()
+            try:
+                if not market_hours_only or is_us_market_hours():
+                    _tick()
+                maybe_run_scheduled_jobs(ctrl)
+            except Exception as exc:
+                print(f"[Watch] Transient poll/schedule error (continuing): {exc}", flush=True)
     except KeyboardInterrupt:
         print("\n[Watch] Stopped.")
     return 0

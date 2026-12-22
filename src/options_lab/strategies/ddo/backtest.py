@@ -18,13 +18,11 @@ from typing import Any, Literal, Optional
 
 from options_lab.core.data import Bar
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
-from options_lab.strategies.jdb.backtest import compute_realized_vol
+from options_lab.core.indicators import compute_realized_vol
 from options_lab.strategies.timeflies.backtest import (
-    SYMBOL_PROFILES,
     OptionContractLeg,
     TimeFliesConfig,
     _value_legs,
-    load_symbol_and_vol_series,
     surface_iv,
 )
 
@@ -47,6 +45,33 @@ class DDOBacktestConfig:
     years: int = 12
 
 
+def _compute_net_greeks(
+    legs: list[OptionContractLeg],
+    as_of: dt.date,
+    spot: float,
+    atm_iv: float,
+    surf_cfg: TimeFliesConfig,
+) -> dict[str, float]:
+    """Compute true net position Greeks (delta, gamma, theta/day, vega/1% IV) in USD per lot."""
+    net_d = net_g = net_t = net_v = 0.0
+    for leg in legs:
+        rem_days = max(1, (leg.expiry_date - as_of).days)
+        t_yr = rem_days / 365.0
+        iv = surface_iv(spot=spot, strike=leg.strike, t_years=t_yr, atm_iv_30d=atm_iv, cfg=surf_cfg)
+        _, d, g, th, vg = bs_price_and_greeks(spot, leg.strike, t_yr, surf_cfg.risk_free_rate, iv, leg.option_type)
+        mult = leg.qty * 100.0
+        net_d += d * mult
+        net_g += g * mult
+        net_t += th * mult
+        net_v += vg * mult
+    return {
+        "delta": round(net_d, 2),
+        "gamma": round(net_g, 4),
+        "theta_per_day_usd": round(net_t, 2),
+        "vega_per_1pct_iv_usd": round(net_v, 2),
+    }
+
+
 def strike_for_put_delta(
     spot: float,
     t_years: float,
@@ -64,7 +89,7 @@ def strike_for_put_delta(
     best_err = 999.0
     k = lo_k
     while k <= hi_k + 1e-9:
-        iv = surface_iv(atm_iv, spot, k, t_years, cfg_surface)
+        iv = surface_iv(spot=spot, strike=k, t_years=t_years, atm_iv_30d=atm_iv, cfg=cfg_surface)
         _, delta, _, _, _ = bs_price_and_greeks(spot, k, t_years, rate, iv, "put")
         err = abs(abs(delta) - target_abs_delta)
         if err < best_err:
@@ -102,7 +127,8 @@ def build_ddo_structure(
             OptionContractLeg("ShortPut20D", "put", k_short, exp, -1, 0.0),
             OptionContractLeg("LongPut13D", "put", k_long, exp, +1, 0.0),
         ]
-        val_usd, greeks = _value_legs(legs, as_of, spot, atm_iv, surf_cfg)
+        val_usd, leg_prices = _value_legs(legs, as_of, spot, atm_iv, surf_cfg)
+        greeks = _compute_net_greeks(legs, as_of, spot, atm_iv, surf_cfg)
         net_credit = max(0.0, -val_usd)
         bpr = max(100.0, width * 100.0 - net_credit)
         tp_usd = round(net_credit * 0.50, 2)
@@ -115,6 +141,7 @@ def build_ddo_structure(
             "exit_dte": exit_dte,
             "expiry": exp,
             "legs": legs,
+            "leg_prices": [round(p, 2) for p in leg_prices],
             "leg_contracts_per_lot": 2,
             "entry_value_usd": round(val_usd, 2),
             "net_credit_usd": round(net_credit, 2),
@@ -144,7 +171,8 @@ def build_ddo_structure(
             OptionContractLeg("BodyPut20D", "put", k_body, exp, -2, 0.0),
             OptionContractLeg("LowerPutBroken", "put", k_lower, exp, +1, 0.0),
         ]
-        val_usd, greeks = _value_legs(legs, as_of, spot, atm_iv, surf_cfg)
+        val_usd, leg_prices = _value_legs(legs, as_of, spot, atm_iv, surf_cfg)
+        greeks = _compute_net_greeks(legs, as_of, spot, atm_iv, surf_cfg)
         net_credit = -val_usd  # Positive = credit, negative = debit
         broken_excess = max(0.0, w_out - w_in)
         bpr = max(100.0, broken_excess * 100.0 - net_credit)
@@ -158,6 +186,7 @@ def build_ddo_structure(
             "exit_dte": exit_dte,
             "expiry": exp,
             "legs": legs,
+            "leg_prices": [round(p, 2) for p in leg_prices],
             "leg_contracts_per_lot": 4,
             "entry_value_usd": round(val_usd, 2),
             "net_credit_usd": round(net_credit, 2),
@@ -193,7 +222,8 @@ def build_ddo_structure(
         OptionContractLeg("HedgeShort15D", "put", k_short2, exp, -2, 0.0),
         OptionContractLeg("HedgeLong5D", "put", k_long2, exp, +2, 0.0),
     ]
-    val_usd, greeks = _value_legs(legs, as_of, spot, atm_iv, surf_cfg)
+    val_usd, leg_prices = _value_legs(legs, as_of, spot, atm_iv, surf_cfg)
+    greeks = _compute_net_greeks(legs, as_of, spot, atm_iv, surf_cfg)
     net_credit = -val_usd
     # Worst-case crash below k_long2: trap pays +w_trap*100, 2x hedge spread loses -2*w_hedge*100
     bpr = max(100.0, (2.0 * w_hedge - w_trap) * 100.0 - net_credit)
@@ -207,6 +237,7 @@ def build_ddo_structure(
         "exit_dte": exit_dte,
         "expiry": exp,
         "legs": legs,
+        "leg_prices": [round(p, 2) for p in leg_prices],
         "leg_contracts_per_lot": 6,
         "entry_value_usd": round(val_usd, 2),
         "net_credit_usd": round(net_credit, 2),
@@ -261,8 +292,9 @@ def run_ddo_backtest(
         iv = vol_map.get(b.date, rvol_20[i] * 1.15)
         iv = max(0.08, min(1.20, iv))
 
-        # 1. Mark & manage all open trades first
+        # 1. Mark & manage all open trades first (tracking true daily MTM drawdown!)
         still_open: list[dict[str, Any]] = []
+        unrealized_day = 0.0
         for tr in open_trades:
             rem_dte = (tr["expiry"] - b.date).days
             cur_val, _ = _value_legs(tr["legs"], b.date, b.close, iv, surf_cfg)
@@ -279,9 +311,6 @@ def run_ddo_backtest(
 
             if exit_reason is not None:
                 equity += net_pnl
-                peak = max(peak, equity)
-                dd = ((peak - equity) / peak * 100.0) if peak > 0 else 0.0
-                max_dd_pct = max(max_dd_pct, dd)
                 total_costs += tr["rt_cost_usd"]
                 closed_trades.append(
                     {
@@ -296,8 +325,13 @@ def run_ddo_backtest(
                     }
                 )
             else:
+                unrealized_day += gross_pnl_lot * tr["lots"]
                 still_open.append(tr)
         open_trades = still_open
+        mtm_eq = equity + unrealized_day
+        peak = max(peak, mtm_eq)
+        dd = ((peak - mtm_eq) / peak * 100.0) if peak > 0 else 0.0
+        max_dd_pct = max(max_dd_pct, dd)
 
         # 2. Entry check on Fridays (or Thursdays if Friday is a holiday -> weekday == 4, or last trading day of week)
         is_week_end = (i + 1 < len(bars) and bars[i + 1].date.weekday() < b.date.weekday()) or (b.date.weekday() == 4)
@@ -342,9 +376,36 @@ def run_ddo_backtest(
             }
         )
 
+    # Mark and force-close any still-open trades at end of series so unrealized PnL is booked
+    if open_trades and bars:
+        last_b = bars[-1]
+        last_iv = max(0.08, vol_map.get(last_b.date, 0.18))
+        for tr in open_trades:
+            cur_val, _ = _value_legs(tr["legs"], last_b.date, last_b.close, last_iv, surf_cfg)
+            pnl_per_lot = cur_val - tr["entry_value_usd"]
+            net_pnl = pnl_per_lot * tr["lots"] - tr["rt_cost_usd"]
+            equity += net_pnl
+            total_costs += tr["rt_cost_usd"]
+            peak = max(peak, equity)
+            max_dd_pct = max(max_dd_pct, ((peak - equity) / peak) * 100.0 if peak > 0 else 0.0)
+            bpr_tot = tr["bpr_per_lot_usd"] * tr["lots"]
+            closed_trades.append(
+                {
+                    "entry_date": tr["entry_date"].isoformat(),
+                    "exit_date": last_b.date.isoformat(),
+                    "hold_days": (last_b.date - tr["entry_date"]).days,
+                    "exit_reason": "EOD_FORCE_CLOSE",
+                    "lots": tr["lots"],
+                    "bpr_usd": round(bpr_tot, 2),
+                    "pnl_usd": round(net_pnl, 2),
+                    "roc_pct": round((net_pnl / bpr_tot) * 100.0, 2) if bpr_tot > 0 else 0.0,
+                }
+            )
+        open_trades.clear()
+
     n = len(closed_trades)
     wins = [t["pnl_usd"] for t in closed_trades if t["pnl_usd"] > 0]
-    losses = [t["pnl_usd"] for t in closed_trades if t["pnl_usd"] <= 0]
+    losses = [t["pnl_usd"] for t in closed_trades if t["pnl_usd"] < 0]
     gross_w = sum(wins)
     gross_l = abs(sum(losses))
     pf = round(gross_w / gross_l, 2) if gross_l > 0 else (99.9 if gross_w > 0 else 0.0)

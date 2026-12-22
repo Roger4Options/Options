@@ -21,15 +21,15 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
-from options_lab.app.market_feed import is_us_market_holiday
+from options_lab.core.calendar import is_us_market_holiday, snap_occ_friday_expiry as _snap_to_trading_friday
 from options_lab.core.data import Bar
+from options_lab.core.indicators import compute_realized_vol
 from options_lab.strategies.ddo.backtest import (
     DDOBacktestConfig,
     StrategyId,
     build_ddo_structure,
     run_ddo_backtest,
 )
-from options_lab.strategies.jdb.backtest import compute_realized_vol
 from options_lab.strategies.timeflies.backtest import load_symbol_and_vol_series
 
 ALL_DDO_STRATEGIES: tuple[StrategyId, ...] = ("DDO_CPS", "DDO_BWBF", "DDO_1122")
@@ -49,18 +49,7 @@ class DDOAdvisorConfig:
     years_backtest: int = 12
 
 
-def _snap_to_trading_friday(as_of: dt.date, target_dte: int) -> dt.date:
-    """Snap target_dte to the nearest Friday expiry, rolling back off NYSE holidays (OCC rule)."""
-    d = as_of + dt.timedelta(days=target_dte)
-    # Snap to nearest Friday (weekday == 4)
-    delta = (4 - d.weekday()) % 7
-    if delta > 3:
-        d -= dt.timedelta(days=7 - delta)
-    else:
-        d += dt.timedelta(days=delta)
-    while d.weekday() >= 5 or is_us_market_holiday(d):
-        d -= dt.timedelta(days=1)
-    return d
+# Friday expiry snapping imported cleanly from options_lab.core.calendar (_snap_to_trading_friday)
 
 
 def run_ddo_weekly_advisor(

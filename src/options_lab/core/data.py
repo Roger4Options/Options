@@ -5,10 +5,37 @@ from __future__ import annotations
 import csv
 import dataclasses
 import datetime as dt
+import io
 import json
+import logging
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Literal, Optional
+
+from options_lab.core.calendar import is_us_market_holiday, to_ny_time, us_market_close_minutes
+from options_lab.core.storage import atomic_write_text
+
+logger = logging.getLogger(__name__)
+
+# Records tickers whose latest load fell back to stale local cache due to Yahoo fetch failure
+_STALE_FALLBACKS_LOCK = threading.Lock()
+LAST_STALE_FALLBACKS: dict[str, str] = {}
+
+
+def _ny_now_and_close(now_utc: Optional[dt.datetime] = None) -> tuple[dt.datetime, int]:
+    """Return current US Eastern datetime and today's NYSE close time in minutes (780 on half-days, 960 normally)."""
+    ny = to_ny_time(now_utc)
+    return ny, us_market_close_minutes(ny.date())
+
+
+def _has_remaining_us_trading_day_in_month(ref: dt.date) -> bool:
+    cur = ref + dt.timedelta(days=1)
+    while cur.month == ref.month:
+        if cur.weekday() < 5 and not is_us_market_holiday(cur):
+            return True
+        cur += dt.timedelta(days=1)
+    return False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -25,9 +52,20 @@ def resample_bars(
     timeframe: Literal["D", "W", "M", "Q"],
     drop_incomplete: bool = False,
     reference_date: Optional[dt.date] = None,
+    now_utc: Optional[dt.datetime] = None,
 ) -> list[Bar]:
-    if timeframe == "D" or not daily_bars:
-        return list(daily_bars)
+    if not daily_bars:
+        return []
+    if timeframe == "D":
+        out_d = sorted(daily_bars, key=lambda x: x.date)
+        if drop_incomplete and out_d:
+            ny, close_mins = _ny_now_and_close(now_utc)
+            ref = reference_date or ny.date()
+            ny_mins = ny.hour * 60 + ny.minute
+            # If bar is from today's still-open session (before NYSE close + 5m), drop the incomplete daily candle
+            if out_d[-1].date == ref and reference_date is None and ny.weekday() < 5 and ny_mins < (close_mins + 5):
+                out_d.pop()
+        return out_d
 
     def bucket_key(d: dt.date) -> tuple[int, int]:
         if timeframe == "W":
@@ -62,19 +100,28 @@ def resample_bars(
     if cur_key is not None:
         grouped.append(Bar(cur_d, cur_o, cur_h, cur_l, cur_c))
 
-    # Drop in-progress current week/month bar on mid-week runs so signals don't flicker before candle close
+    # Drop in-progress current week/month/quarter bar using US Eastern market time (never local OS clock!)
     if drop_incomplete and grouped:
-        ref = reference_date or dt.date.today()
+        ny, close_mins = _ny_now_and_close(now_utc)
+        ref = reference_date or ny.date()
+        ny_mins = ny.hour * 60 + ny.minute
+        market_still_open_today = (reference_date is None) and (ref.weekday() < 5) and (not is_us_market_holiday(ref)) and (ny_mins < close_mins + 5)
         last_d = grouped[-1].date
         if timeframe == "W":
-            # Incomplete if last bar is in the current ISO week and it's Mon-Thu (Friday close hasn't happened)
-            if last_d.isocalendar()[:2] == ref.isocalendar()[:2] and ref.weekday() < 4:
-                grouped.pop()
+            if last_d.isocalendar()[:2] == ref.isocalendar()[:2]:
+                friday = ref + dt.timedelta(days=(4 - ref.weekday()))
+                last_trading_day = friday - dt.timedelta(days=1) if is_us_market_holiday(friday) else friday
+                if ref < last_trading_day or (ref == last_trading_day and market_still_open_today):
+                    grouped.pop()
         elif timeframe == "M":
-            # Incomplete if last bar is in the current calendar month and month hasn't ended yet
-            next_day = ref + dt.timedelta(days=1)
-            if (last_d.year, last_d.month) == (ref.year, ref.month) and next_day.month == ref.month:
-                grouped.pop()
+            if (last_d.year, last_d.month) == (ref.year, ref.month):
+                if _has_remaining_us_trading_day_in_month(ref) or market_still_open_today:
+                    grouped.pop()
+        elif timeframe == "Q":
+            if (last_d.year, (last_d.month - 1) // 3) == (ref.year, (ref.month - 1) // 3):
+                q_end_month = ((ref.month - 1) // 3 + 1) * 3
+                if ref.month < q_end_month or _has_remaining_us_trading_day_in_month(ref) or market_still_open_today:
+                    grouped.pop()
     return grouped
 
 
@@ -98,23 +145,23 @@ def load_csv_bars(path: Path) -> list[Bar]:
                 d = dt.date.fromisoformat(raw_date)
                 o = float(row[cols["open"]])
                 h = float(row[cols["high"]])
-                l = float(row[cols["low"]])
+                low = float(row[cols["low"]])
                 c = float(row[cols["close"]])
-                if min(o, h, l, c) <= 0:
+                if min(o, h, low, c) <= 0:
                     continue
-                bars.append(Bar(d, o, h, l, c))
+                bars.append(Bar(d, o, h, low, c))
             except (ValueError, KeyError):
                 continue
     return sorted(bars, key=lambda b: b.date)
 
 
 def save_csv_bars(path: Path, bars: list[Bar]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(["Date", "Open", "High", "Low", "Close"])
-        for b in bars:
-            writer.writerow([b.date.isoformat(), f"{b.open:.6f}", f"{b.high:.6f}", f"{b.low:.6f}", f"{b.close:.6f}"])
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["Date", "Open", "High", "Low", "Close"])
+    for b in bars:
+        writer.writerow([b.date.isoformat(), f"{b.open:.6f}", f"{b.high:.6f}", f"{b.low:.6f}", f"{b.close:.6f}"])
+    atomic_write_text(path, buf.getvalue(), prefix=".csv_")
 
 
 def _slice_bars_to_years(bars: list[Bar], years: int) -> list[Bar]:
@@ -142,22 +189,37 @@ def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
     adj = result["indicators"].get("adjclose", [{}])[0].get("adjclose")
     bars: list[Bar] = []
     for i, ts in enumerate(timestamps):
-        o, h, l, c = quote["open"][i], quote["high"][i], quote["low"][i], quote["close"][i]
-        if None in (o, h, l, c) or c <= 0:
+        o, h, low, c = quote["open"][i], quote["high"][i], quote["low"][i], quote["close"][i]
+        if None in (o, h, low, c) or min(o, h, low, c) <= 0:
             continue
         scale = (adj[i] / c) if (adj and adj[i] is not None and adj[i] > 0) else 1.0
         d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
-        bars.append(Bar(d, o * scale, h * scale, l * scale, c * scale))
+        bars.append(Bar(d, o * scale, h * scale, low * scale, c * scale))
     return sorted(bars, key=lambda b: b.date)
 
 
-def _is_cache_fresh(path: Path, max_age_hours: Optional[float]) -> bool:
+def _is_cache_fresh(path: Path, max_age_hours: Optional[float], now_utc: Optional[dt.datetime] = None) -> bool:
     if not path.exists():
         return False
     if max_age_hours is None or max_age_hours <= 0:
         return True
-    age_h = (dt.datetime.now().timestamp() - path.stat().st_mtime) / 3600.0
-    return age_h <= max_age_hours
+    now_dt = now_utc or dt.datetime.now(dt.timezone.utc)
+    mtime_utc = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.timezone.utc)
+    age_h = (now_dt - mtime_utc).total_seconds() / 3600.0
+    if age_h > max_age_hours:
+        return False
+    # Invalidate cache if it was written during a live NYSE session (before close) and the session has now closed
+    m_ny = to_ny_time(mtime_utc)
+    now_ny = to_ny_time(now_dt)
+    if m_ny.weekday() < 5 and not is_us_market_holiday(m_ny.date()):
+        m_close = us_market_close_minutes(m_ny.date()) + 5
+        m_mins = m_ny.hour * 60 + m_ny.minute
+        was_intraday = (9 * 60 + 25) <= m_mins < m_close
+        if was_intraday:
+            now_mins = now_ny.hour * 60 + now_ny.minute
+            if now_ny.date() > m_ny.date() or now_mins >= m_close:
+                return False
+    return True
 
 
 def load_or_fetch_yahoo_bars(
@@ -200,14 +262,21 @@ def load_or_fetch_yahoo_bars(
     fetch_years = max(years, 30) if (cache_dir is not None and (refresh_cache or max_cache_age_hours is not None)) else years
     try:
         bars = fetch_yahoo_bars(ticker, years=fetch_years)
-    except Exception:
-        # Graceful fallback to stale cache if Yahoo is momentarily unreachable
+        with _STALE_FALLBACKS_LOCK:
+            LAST_STALE_FALLBACKS.pop(ticker.upper(), None)
+    except Exception as exc:
+        # Graceful fallback to stale cache if Yahoo is momentarily unreachable — log explicitly!
         if cache_dir is not None:
             safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
             for fallback in (cache_dir / f"{safe_name}_{years}y_1d.csv", cache_dir / f"{safe_name}_30y_1d.csv"):
                 if fallback.exists():
                     cached = load_csv_bars(fallback)
                     if cached:
+                        age_h = round((dt.datetime.now().timestamp() - fallback.stat().st_mtime) / 3600.0, 1)
+                        msg = f"Yahoo fetch failed for {ticker} ({exc}); using stale cache {fallback.name} ({age_h}h old)"
+                        with _STALE_FALLBACKS_LOCK:
+                            LAST_STALE_FALLBACKS[ticker.upper()] = msg
+                        logger.warning("[Cache Warning] %s", msg)
                         return _slice_bars_to_years(cached, years)
         raise
     if cache_dir is not None and bars:

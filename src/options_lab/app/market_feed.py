@@ -6,10 +6,23 @@ import concurrent.futures
 import dataclasses
 import datetime as dt
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Optional
+
+from options_lab.core.calendar import (
+    count_us_trading_days,
+    is_timeflies_entry_window,
+    is_us_early_close_day,
+    is_us_market_holiday,
+    is_us_market_hours,
+    to_ny_time,
+    us_market_close_minutes,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -22,95 +35,6 @@ class LiveQuote:
     change_pct: float
     market_state: str
     as_of: str
-
-
-def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
-    """Return the nth occurrence (1-based) of `weekday` (0=Mon..6=Sun) in (year, month)."""
-    first = dt.date(year, month, 1)
-    offset = (weekday - first.weekday()) % 7
-    return first + dt.timedelta(days=offset + (n - 1) * 7)
-
-
-def _last_weekday(year: int, month: int, weekday: int) -> dt.date:
-    """Return the last occurrence of `weekday` in (year, month)."""
-    nxt = dt.date(year + 1, 1, 1) if month == 12 else dt.date(year, month + 1, 1)
-    last = nxt - dt.timedelta(days=1)
-    offset = (last.weekday() - weekday) % 7
-    return last - dt.timedelta(days=offset)
-
-
-def _easter_sunday(year: int) -> dt.date:
-    """Anonymous Gregorian algorithm for Easter Sunday (used for NYSE Good Friday)."""
-    a = year % 19
-    b, c = divmod(year, 100)
-    d, e = divmod(b, 4)
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = divmod(c, 4)
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    month = (h + l - 7 * m + 114) // 31
-    day = ((h + l - 7 * m + 114) % 31) + 1
-    return dt.date(year, month, day)
-
-
-def _observed_fixed_holiday(d: dt.date) -> dt.date:
-    if d.weekday() == 5:  # Saturday -> observed Friday
-        return d - dt.timedelta(days=1)
-    if d.weekday() == 6:  # Sunday -> observed Monday
-        return d + dt.timedelta(days=1)
-    return d
-
-
-def is_us_market_holiday(d: dt.date) -> bool:
-    """True on standard NYSE market holidays (pure stdlib, year-independent)."""
-    y = d.year
-    holidays = {
-        _observed_fixed_holiday(dt.date(y, 1, 1)),          # New Year's Day
-        _nth_weekday(y, 1, 0, 3),                           # MLK Jr. Day
-        _nth_weekday(y, 2, 0, 3),                           # Presidents' Day
-        _easter_sunday(y) - dt.timedelta(days=2),           # Good Friday
-        _last_weekday(y, 5, 0),                             # Memorial Day
-        _observed_fixed_holiday(dt.date(y, 6, 19)),         # Juneteenth
-        _observed_fixed_holiday(dt.date(y, 7, 4)),          # Independence Day
-        _nth_weekday(y, 9, 0, 1),                           # Labor Day
-        _nth_weekday(y, 11, 3, 4),                          # Thanksgiving
-        _observed_fixed_holiday(dt.date(y, 12, 25)),        # Christmas
-    }
-    return d in holidays
-
-
-def to_ny_time(now_utc: Optional[dt.datetime] = None) -> dt.datetime:
-    """Convert UTC datetime to exact US Eastern time (handles EDT/EST DST cleanly on Windows without tzdata)."""
-    t = now_utc or dt.datetime.now(dt.timezone.utc)
-    if t.tzinfo is None:
-        t = t.replace(tzinfo=dt.timezone.utc)
-    else:
-        t = t.astimezone(dt.timezone.utc)
-    y = t.year
-    dst_start_utc = dt.datetime.combine(_nth_weekday(y, 3, 6, 2), dt.time(7, 0), tzinfo=dt.timezone.utc)
-    dst_end_utc = dt.datetime.combine(_nth_weekday(y, 11, 6, 1), dt.time(6, 0), tzinfo=dt.timezone.utc)
-    offset = dt.timedelta(hours=-4) if (dst_start_utc <= t < dst_end_utc) else dt.timedelta(hours=-5)
-    return t.astimezone(dt.timezone(offset))
-
-
-def is_us_market_hours(now_utc: Optional[dt.datetime] = None) -> bool:
-    """True during regular NYSE/CBOE session (Mon-Fri 09:30-16:05 ET, excluding NYSE holidays)."""
-    ny = to_ny_time(now_utc)
-    if ny.weekday() >= 5 or is_us_market_holiday(ny.date()):
-        return False
-    mins = ny.hour * 60 + ny.minute
-    return (9 * 60 + 25) <= mins <= (16 * 60 + 5)
-
-
-def is_timeflies_entry_window(now_utc: Optional[dt.datetime] = None) -> bool:
-    """True on Thursday late U.S. session (13:30-16:00 ET, excluding holidays) for Simon Black TimeFlies."""
-    ny = to_ny_time(now_utc)
-    if ny.weekday() != 3 or is_us_market_holiday(ny.date()):
-        return False
-    mins = ny.hour * 60 + ny.minute
-    return (13 * 60 + 30) <= mins <= (16 * 60)
 
 
 def _yahoo_symbol_for_ticker(symbol: str) -> tuple[str, float]:
@@ -148,11 +72,13 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
 
     last_bar_close = None
     last_bar_date = None
-    for ts, c in zip(reversed(timestamps), reversed(closes)):
+    close_by_session: dict[dt.date, float] = {}
+    for ts, c in zip(timestamps, closes):
         if c is not None and c > 0:
+            ny_d = to_ny_time(dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc)).date()
+            close_by_session[ny_d] = float(c)
             last_bar_close = float(c)
-            last_bar_date = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
-            break
+            last_bar_date = ny_d
 
     raw_price = meta.get("regularMarketPrice") or last_bar_close
     if raw_price is None or float(raw_price) <= 0:
@@ -163,7 +89,7 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
     sess_lows: list[float] = []
     if last_bar_date is not None:
         for ts, h, l in zip(timestamps, highs, lows):
-            d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
+            d = to_ny_time(dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc)).date()
             if d == last_bar_date:
                 if h is not None and h > 0:
                     sess_highs.append(float(h) * scale)
@@ -178,7 +104,16 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> Optional[LiveQuote]:
     day_low = min(
         [price] + sess_lows + ([float(meta_lo) * scale] if meta_lo and float(meta_lo) > 0 else [])
     )
-    prev_raw = meta.get("chartPreviousClose") or meta.get("previousClose") or raw_price
+    # Use the true prior trading session close (NOT Yahoo's `chartPreviousClose`, which is 5 sessions ago!)
+    sorted_sessions = sorted(close_by_session.keys())
+    prior_session_close = close_by_session[sorted_sessions[-2]] if len(sorted_sessions) >= 2 else None
+    prev_raw = (
+        meta.get("regularMarketPreviousClose")
+        or meta.get("previousClose")
+        or prior_session_close
+        or meta.get("chartPreviousClose")
+        or raw_price
+    )
     prev_close = float(prev_raw) * scale
     chg_pct = ((price / prev_close) - 1.0) * 100.0 if prev_close > 0 else 0.0
     m_time = meta.get("regularMarketTime")

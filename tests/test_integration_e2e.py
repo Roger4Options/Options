@@ -44,11 +44,15 @@ class TestIntegrationAndE2E(unittest.TestCase):
             tdir = Path(tmp)
             db_path = tdir / "signals.db"
             pos_path = tdir / "positions.json"
+            alerts_path = tdir / "alerts.json"
+            alerts_path.write_text('{"console_enabled": false, "desktop_notifications_enabled": false}\n', encoding="utf-8")
             ctrl = SignalAppController(
                 root_dir=ROOT,
                 profile_name="small_20k",
                 db_path=db_path,
                 positions_path=pos_path,
+                alerts_cfg_path=alerts_path,
+                cache_dir=tdir / "cache",
             )
             srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(ctrl))
             base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -56,7 +60,10 @@ class TestIntegrationAndE2E(unittest.TestCase):
 
             try:
                 # 1. Serve split static assets (index.html, styles.css, app.js) & initial state
-                html = urllib.request.urlopen(f"{base}/", timeout=10).read().decode("utf-8")
+                with urllib.request.urlopen(f"{base}/", timeout=10) as root_resp:
+                    csp = root_resp.headers.get("Content-Security-Policy", "")
+                    self.assertIn("script-src 'self';", csp)
+                    html = root_resp.read().decode("utf-8")
                 self.assertIn("Options Lab — Signal-to-Entry Desk", html)
                 self.assertIn("Custom Strategy", html)
                 self.assertIn('id="bellDrawer"', html)
@@ -65,13 +72,15 @@ class TestIntegrationAndE2E(unittest.TestCase):
                 self.assertIn('data-tab="portfolio"', html)
                 self.assertIn('data-tab="explore"', html)
                 self.assertIn('/styles.css', html)
-                self.assertIn('/app.js', html)
+                self.assertIn('type="module" src="/app.js"', html)
                 css = urllib.request.urlopen(f"{base}/styles.css", timeout=10).read().decode("utf-8")
                 js = urllib.request.urlopen(f"{base}/app.js", timeout=10).read().decode("utf-8")
+                fmt_js = urllib.request.urlopen(f"{base}/js/formatters.js", timeout=10).read().decode("utf-8")
                 self.assertIn("--bg:", css)
                 self.assertIn(".tip-icon", css)
-                self.assertIn("const esc =", js)
-                self.assertIn("GLOSSARY_TIPS", js)
+                self.assertIn("./js/formatters.js", js)
+                self.assertIn("export const esc =", fmt_js)
+                self.assertIn("GLOSSARY_TIPS", fmt_js)
                 st_code, state0 = _http_json(f"{base}/api/state")
                 self.assertEqual(st_code, 200)
                 self.assertEqual(state0["active_profile"], "small_20k")

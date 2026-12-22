@@ -19,7 +19,7 @@ import datetime as dt
 import json
 import os
 import re
-import tempfile
+from options_lab.core.storage import atomic_write_json, file_lock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -64,6 +64,52 @@ _EXCHANGE_MAP: dict[str, dict[str, Any]] = {
     ".HK": {"exchange": "HKEX", "quote_ccy": "HKD", "display_ccy": "HKD", "price_divisor": 1.0, "is_us": False},
     ".T": {"exchange": "TSE (Tokyo)", "quote_ccy": "JPY", "display_ccy": "JPY", "price_divisor": 1.0, "is_us": False},
 }
+
+# Conservative reference FX rates (USD per 1 unit of display currency; dated 2026-12)
+FX_USD_PER_UNIT: dict[str, float] = {
+    "USD": 1.00,
+    "GBP": 1.27,
+    "EUR": 1.08,
+    "CHF": 1.13,
+    "DKK": 0.145,
+    "SEK": 0.095,
+    "NOK": 0.092,
+    "JPY": 0.0066,
+    "CAD": 0.72,
+    "HKD": 0.128,
+}
+
+
+# Cross-listed ADR -> Primary Exchange mapping so global scans don't double-count single issuers
+ADR_CANONICAL_MAP: dict[str, str] = {
+    "RYCEY": "RR.L",
+    "ASML": "ASML.AS",
+    "NVO": "NOVO-B.CO",
+}
+
+
+def deduplicate_cross_listed_symbols(
+    symbols: list[str],
+    cat_map: dict[str, str],
+) -> tuple[list[str], dict[str, str]]:
+    """Drop US ADR duplicates when the primary exchange listing is already present in the universe."""
+    present = {s.upper() for s in symbols}
+    deduped: list[str] = []
+    out_cats: dict[str, str] = {}
+    for s in symbols:
+        su = s.upper()
+        primary = ADR_CANONICAL_MAP.get(su)
+        if primary and primary in present:
+            continue
+        if su not in out_cats:
+            deduped.append(su)
+            out_cats[su] = cat_map.get(s, cat_map.get(su, "Global"))
+    return deduped, out_cats
+
+
+def currency_to_usd_rate(display_ccy: str) -> float:
+    """Return approximate USD value per 1 unit of `display_ccy` (e.g. GBP -> ~1.27 USD)."""
+    return float(FX_USD_PER_UNIT.get(str(display_ccy or "USD").upper(), 1.0))
 
 
 def validate_symbol(symbol: str) -> str:
@@ -132,46 +178,36 @@ def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
 
 
 def _save_custom_tickers(path: Path, tickers: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "tickers": tickers,
     }
-    raw = json.dumps(payload, indent=2) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=".custom_wl_", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(raw)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_json(path, payload, prefix=".custom_wl_")
 
 
 def add_custom_ticker(path: Path, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[dict[str, Any]]:
     sym = validate_symbol(symbol)
-    items = load_custom_tickers(path)
-    items = [x for x in items if x["symbol"] != sym]
-    items.append(
-        {
-            "symbol": sym,
-            "category": str(category or "Custom_Discovery").strip()[:48],
-            "notes": str(notes or "").strip()[:200],
-            "added_at": dt.date.today().isoformat(),
-        }
-    )
-    _save_custom_tickers(path, items)
-    return items
+    with file_lock(path):
+        items = load_custom_tickers(path)
+        items = [x for x in items if x["symbol"] != sym]
+        items.append(
+            {
+                "symbol": sym,
+                "category": str(category or "Custom_Discovery").strip()[:48],
+                "notes": str(notes or "").strip()[:200],
+                "added_at": dt.date.today().isoformat(),
+            }
+        )
+        _save_custom_tickers(path, items)
+        return items
 
 
 def remove_custom_ticker(path: Path, symbol: str) -> list[dict[str, Any]]:
     sym = validate_symbol(symbol)
-    items = [x for x in load_custom_tickers(path) if x["symbol"] != sym]
-    _save_custom_tickers(path, items)
-    return items
+    with file_lock(path):
+        items = [x for x in load_custom_tickers(path) if x["symbol"] != sym]
+        _save_custom_tickers(path, items)
+        return items
 
 
 # ---------------------------------------------------------------------------
@@ -406,12 +442,13 @@ def analyze_single_ticker(
                 {sym: monthly} if len(monthly) >= 30 else {},
                 {sym: category},
                 jdb_acfg,
+                include_backtest=False,
             )
-            if jdb_rep.get("actionable_now"):
-                jdb_hit = jdb_rep["actionable_now"][0]
+            if jdb_rep.get("tier1_actionable_picks"):
+                jdb_hit = jdb_rep["tier1_actionable_picks"][0]
                 jdb_tier = f"JDB_TIER1_{jdb_hit.get('timeframe', 'W')}"
-            elif jdb_rep.get("pending_c2_limits"):
-                jdb_hit = jdb_rep["pending_c2_limits"][0]
+            elif jdb_rep.get("tier2_armed_limit_picks"):
+                jdb_hit = jdb_rep["tier2_armed_limit_picks"][0]
                 jdb_tier = f"JDB_TIER2_C2_{jdb_hit.get('timeframe', 'W')}"
             elif jdb_rep.get("possible_setups_now"):
                 jdb_hit = jdb_rep["possible_setups_now"][0]
@@ -454,12 +491,29 @@ def analyze_single_ticker(
 
     if jdb_hit and jdb_tier.startswith(("JDB_TIER1", "JDB_TIER2")):
         primary_type = jdb_tier
-        direction = str(jdb_hit.get("direction", "long"))
+        default_dir = "short" if "TIER2" in jdb_tier else "long"
+        direction = str(jdb_hit.get("direction") or default_dir)
         score = max(score, 90 if "TIER1" in jdb_tier else 84)
-        entry_px = float(jdb_hit.get("limit_entry_50") or jdb_hit.get("entry") or close_raw)
-        stop_px = float(jdb_hit.get("stop_70") or jdb_hit.get("stop") or stop_px)
-        target_px = float(jdb_hit.get("target_ma200") or jdb_hit.get("target") or target_px)
-        summary = f"{jdb_tier}: {jdb_hit.get('setup_type') or jdb_hit.get('component')} ({direction.upper()})"
+        entry_px = float(
+            jdb_hit.get("limit_entry_50")
+            or jdb_hit.get("signal_entry")
+            or jdb_hit.get("entry")
+            or close_raw
+        )
+        stop_px = float(
+            jdb_hit.get("stop_70")
+            or jdb_hit.get("signal_stop")
+            or jdb_hit.get("stop")
+            or stop_px
+        )
+        target_px = float(
+            jdb_hit.get("target_ma200")
+            or jdb_hit.get("signal_target")
+            or jdb_hit.get("target")
+            or target_px
+        )
+        setup_lbl = jdb_hit.get("setup_type") or jdb_hit.get("component") or ("C2_FIB50_SHORT" if "TIER2" in jdb_tier else "JDB")
+        summary = f"{jdb_tier}: {setup_lbl} ({direction.upper()})"
     elif secular["status"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG"):
         primary_type = secular["status"]
         direction = "long"
@@ -480,16 +534,18 @@ def analyze_single_ticker(
         target_px = float(jdb_hit.get("target") or target_px)
         summary = f"{jdb_tier}: {jdb_hit.get('status')} — {jdb_hit.get('what_to_wait_for', '')}"
 
-    # Execution recommendation tailored to exchange & currency
+    # Execution recommendation tailored to exchange & currency (M4 fix: convert USD 1R budget to local currency!)
+    fx_usd_per_local = currency_to_usd_rate(exch["display_ccy"])
+    risk_1r_local = round(risk_1r_usd / fx_usd_per_local, 2) if fx_usd_per_local > 0 else risk_1r_usd
     risk_per_share_disp = abs(entry_px - stop_px) / div
-    shares_1r = int(risk_1r_usd // risk_per_share_disp) if risk_per_share_disp > 1e-4 else 0
+    shares_1r = int(risk_1r_local // risk_per_share_disp) if risk_per_share_disp > 1e-4 else 0
     notional_1r = round(shares_1r * (entry_px / div), 0)
     if primary_type == "MONITOR":
         vehicle = f"EU/UK Linear Shares ({exch['display_ccy']})" if exch["linear_shares_preferred"] else "US Shares / Spread"
         exec_ticket = (
             f"MONITOR ONLY ({exch['display_ccy']}) — wait for breakout, W-EMA20 pullback, or JDB trigger"
             if secular["status"] != "PARABOLIC_EXTENDED_WATCH"
-            else f"PARABOLIC WATCH ({secular['ext_ma200']}x W-SMA200) — trail stop ~{stop_px / div:.2f} {exch['display_ccy']} / watch for JDB C2 breakdown"
+            else f"PARABOLIC_EXTENDED_WATCH ({secular['ext_ma200']}x W-SMA200) — trail stop ~{stop_px / div:.2f} {exch['display_ccy']} / watch for JDB C2 breakdown"
         )
     elif sym in CME_FUTURES_SPECS:
         vehicle = f"CME Micro ({CME_FUTURES_SPECS[sym]['micro']}) / US Spread"
@@ -499,7 +555,7 @@ def analyze_single_ticker(
         price_lbl = f"{close_display:.2f} {exch['display_ccy']}" + (f" ({close_raw:.1f} GBp)" if exch["quote_ccy"] == "GBp" else "")
         exec_ticket = (
             f"BUY ~{shares_1r} shs {sym} @ {price_lbl} | SL {stop_px / div:.2f} {exch['display_ccy']} "
-            f"(~{notional_1r:,.0f} {exch['display_ccy']} notional, 1R ~{risk_1r_usd:,.0f})"
+            f"(~{notional_1r:,.0f} {exch['display_ccy']} notional, 1R ~{risk_1r_local:,.0f} {exch['display_ccy']} / ${risk_1r_usd:,.0f})"
             if direction == "long"
             else f"WATCH SHORT / HEDGE {sym} ({exch['exchange']}) | Level {entry_px / div:.2f} {exch['display_ccy']}"
         )
@@ -557,7 +613,16 @@ def run_global_discovery(
     custom_path = root_dir / "data" / "custom_tickers.json"
     candidates: dict[str, dict[str, str]] = {}
 
-    if universe_id in UNIVERSE_PACKS:
+    if universe_id == "global_all":
+        # Dynamically compose jdb_50 + eu_uk_leaders + us_growth_leaders (jdb_50 canonical categories win)
+        for pack_id in ("jdb_50", "eu_uk_leaders", "us_growth_leaders"):
+            wl_path = root_dir / UNIVERSE_PACKS[pack_id][0]
+            if wl_path.exists():
+                raw = json.loads(wl_path.read_text(encoding="utf-8"))
+                for row in raw.get("tickers", []):
+                    sym = str(row["symbol"]).strip().upper()
+                    candidates.setdefault(sym, {"category": str(row.get("category", "Global")), "notes": str(row.get("notes", ""))})
+    elif universe_id in UNIVERSE_PACKS:
         wl_path = root_dir / UNIVERSE_PACKS[universe_id][0]
         if wl_path.exists():
             raw = json.loads(wl_path.read_text(encoding="utf-8"))
@@ -567,6 +632,12 @@ def run_global_discovery(
 
     for c_row in load_custom_tickers(custom_path):
         candidates.setdefault(c_row["symbol"], {"category": c_row["category"], "notes": c_row["notes"]})
+
+    # Deduplicate ADR cross-listings when the primary listing is already in candidates
+    dedup_syms, _ = deduplicate_cross_listed_symbols(
+        list(candidates.keys()), {k: v["category"] for k, v in candidates.items()}
+    )
+    candidates = {k: candidates[k] for k in dedup_syms}
 
     for es in (extra_symbols or []):
         try:
@@ -627,6 +698,7 @@ def run_global_discovery(
         "total_candidates": len(candidates),
         "screener_added": screener_added,
         "error_count": len(errors),
+        "errors": dict(list(errors.items())[:30]),
         "counts": {
             "opportunities": len(actionable),
             "secular_leaders": len(secular_leaders),

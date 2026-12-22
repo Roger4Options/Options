@@ -8,6 +8,11 @@ from options_lab.core.pricing import black_scholes_price, round_exchange_strike
 
 
 # CME Micro & Full E-Mini Futures Mapping (100% EU-tradable LONG & SHORT, zero PRIIPs/short-borrow block)
+# D9: Hardcoded initial margins are estimates as of CME_MARGIN_SPEC_AS_OF; always verify live broker margin in IBKR.
+InstrumentMode = Literal["auto", "options", "mes", "emini", "both", "jdb_original"]
+VALID_INSTRUMENT_MODES: frozenset[str] = frozenset({"auto", "options", "mes", "emini", "both", "jdb_original"})
+
+CME_MARGIN_SPEC_AS_OF = "2026-12-15"
 CME_FUTURES_SPECS: dict[str, dict[str, Any]] = {
     "SPY": {
         "micro": "MES", "full": "ES", "ratio": 10,
@@ -326,39 +331,42 @@ def build_jdb_original_proposal(
     p1, p2, p3 = est_asks
     ladder_cost_1set_usd = (p1 + p2 + p3) * 100.0
     ladder_sets = int(cherry_risk_usd // ladder_cost_1set_usd) if ladder_cost_1set_usd > 0 else 0
-    actual_cherry_cost = ladder_sets * ladder_cost_1set_usd if ladder_sets >= 1 else ladder_cost_1set_usd
+    ladder_affordable = ladder_sets >= 1
+    actual_cherry_cost = (ladder_sets * ladder_cost_1set_usd) if ladder_affordable else 0.0
 
-    # Staged hand-off intrinsic payoff at Target (K3) + 20% tail extension for free K3 runner
+    # M3 fix: only compute Cake+Cherry staged payoff when >= 1 full 3-strike ladder set is actually affordable!
+    # Never fabricate fractional ladder R/R or clamp 0 unaffordable sets up to 1.
     cake_profit_at_k1 = abs(k1 - entry_price) * cake_shares
-    eff_sets = max(1, ladder_sets)
-    k1_payoff_at_k2 = abs(k2 - k1) * 100.0 * eff_sets
-    k2_payoff_at_k3 = abs(k3 - k2) * 100.0 * eff_sets
-    k3_tail_payoff = (0.20 * target_dist) * 100.0 * eff_sets
-    total_deployed_risk = max(1.0, actual_cake_risk + (ladder_sets * ladder_cost_1set_usd if ladder_sets >= 1 else cherry_risk_usd))
-    net_cherry_k3 = (k1_payoff_at_k2 + k2_payoff_at_k3 - eff_sets * ladder_cost_1set_usd) if ladder_sets >= 1 else (
-        (k1_payoff_at_k2 + k2_payoff_at_k3) * (cherry_risk_usd / ladder_cost_1set_usd) - cherry_risk_usd
-    )
-    net_cake_cherry_k3 = cake_profit_at_k1 + net_cherry_k3
-    staged_rr = net_cake_cherry_k3 / total_deployed_risk
-    tail_bonus = (k3_tail_payoff if ladder_sets >= 1 else k3_tail_payoff * (cherry_risk_usd / ladder_cost_1set_usd))
-    tail_rr = (net_cake_cherry_k3 + tail_bonus) / total_deployed_risk
-
-    # Bug #3 fix: enforce JDB's >= 5.0x R/R gate on Cake+Cherry; if ladder drags R/R < 5.0x,
-    # explicitly recommend 100% Linear Shares (full 1R to Target) and flag the ladder as FAIL!
     min_rr_gate = float(getattr(acfg, "min_rr", 5.0))
     linear_rr = target_dist / stop_dist if stop_dist > 0 else 0.0
     full_linear_shares = int(min(risk_usd / stop_dist, max_notional / entry_price))
     full_linear_notional = full_linear_shares * entry_price
     full_linear_risk = full_linear_shares * stop_dist
-    passes_5x_staged = staged_rr >= min_rr_gate
+
+    if ladder_affordable:
+        k1_payoff_at_k2 = abs(k2 - k1) * 100.0 * ladder_sets
+        k2_payoff_at_k3 = abs(k3 - k2) * 100.0 * ladder_sets
+        k3_tail_payoff = (0.20 * target_dist) * 100.0 * ladder_sets
+        total_deployed_risk = max(1.0, actual_cake_risk + actual_cherry_cost)
+        net_cherry_k3 = k1_payoff_at_k2 + k2_payoff_at_k3 - actual_cherry_cost
+        net_cake_cherry_k3 = cake_profit_at_k1 + net_cherry_k3
+        staged_rr = net_cake_cherry_k3 / total_deployed_risk
+        tail_rr = (net_cake_cherry_k3 + k3_tail_payoff) / total_deployed_risk
+        passes_5x_staged = staged_rr >= min_rr_gate
+    else:
+        total_deployed_risk = max(1.0, actual_cake_risk)
+        staged_rr = 0.0
+        tail_rr = 0.0
+        passes_5x_staged = False
+
     recommended_vehicle = "cake_cherry" if passes_5x_staged else ("linear_only" if linear_rr >= min_rr_gate else "skip_below_5x")
 
     action = "BUY" if direction == "long" else "SHORT"
     ladder_str = f"{k1:g}{leg_tag}/{k2:g}{leg_tag}/{k3:g}{leg_tag}"
     cherry_note = (
         f"{ladder_sets}x sets ({ladder_sets}x each strike, cost ${ladder_sets * ladder_cost_1set_usd:,.0f})"
-        if ladder_sets >= 1
-        else f"1x min set costs ${ladder_cost_1set_usd:,.0f} (>1/3R=${cherry_risk_usd:,.0f}; use K1/K2 only or larger account)"
+        if ladder_affordable
+        else f"0x affordable (1x min set costs ${ladder_cost_1set_usd:,.0f} > 1/3R=${cherry_risk_usd:,.0f})"
     )
     cap_tag = " [50% cap]" if notional_capped else ""
     if passes_5x_staged:
@@ -366,6 +374,13 @@ def build_jdb_original_proposal(
         summary_str = (
             f"[PASS >=5x] Cake: {action} {cake_shares:,} sh (${cake_notional:,.0f}, risk ${actual_cake_risk:,.0f}, exit @ {k1:g}) · "
             f"Cherry: {ladder_str} {cherry_note} · Staged R/R {staged_rr:.1f}x (Tail {tail_rr:.1f}x)"
+        )
+    elif not ladder_affordable and linear_rr >= min_rr_gate:
+        verdict_badge = "LADDER UNAFFORDABLE (0 sets) -> USE LINEAR ONLY"
+        summary_str = (
+            f"[LADDER UNAFFORDABLE (1x=${ladder_cost_1set_usd:,.0f} > 1/3R=${cherry_risk_usd:,.0f}) -> USE 100% LINEAR] "
+            f"{action} {full_linear_shares:,} sh (${full_linear_notional:,.0f}, risk ${full_linear_risk:,.0f}, "
+            f"Linear R/R {linear_rr:.1f}x to {target_price:g})"
         )
     elif linear_rr >= min_rr_gate:
         verdict_badge = f"LADDER FAIL ({staged_rr:.1f}x < 5x) -> USE LINEAR ONLY"
@@ -482,7 +497,8 @@ def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float
         fits_sp = bool(sp.get("contracts_for_1R", 0) >= 1)
         risk_u = float(sp.get("total_max_risk_usd", default_1r_usd))
         rr = float(sp.get("est_spread_rr", 0.0) or 0.0)
-        max_prof = round(float(sp.get("total_max_profit_usd") or (risk_u * rr)), 2)
+        max_prof_1 = float(sp.get("max_profit_per_contract_usd") or 0.0)
+        max_prof = round(max_prof_1 * qty if max_prof_1 > 0 else (risk_u * rr), 2)
         roi_bp = round((max_prof / risk_u) * 100.0, 1) if risk_u > 0 else 0.0
         score = (
             (92.0 if (fits_sp and rr >= 4.0) else (72.0 if fits_sp else 40.0))
@@ -490,10 +506,11 @@ def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float
             + min(roi_bp, 600.0) * 0.04
             + (8.0 if fits_sp else 0.0)
         )
+        spread_label = str(sp.get("strategy") or sp.get("spread_name") or "Option Spread")
         candidates.append(
             {
                 "instrument": "option_spread",
-                "label": f"EU {sp.get('spread_name', 'Option Spread')} ({qty}x)",
+                "label": f"EU {spread_label} ({qty}x)",
                 "qty": qty,
                 "bp_usd": round(risk_u, 2),
                 "risk_usd": round(risk_u, 2),

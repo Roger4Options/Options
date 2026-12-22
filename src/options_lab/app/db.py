@@ -18,12 +18,19 @@ class SignalDB:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._local = threading.local()
         self._init_schema()
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        active = getattr(self._local, "conn", None)
+        if active is not None:
+            yield active
+            return
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
         try:
             yield conn
             conn.commit()
@@ -32,6 +39,29 @@ class SignalDB:
             raise
         finally:
             conn.close()
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Execute multiple SignalDB calls inside a single atomic SQLite transaction."""
+        with self._lock:
+            existing = getattr(self._local, "conn", None)
+            if existing is not None:
+                yield existing
+                return
+            conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA busy_timeout=15000;")
+            self._local.conn = conn
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                self._local.conn = None
+                conn.close()
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
@@ -83,6 +113,8 @@ class SignalDB:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_armed_signals_profile ON armed_signals(profile);
+                CREATE INDEX IF NOT EXISTS idx_alert_events_ack ON alert_events(acknowledged, created_at);
                 """
             )
 
@@ -118,8 +150,12 @@ class SignalDB:
 
             if existing:
                 old_state = str(existing["state"])
-                # Never overwrite a trade the user already marked FILLED or DISMISSED
-                keep_state = old_state if old_state in ("FILLED", "DISMISSED", "ENTRY_SIGNAL", "APPROACHING") else sig.get("state", "ARMED")
+                # S4 fix: never overwrite terminal states (FILLED / DISMISSED / INVALIDATED) on re-sync!
+                keep_state = (
+                    old_state
+                    if old_state in ("FILLED", "DISMISSED", "INVALIDATED", "ENTRY_SIGNAL", "APPROACHING")
+                    else sig.get("state", "ARMED")
+                )
                 notified = str(existing["notified_state"])
                 created_at = str(existing["created_at"])
             else:
@@ -224,8 +260,25 @@ class SignalDB:
             if not row:
                 return None
             d = dict(row)
-            d["payload"] = json.loads(d.pop("payload_json", "{}"))
+            try:
+                d["payload"] = json.loads(d.pop("payload_json", "{}"))
+            except json.JSONDecodeError:
+                d["payload"] = {}
             return d
+
+    def prune_old_alerts(self, keep_latest: int = 500) -> int:
+        """Keep alert_events bounded to the most recent `keep_latest` rows."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM alert_events
+                WHERE id NOT IN (
+                    SELECT id FROM alert_events ORDER BY id DESC LIMIT ?
+                )
+                """,
+                (max(50, int(keep_latest)),),
+            )
+            return int(cur.rowcount)
 
     def update_signal_live_state(
         self,

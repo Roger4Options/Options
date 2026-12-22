@@ -12,13 +12,18 @@ Provides:
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import re
+import shlex
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from options_lab.app.market_feed import to_ny_time
+from options_lab.core.calendar import to_ny_time
+
+logger = logging.getLogger(__name__)
 
 _SAFE_PROFILE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -165,7 +170,7 @@ def build_weekly_digest(
         lines.append(f"  CORR WARNING: {exposure['warning_message']}")
         md_lines.append(f"- **Correlation Warning:** {exposure['warning_message']}")
 
-    severity = "WARNING" if (exposure.get("cap_breached") or bool(upcoming_macro)) else "INFO"
+    severity = "WARN" if (exposure.get("cap_breached") or bool(upcoming_macro)) else "INFO"
     return {
         "digest_type": resolved,
         "date_et": date_et,
@@ -225,60 +230,62 @@ def maybe_run_scheduled_jobs(
     date_et = now_et.strftime("%Y-%m-%d")
     hm = (now_et.hour, now_et.minute)
     actions: list[str] = []
+    op_lock = getattr(ctrl, "_op_lock", None)
+    lock_ctx = op_lock if op_lock is not None else contextlib.nullcontext()
+    with lock_ctx:
+        # 1. Thursday TimeFlies Digest window
+        if now_et.weekday() == 3 and (13, 30) <= hm <= (16, 0):
+            res = send_weekly_digest(ctrl, digest_type="thursday_timeflies", force=False, now_utc=now)
+            if res.get("sent"):
+                actions.append("sent_thursday_timeflies_digest")
 
-    # 1. Thursday TimeFlies Digest window
-    if now_et.weekday() == 3 and (13, 30) <= hm <= (16, 0):
-        res = send_weekly_digest(ctrl, digest_type="thursday_timeflies", force=False, now_utc=now)
-        if res.get("sent"):
-            actions.append("sent_thursday_timeflies_digest")
-
-    # 2. Friday post-close Slow Sync + JDB Weekly Digest
-    if now_et.weekday() == 4 and hm >= (16, 15):
-        sync_key = f"auto_friday_sync_{date_et}"
-        if not ctrl.db.get_meta(sync_key):
-            ctrl.sync_now(refresh_cache=True)
-            ctrl.db.set_meta(sync_key, now.isoformat(timespec="seconds"))
-            actions.append("ran_friday_slow_sync")
-        res = send_weekly_digest(ctrl, digest_type="friday_jdb", force=False, now_utc=now)
-        if res.get("sent"):
-            actions.append("sent_friday_jdb_digest")
-
-    # 3. Mon-Thu post-close EOD sync when daily Connors RSI(2)+IBS sleeve is enabled
-    if now_et.weekday() in (0, 1, 2, 3) and hm >= (16, 15):
-        try:
-            cap_meta = json.loads(ctrl.db.get_meta("capital_summary_json") or "{}")
-        except Exception:
-            cap_meta = {}
-        if cap_meta.get("enable_mean_reversion"):
-            daily_key = f"auto_daily_mr_sync_{date_et}"
-            if not ctrl.db.get_meta(daily_key):
+        # 2. Friday post-close Slow Sync + JDB Weekly Digest
+        if now_et.weekday() == 4 and hm >= (16, 15):
+            sync_key = f"auto_friday_sync_{date_et}"
+            if not ctrl.db.get_meta(sync_key):
                 ctrl.sync_now(refresh_cache=True)
-                ctrl.db.set_meta(daily_key, now.isoformat(timespec="seconds"))
-                actions.append("ran_daily_mr_sync")
+                ctrl.db.set_meta(sync_key, now.isoformat(timespec="seconds"))
+                actions.append("ran_friday_slow_sync")
+            res = send_weekly_digest(ctrl, digest_type="friday_jdb", force=False, now_utc=now)
+            if res.get("sent"):
+                actions.append("sent_friday_jdb_digest")
 
-    # 4. Periodic @JDB_trading X/RSS auto-sync (every 30 min when RSS URL or X token is configured)
-    if hasattr(ctrl, "jdb_feed_sync") and hasattr(ctrl, "root_dir"):
-        try:
-            from options_lab.app.jdb_feed import load_social_config
+        # 3. Mon-Thu post-close EOD sync when daily Connors RSI(2)+IBS sleeve is enabled
+        if now_et.weekday() in (0, 1, 2, 3) and hm >= (16, 15):
+            try:
+                cap_meta = json.loads(ctrl.db.get_meta("capital_summary_json") or "{}")
+            except (ValueError, TypeError):
+                cap_meta = {}
+            if cap_meta.get("enable_mean_reversion"):
+                daily_key = f"auto_daily_mr_sync_{date_et}"
+                if not ctrl.db.get_meta(daily_key):
+                    ctrl.sync_now(refresh_cache=True)
+                    ctrl.db.set_meta(daily_key, now.isoformat(timespec="seconds"))
+                    actions.append("ran_daily_mr_sync")
 
-            scfg = load_social_config(ctrl.root_dir)
-            has_remote = bool(str(scfg.get("x_bearer_token") or "").strip() or str(scfg.get("rss_feed_url") or "").strip())
-            if has_remote:
-                interval_min = max(10, int(scfg.get("poll_interval_minutes", 30) or 30))
-                last_raw = ctrl.db.get_meta("last_jdb_feed_auto_sync_ts") or ""
-                due = True
-                if last_raw:
-                    try:
-                        last_dt = datetime.fromisoformat(last_raw)
-                        due = (now - last_dt).total_seconds() >= interval_min * 60
-                    except ValueError:
-                        due = True
-                if due:
-                    fres = ctrl.jdb_feed_sync()
-                    ctrl.db.set_meta("last_jdb_feed_auto_sync_ts", now.isoformat(timespec="seconds"))
-                    actions.append(f"synced_jdb_feed(new={fres.get('new_count', 0)})")
-        except Exception:
-            pass
+        # 4. Periodic @JDB_trading X/RSS auto-sync (every 30 min when RSS URL or X token is configured)
+        if hasattr(ctrl, "jdb_feed_sync") and hasattr(ctrl, "root_dir"):
+            try:
+                from options_lab.app.jdb_feed import load_social_config
+
+                scfg = load_social_config(ctrl.root_dir)
+                has_remote = bool(str(scfg.get("x_bearer_token") or "").strip() or str(scfg.get("rss_feed_url") or "").strip())
+                if has_remote:
+                    interval_min = max(10, int(scfg.get("poll_interval_minutes", 30) or 30))
+                    last_raw = ctrl.db.get_meta("last_jdb_feed_auto_sync_ts") or ""
+                    due = True
+                    if last_raw:
+                        try:
+                            last_dt = datetime.fromisoformat(last_raw)
+                            due = (now - last_dt).total_seconds() >= interval_min * 60
+                        except ValueError:
+                            due = True
+                    if due:
+                        fres = ctrl.jdb_feed_sync()
+                        ctrl.db.set_meta("last_jdb_feed_auto_sync_ts", now.isoformat(timespec="seconds"))
+                        actions.append(f"synced_jdb_feed(new={fres.get('new_count', 0)})")
+            except Exception:
+                logger.warning("Scheduled @JDB_trading remote feed sync failed", exc_info=True)
 
     return {"date_et": date_et, "actions": actions}
 
@@ -291,19 +298,28 @@ def build_windows_scheduler_spec(
     """Generate Windows Task Scheduler (`schtasks`) & Unix cron definitions for headless automation."""
     if not _SAFE_PROFILE_RE.match(profile):
         raise ValueError(f"Unsafe profile name for scheduler generation: '{profile}'")
+    root_abs = str(repo_root.resolve())
     run_py = str((repo_root / "run.py").resolve())
     py = python_exe
+
+    def _win_tr(subcmd: str) -> str:
+        # S6 + M10 fix: single-quoted PowerShell /TR string prevents PowerShell argument splitting AND sets working dir!
+        inner = f'cmd /c cd /d "{root_abs}" && "{py}" "{run_py}" {subcmd}'
+        return "'" + inner.replace("'", "''") + "'"
+
+    def _unix_cmd(subcmd: str) -> str:
+        return f"cd {shlex.quote(root_abs)} && {shlex.quote(py)} {shlex.quote(run_py)} {subcmd}"
 
     tasks = [
         {
             "name": "OptionsLab_IntradayWatch",
             "description": "Every 5 minutes Mon-Fri: poll live intraday prices and fire entry/exit alerts.",
             "schedule_summary": "Mon-Fri every 5 min (15:30-22:10 CET / 09:30-16:10 ET)",
-            "command": f'"{py}" "{run_py}" watch --profile {profile} --once',
+            "command": _unix_cmd(f"watch --profile {profile} --once"),
             "schtasks_create": (
                 f'schtasks /Create /F /TN "OptionsLab_IntradayWatch" '
-                f'/SC MINUTE /MO 5 /ST 15:30 /DU 06:40 '
-                f'/TR "\\"{py}\\" \\"{run_py}\\" watch --profile {profile} --once"'
+                f'/SC WEEKLY /D MON,TUE,WED,THU,FRI /RI 5 /ST 15:30 /DU 06:40 '
+                f'/TR {_win_tr(f"watch --profile {profile} --once")}'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_IntradayWatch"',
             "cron_expr": "*/5 15-22 * * 1-5",
@@ -312,11 +328,11 @@ def build_windows_scheduler_spec(
             "name": "OptionsLab_ThuTimeFliesDigest",
             "description": "Thursday 19:30 CET (13:30 ET): TimeFlies VRP/IV/Event readiness digest push.",
             "schedule_summary": "Every Thursday at 19:30 local (CET)",
-            "command": f'"{py}" "{run_py}" digest --profile {profile} --type thursday_timeflies --send',
+            "command": _unix_cmd(f"digest --profile {profile} --type thursday_timeflies --send"),
             "schtasks_create": (
                 f'schtasks /Create /F /TN "OptionsLab_ThuTimeFliesDigest" '
                 f'/SC WEEKLY /D THU /ST 19:30 '
-                f'/TR "\\"{py}\\" \\"{run_py}\\" digest --profile {profile} --type thursday_timeflies --send"'
+                f'/TR {_win_tr(f"digest --profile {profile} --type thursday_timeflies --send")}'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_ThuTimeFliesDigest"',
             "cron_expr": "30 19 * * 4",
@@ -325,17 +341,17 @@ def build_windows_scheduler_spec(
             "name": "OptionsLab_FriJDBSyncDigest",
             "description": "Friday 22:15 CET (16:15 ET): refresh weekly Yahoo bars, arm next week's JDB levels, and push digest.",
             "schedule_summary": "Every Friday at 22:15 local (CET)",
-            "command": f'"{py}" "{run_py}" digest --profile {profile} --type friday_jdb --sync --send',
+            "command": _unix_cmd(f"digest --profile {profile} --type friday_jdb --sync --send"),
             "schtasks_create": (
                 f'schtasks /Create /F /TN "OptionsLab_FriJDBSyncDigest" '
                 f'/SC WEEKLY /D FRI /ST 22:15 '
-                f'/TR "\\"{py}\\" \\"{run_py}\\" digest --profile {profile} --type friday_jdb --sync --send"'
+                f'/TR {_win_tr(f"digest --profile {profile} --type friday_jdb --sync --send")}'
             ),
             "schtasks_delete": 'schtasks /Delete /F /TN "OptionsLab_FriJDBSyncDigest"',
             "cron_expr": "15 22 * * 5",
         },
     ]
-    return {"profile": profile, "repo_root": str(repo_root.resolve()), "tasks": tasks}
+    return {"profile": profile, "repo_root": root_abs, "tasks": tasks}
 
 
 def render_windows_tasks_ps1(spec: dict[str, Any], uninstall: bool = False) -> str:

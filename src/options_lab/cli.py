@@ -34,6 +34,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 import unittest
@@ -241,6 +242,11 @@ def _cmd_positions(argv: list[str]) -> int:
     p_add.add_argument("--qty", type=int, default=1)
     p_add.add_argument("--bp", type=float, required=True, help="Deployed Buying Power / debit paid in USD")
     p_add.add_argument("--risk", type=float, required=True, help="Hard stop risk (1R) in USD")
+    p_add.add_argument("--entry", type=float, default=None, help="Entry underlying price (enables live unrealized marks)")
+    p_add.add_argument("--stop", type=float, default=None, help="Hard stop-loss price (enables EXIT_SL alerts)")
+    p_add.add_argument("--k1", type=float, default=None, help="K1 Cake hand-off price (enables HANDOFF_K1 alerts)")
+    p_add.add_argument("--target", type=float, default=None, help="Primary target price (enables TARGET_HIT alerts)")
+    p_add.add_argument("--exit-by", dest="exit_by", type=str, default=None, help="Hard exit ISO date YYYY-MM-DD (e.g. TimeFlies 2-DTE)")
     p_add.add_argument("--notes", type=str, default="")
     p_add.add_argument("--entry-date", type=str, default=None)
 
@@ -283,6 +289,11 @@ def _cmd_positions(argv: list[str]) -> int:
             risk_usd=args.risk,
             notes=args.notes,
             entry_date=args.entry_date,
+            entry_price=args.entry,
+            stop_price=args.stop,
+            k1_price=args.k1,
+            target_price=args.target,
+            exit_by_date=args.exit_by,
         )
         print(f"Added open position: {created.id} ({created.symbol}, Risk=${created.risk_usd:,.0f}, BP=${created.buying_power_usd:,.0f})")
         return 0
@@ -618,6 +629,11 @@ def _cmd_test() -> int:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    log_level = os.environ.get("OPTIONS_LAB_LOG_LEVEL", "WARNING").upper()
+    logging.basicConfig(
+        level=getattr(logging, log_level, logging.WARNING),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
     args = sys.argv[1:] if argv is None else argv
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)

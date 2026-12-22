@@ -15,11 +15,11 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
-from options_lab.core.pricing import black_scholes_price as bs_price
+from options_lab.core.calendar import snap_occ_friday_expiry as _snap_friday_expiry
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
-from options_lab.core.instruments import CME_FUTURES_SPECS
-from options_lab.app.market_feed import is_us_market_holiday
 from options_lab.core.indicators import compute_atr
+from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.strategies.vix_curl.backtest import (
     VixCurlConfig,
     _align_spy_and_vix,
@@ -29,18 +29,7 @@ from options_lab.strategies.vix_curl.backtest import (
 )
 
 
-def _snap_friday_expiry(as_of: dt.date, target_dte: int = 30) -> dt.date:
-    """Snap target_dte calendar days forward to the nearest Friday, rolling back off US market holidays."""
-    target = as_of + dt.timedelta(days=target_dte)
-    # Move to nearest Friday (weekday == 4)
-    days_to_fri = (4 - target.weekday()) % 7
-    if days_to_fri > 3:
-        exp = target - dt.timedelta(days=(7 - days_to_fri))
-    else:
-        exp = target + dt.timedelta(days=days_to_fri)
-    while exp.weekday() >= 5 or is_us_market_holiday(exp):
-        exp -= dt.timedelta(days=1)
-    return exp
+# Friday expiry snapping imported cleanly from options_lab.core.calendar (_snap_friday_expiry)
 
 
 def evaluate_vix_curl_snapshot(

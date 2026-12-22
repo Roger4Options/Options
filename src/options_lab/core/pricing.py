@@ -23,18 +23,8 @@ def black_scholes_price(
     option_type: Literal["call", "put"],
 ) -> float:
     """European Black-Scholes option price per 1 underlying unit."""
-    intrinsic = max(0.0, spot - strike) if option_type == "call" else max(0.0, strike - spot)
-    if time_years <= 1e-6 or vol <= 1e-6 or spot <= 0.0 or strike <= 0.0:
-        return intrinsic
-    sqrt_t = math.sqrt(time_years)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * time_years) / (vol * sqrt_t)
-    d2 = d1 - vol * sqrt_t
-    disc = math.exp(-rate * time_years)
-    if option_type == "call":
-        price = spot * norm_cdf(d1) - strike * disc * norm_cdf(d2)
-    else:
-        price = strike * disc * norm_cdf(-d2) - spot * norm_cdf(-d1)
-    return max(intrinsic, price)
+    price, _, _, _, _ = bs_price_and_greeks(spot, strike, time_years, rate, vol, option_type)
+    return price
 
 
 def bs_price_and_greeks(
@@ -47,6 +37,7 @@ def bs_price_and_greeks(
 ) -> tuple[float, float, float, float, float]:
     """
     Return (price, delta, gamma, theta_per_calendar_day, vega_per_1pct_iv) per 1 underlying unit.
+    Preserves European Black-Scholes put-call parity (C - P = S - K*e^(-rT)).
     """
     intrinsic = max(0.0, spot - strike) if option_type == "call" else max(0.0, strike - spot)
     if t_years <= 1e-6 or vol <= 1e-6 or spot <= 0.0 or strike <= 0.0:
@@ -60,11 +51,11 @@ def bs_price_and_greeks(
     disc = math.exp(-rate * t_years)
 
     if option_type == "call":
-        price = max(intrinsic, spot * norm_cdf(d1) - strike * disc * norm_cdf(d2))
+        price = max(0.0, spot * norm_cdf(d1) - strike * disc * norm_cdf(d2))
         delta = norm_cdf(d1)
         theta_yr = -(spot * pdf_d1 * vol) / (2.0 * sqrt_t) - rate * strike * disc * norm_cdf(d2)
     else:
-        price = max(intrinsic, strike * disc * norm_cdf(-d2) - spot * norm_cdf(-d1))
+        price = max(0.0, strike * disc * norm_cdf(-d2) - spot * norm_cdf(-d1))
         delta = norm_cdf(d1) - 1.0
         theta_yr = -(spot * pdf_d1 * vol) / (2.0 * sqrt_t) + rate * strike * disc * norm_cdf(-d2)
 

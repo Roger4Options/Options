@@ -1,7 +1,9 @@
-"""Shared strictly causal technical indicators (SMA, ATR, IBS) reused across strategies."""
+"""Canonical strictly causal technical indicators reused across all strategies."""
 
 from __future__ import annotations
 
+import math
+import statistics
 from typing import Optional
 
 from options_lab.core.data import Bar
@@ -21,6 +23,77 @@ def compute_sma(values: list[float], period: int) -> list[Optional[float]]:
         if i >= period - 1:
             out[i] = run / period
     return out
+
+
+def compute_ema(values: list[float], period: int) -> list[Optional[float]]:
+    """Strictly causal exponential moving average seeded with initial SMA."""
+    out: list[Optional[float]] = [None] * len(values)
+    if period <= 0 or len(values) < period:
+        return out
+    seed = sum(values[:period]) / period
+    out[period - 1] = seed
+    alpha = 2.0 / (period + 1.0)
+    prev = seed
+    for i in range(period, len(values)):
+        prev = alpha * values[i] + (1.0 - alpha) * prev
+        out[i] = prev
+    return out
+
+
+def compute_bollinger(
+    values: list[float], period: int = 20, num_std: float = 2.0
+) -> tuple[list[Optional[float]], list[Optional[float]], list[Optional[float]]]:
+    """Strictly causal Bollinger Bands (upper, mid, lower)."""
+    mid = compute_sma(values, period)
+    upper: list[Optional[float]] = [None] * len(values)
+    lower: list[Optional[float]] = [None] * len(values)
+    for i in range(period - 1, len(values)):
+        window = values[i - period + 1 : i + 1]
+        m = mid[i]
+        if m is None:
+            continue
+        variance = sum((x - m) ** 2 for x in window) / period
+        sd = math.sqrt(variance)
+        upper[i] = m + num_std * sd
+        lower[i] = m - num_std * sd
+    return upper, mid, lower
+
+
+def compute_rsi(values: list[float], period: int = 14) -> list[Optional[float]]:
+    """Strictly causal Wilder RSI."""
+    n = len(values)
+    out: list[Optional[float]] = [None] * n
+    if n <= period:
+        return out
+    gains = [max(0.0, values[i] - values[i - 1]) for i in range(1, period + 1)]
+    losses = [max(0.0, values[i - 1] - values[i]) for i in range(1, period + 1)]
+    avg_gain = sum(gains) / period
+    avg_loss = sum(losses) / period
+    out[period] = 100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+    for i in range(period + 1, n):
+        delta = values[i] - values[i - 1]
+        gain = max(0.0, delta)
+        loss = max(0.0, -delta)
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+        out[i] = 100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+    return out
+
+
+def compute_realized_vol(values: list[float], bars_per_year: float, window: int = 20) -> list[float]:
+    """Strictly causal annualized close-to-close log-return volatility clamped to [0.12, 1.50]."""
+    n = len(values)
+    vols = [0.30] * n
+    log_rets: list[Optional[float]] = [None] * n
+    for i in range(1, n):
+        if values[i] > 0 and values[i - 1] > 0:
+            log_rets[i] = math.log(values[i] / values[i - 1])
+    for i in range(window, n):
+        sample = [r for r in log_rets[i - window + 1 : i + 1] if r is not None]
+        if len(sample) >= 5:
+            sd = statistics.stdev(sample)
+            vols[i] = max(0.12, min(1.50, sd * math.sqrt(bars_per_year)))
+    return vols
 
 
 def compute_atr(bars: list[Bar], period: int = 14) -> list[Optional[float]]:

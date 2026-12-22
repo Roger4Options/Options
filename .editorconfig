@@ -1,4 +1,3 @@
-# Cross-platform editor formatting rules (Windows / macOS / Linux)
 root = true
 
 [*]
@@ -6,14 +5,11 @@ charset = utf-8
 end_of_line = lf
 insert_final_newline = true
 trim_trailing_whitespace = true
+
+[*.py]
 indent_style = space
 indent_size = 4
 
-[*.{json,yml,yaml,html,css,js}]
+[*.{js,mjs,css,html,json,yml,yaml}]
+indent_style = space
 indent_size = 2
-
-[*.md]
-trim_trailing_whitespace = false
-
-[*.ps1]
-end_of_line = crlf
