@@ -14,9 +14,11 @@
 
 | Underlying (Future) | Trades (15y) | Win Rate | **Profit Factor** | Net CAGR | Total Return | **Max DD** | Sharpe | Avg Hold | **15y Total Costs** |
 | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
-| **`SPY` (`MES`)** | 91 | **76.9%** | **2.39** | +2.8% | +47.8% | **6.8%** | **0.86** | 2.7d | **`$532`** |
-| **`QQQ` (`MNQ`)** | 58 | **69.0%** | **1.89** | +1.3% | +20.2% | **5.8%** | 0.46 | 2.9d | **`$377`** |
-| **`IWM` (`M2K`)** | 80 | **73.8%** | **1.74** | +1.1% | +17.4% | **7.4%** | 0.47 | 3.0d | **`$570`** |
+| **`SPY` (`MES`)** | 90 | **76.7%** | **2.36** | +2.7% | +47.0% | **6.8%** | **0.85** | 2.7d | **`\$522`** |
+| **`DIA` (`MYM`)** | 91 | **75.8%** | **2.27** | +2.5% | +42.0% | **6.3%** | **0.85** | 2.7d | **`\$700`** |
+| **`GLD` (`MGC`)** | 44 | **65.9%** | **1.95** | +1.0% | +14.6% | **4.9%** | 0.46 | 3.2d | **`\$233`** |
+| **`IWM` (`M2K`)** | 79 | **73.4%** | **1.71** | +1.1% | +16.8% | **7.8%** | 0.45 | 3.1d | **`\$553`** |
+| **`QQQ` (`MNQ`)** | 56 | **67.9%** | **1.42** | +0.8% | +11.6% | **8.6%** | 0.24 | 2.9d | **`\$364`** |
 
 **Why This Is Exceptional on `$20k`:**
 - **Ultra-high efficiency:** `PF 2.39` on `MES` with only **`6.8%` Max DD** and **`$532` total fees over 15 years** (vs. `$38,033` on `XSP` options!).
@@ -34,10 +36,10 @@
 
 | Variant | Trades (15y) | Win Rate | **Profit Factor** | Net CAGR | Total Return | Max DD | Sharpe | Avg Hold | 15y Total Costs |
 | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
-| **`B1`: `VIX >= 25` Curl → `XSP` 10pt Put Spread** | 74 | **81.1%** | **1.45** | **+5.2%** | **+114.9%** | 36.0% | 0.32 | 13.1d | `$6,816` |
-| **`B1`: `VIX >= 28` Curl → `XSP` 10pt Put Spread** | 44 | **79.5%** | **1.32** | +2.1% | +37.2% | 17.7% | 0.18 | 14.2d | `$3,042` |
-| **`B2`: `VIX >= 25` Curl → `MES` Relief Bounce** | 60 | 65.0% | 1.23 | +1.1% | +17.2% | 14.1% | 0.18 | 8.4d | **`$228`** |
-| **`B2`: `VIX >= 28` Curl → `MES` Relief Bounce** | 40 | 67.5% | 1.30 | +1.0% | +15.6% | **13.2%** | 0.19 | 8.5d | **`$140`** |
+| **`B1`: `VIX >= 25` Curl → `XSP` 10pt Put Spread** | 104 | **85.6%** | **1.54** | **+5.0%** | **+107.2%** | 22.0% | **0.40** | 6.4d | `\$17,357` |
+| **`B1`: `VIX >= 28` Curl → `XSP` 10pt Put Spread** | 60 | **81.7%** | 1.18 | +1.2% | +20.3% | 20.9% | 0.12 | 7.0d | `\$7,390` |
+| **`B2`: `VIX >= 25` Curl → `MES` Relief Bounce** | 90 | 66.7% | **1.44** | +2.9% | +53.1% | **20.6%** | 0.36 | 8.1d | **`\$315`** |
+| **`B2`: `VIX >= 28` Curl → `MES` Relief Bounce** | 56 | 62.5% | 1.12 | +0.8% | +12.3% | 22.8% | 0.10 | 7.9d | **`\$196`** |
 
 **Why This Pairs with TimeFlies:**
 - TimeFlies **stands down** whenever `^VIX > 25%` (`^RVX > 30%`). `B1` (`VIX >= 25` Curl → `XSP` `10-pt` Put Spread) turns **ON** during those exact high-IV windows (`81.1%` WR, `PF 1.45`, `+114.9%` net return) — harvesting elevated post-panic IV crush when TimeFlies is idle.

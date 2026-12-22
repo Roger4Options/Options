@@ -65,7 +65,7 @@ Everything Options Lab can do — across global discovery, multi-strategy scanni
 | **Core Structure** | 5-leg delta-neutral: Downside Put Diagonal + Upside Call BWB | `C1` Dominant-MA breakout · `C2` `50%` Fib retracement short (`SL @ 69.44%`, target `MA200`) · `C3` Bollinger pullback/top · `C4` RSI divergence | 1-leg Long CME Micro (`MES`/`MYM`/`MGC`/`MNQ`/`M2K`) on `Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25` |
 | **EU Trader Friendly?** | **Yes** — cash-settled European-style index options (`XSP`, `^RUT`, `^GSPC`) | **Yes** — EU Vertical Debit Spreads and/or CME Micro/E-Mini Futures | **Yes** — 1-leg CME Micro Futures (zero option bid/ask drag, `\$2.50` RT fee) |
 | **Key Risk Guardrails** | Cash sleeve separated from Deployed BP (`\$3k` cash → `<= \$1k` BP on `XSP`); `+10%` TP / `-18%` SL / `2 DTE` exit; IV cap (`RVX <= 30%`, `VIX <= 25%`) & `VRP >= 0` | `>= 1:5` R/R gate · `Max 2/Category` sector cap · `QQQ < Weekly EMA20` macro short-regime gate · `<= 10%` total open risk · `50%` max notional cap | Hard `Close > SMA200` bear stand-down · `-3.0×ATR(14)` hard stop · `<= 3%` risk & `<= 30%` margin cap · `7d` time exit |
-| **Validated History** | 12y (`2014–2026`, 607 cycles): `^GSPC` `PF 1.67` (`+16.4%` CAGR), `^RUT` `PF 1.46` (`+11.0%` CAGR) | 15y Weekly (50 tickers, `MaxCat=2`, `QQQ<EMA20`): Linear `+247.8%` (`PF 1.77`, `DD 23.2%`); Stressed Cake+Cherry `+184.8%` (`PF 1.88`, `DD 13.6%`) | 15y Daily (`2011–2026`, `\$20k` net): `SPY/MES` `PF 2.39` (`76.9%` WR, `6.8%` DD), `DIA/MYM` `PF 2.29`, `GLD/MGC` `PF 1.97` (`4.2%` DD) |
+| **Validated History** | 12y (`2014–2026`, 607 cycles, MTM DD): `^GSPC` `PF 1.67` (`+16.4%` CAGR, `15.7%` DD), `^RUT` (`RVX<=30`) `PF 1.57` (`+10.5%` CAGR, `23.7%` DD) | 15y Weekly (50 tickers, zero look-ahead, MTM DD): Unfiltered Cake+Cherry `+336.6%` (`+10.3%` CAGR, `PF 1.49`, `24.2%` DD); Regime-filtered (`QQQ<EMA20`, `MaxCat=2`) Barbell JDB Linear `PF 1.58` (`+0.49R`) | 15y Daily (`2011–2026`, `\$20k` net, gap-safe stops): `SPY/MES` `PF 2.36` (`76.7%` WR, `6.8%` DD), `DIA/MYM` `PF 2.27`, `GLD/MGC` `PF 1.95` (`4.9%` DD) |
 
 ### JDB Signal Tiers Explained (Tier 1 vs. Tier 2 vs. Possible Setups & Monthly Priority)
 
@@ -116,11 +116,11 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 
 | Ticker (CME Micro) | Trades | Win Rate | **Profit Factor** | Net CAGR | Total Return | **Max DD** | Sharpe | Avg Hold | **15y Costs** |
 | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
-| **`SPY` (`MES`)** | 91 | **76.9%** | **`2.39`** | `+2.8%` | `+47.8%` | **`6.8%`** | **`0.86`** | `2.7d` | **`\$532`** |
-| **`DIA` (`MYM`)** | 92 | **76.1%** | **`2.29`** | `+2.5%` | `+42.4%` | **`6.3%`** | **`0.86`** | `2.7d` | **`\$714`** |
-| **`GLD` (`MGC`)** | 44 | **65.9%** | **`1.97`** | `+1.0%` | `+14.7%` | **`4.2%`** | `0.46` | `3.2d` | **`\$233`** |
-| **`QQQ` (`MNQ`)** | 58 | **69.0%** | **`1.89`** | `+1.3%` | `+20.2%` | **`5.8%`** | `0.46` | `2.9d` | **`\$377`** |
-| **`IWM` (`M2K`)** | 80 | **73.8%** | **`1.74`** | `+1.1%` | `+17.4%` | **`7.4%`** | `0.47` | `3.0d` | **`\$570`** |
+| **`SPY` (`MES`)** | 90 | **76.7%** | **`2.36`** | `+2.7%` | `+47.0%` | **`6.8%`** | **`0.85`** | `2.7d` | **`\$522`** |
+| **`DIA` (`MYM`)** | 91 | **75.8%** | **`2.27`** | `+2.5%` | `+42.0%` | **`6.3%`** | **`0.85`** | `2.7d` | **`\$700`** |
+| **`GLD` (`MGC`)** | 44 | **65.9%** | **`1.95`** | `+1.0%` | `+14.6%` | **`4.9%`** | `0.46` | `3.2d` | **`\$233`** |
+| **`IWM` (`M2K`)** | 79 | **73.4%** | **`1.71`** | `+1.1%` | `+16.8%` | **`7.8%`** | `0.45` | `3.1d` | **`\$553`** |
+| **`QQQ` (`MNQ`)** | 56 | **67.9%** | **`1.42`** | `+0.8%` | `+11.6%` | **`8.6%`** | `0.24` | `2.9d` | **`\$364`** |
 
 * **Portfolio Complementarity:** Each symbol is in cash **`~93.5%`** of the year (`16%` combined across `MES + MYM + MGC`), has near-zero `SPY` monthly correlation (**`+0.12`**), and deploys idle cash sitting inside your TimeFlies + JDB account. Active in the **Web App (`Sleeve 3`)** by default on `small_20k` and standalone via `python run.py mr --account 20000`.
 
@@ -138,10 +138,10 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 
 | Variant | Trades | Win Rate | **Profit Factor** | Net CAGR | Total Return | Max DD | Sharpe | Avg Hold | 15y Costs |
 | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
-| **`B1`: `VIX >= 25` Curl → `XSP` 10pt Put Spread** | 107 | **81.3%** | **`1.49`** | **`+4.1%`** | **`+82.8%`** | `18.5%` | **`0.37`** | `6.1d` | `\$8,908` |
-| **`B1`: `VIX >= 28` Curl → `XSP` 10pt Put Spread** | 64 | **78.1%** | `1.25` | `+1.5%` | `+24.2%` | `18.9%` | `0.16` | `6.5d` | `\$4,372` |
-| **`B2`: `VIX >= 25` Curl → `1x MES` Relief Bounce** | 88 | `65.9%` | **`1.39`** | `+2.6%` | `+47.0%` | **`16.9%`** | `0.33` | `8.2d` | **`\$308`** |
-| **`B2`: `VIX >= 28` Curl → `1x MES` Relief Bounce** | 56 | `62.5%` | `1.16` | `+0.9%` | `+15.2%` | `18.7%` | `0.12` | `7.9d` | **`\$196`** |
+| **`B1`: `VIX >= 25` Curl → `XSP` 10pt Put Spread** | 104 | **85.6%** | **`1.54`** | **`+5.0%`** | **`+107.2%`** | `22.0%` | **`0.40`** | `6.4d` | `\$17,357` |
+| **`B1`: `VIX >= 28` Curl → `XSP` 10pt Put Spread** | 60 | **81.7%** | `1.18` | `+1.2%` | `+20.3%` | `20.9%` | `0.12` | `7.0d` | `\$7,390` |
+| **`B2`: `VIX >= 25` Curl → `1x MES` Relief Bounce** | 90 | `66.7%` | **`1.44`** | `+2.9%` | `+53.1%` | **`20.6%`** | `0.36` | `8.1d` | **`\$315`** |
+| **`B2`: `VIX >= 28` Curl → `1x MES` Relief Bounce** | 56 | `62.5%` | `1.12` | `+0.8%` | `+12.3%` | `22.8%` | `0.10` | `7.9d` | **`\$196`** |
 
 * **Risk Caveat & Why It Remains Standalone CLI:** Because selling post-panic puts carries positive equity beta (`+0.49` monthly corr to `SPY`), VIX Panic Curl can take drawdowns during multi-wave bear markets (`2022`, `2026`). Keep at most **1 active cycle** at a time (`1–2x XSP` spreads on `\$20k`) and treat it as a tactical high-IV complement to JDB Shorts rather than an always-on sleeve.
 

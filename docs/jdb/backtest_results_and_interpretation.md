@@ -9,22 +9,22 @@ This document explains **what the backtest numbers actually mean**, **why each c
 
 ---
 
-## 1. Headline Backtest Summary (`2011-12-02` → `2026-12-11`, `\$100,000` Start, `1%` Risk/Trade)
+## 1. Headline Backtest Summary (`2011–2026`, `\$100,000` Start, `1%` Risk/Trade — Audited Zero Look-Ahead & MTM DD)
 
-All runs below use identical portfolio caps (`max_positions=10`, `max_open_risk=10%`, `min_stop_dist=2%`, `max_notional=50%`, `10 bps` linear slippage, `5%` option spread haircut, `12M` option ladder maturity):
+All runs below use identical portfolio caps (`max_positions=10`, `max_open_risk=10%`, `min_stop_dist=2%`, `max_notional=50%`, `10 bps` linear slippage, `5%` option spread haircut, `12M` option ladder maturity), **same-bar C2 stop-outs honestly booked as `-1R` (`SL_same_bar`)**, and **mark-to-market intra-trade Max Drawdown**:
 
-| Experiment | Universe / TF | Final Equity | Total Return | CAGR | Max DD | Trades | Win Rate | Profit Factor | Avg R | Worst Loss |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ALL Components — Linear Only** | 50 tickers / W | `\$153,291` | `+53.3%` | `+2.88%` | `35.9%` | 466 | `35.2%` | `1.13` | `+0.13R` | `-8.10R` |
-| **ALL Components — Cake + Cherry** | 50 tickers / W | `\$704,420` | `+604.4%` | `+13.87%` | `17.2%` | 484 | `42.8%` | `1.85` | `+0.51R` | `-5.73R` |
-| **ALL — Cake + Cherry (`min_rr=3`)** | 50 tickers / W | `\$821,431` | `+721.4%` | `+15.05%` | `19.0%` | 565 | `42.6%` | `1.85` | `+0.51R` | `-5.73R` |
-| **Observed-Only (`@JDB_trading` 19T) — Linear** | 19 tickers / W | `\$104,527` | `+4.5%` | `+0.30%` | `18.1%` | 163 | `35.0%` | `1.04` | `+0.05R` | `-1.77R` |
-| **Observed-Only (`@JDB_trading` 19T) — Cake + Cherry** | 19 tickers / W | `\$204,352` | `+104.4%` | `+4.87%` | `8.3%` | 164 | `42.7%` | `1.99` | `+0.48R` | `-1.29R` |
-| **C2 Only (50% Fib Shorts) — Linear** | 50 tickers / W | `\$93,667` | `-6.3%` | `-0.43%` | `21.0%` | 91 | `37.4%` | `0.90` | `-0.05R` | `-8.10R` |
-| **C2 Only (50% Fib Shorts) — Cake + Cherry** | 50 tickers / W | `\$110,038` | `+10.0%` | `+0.64%` | `14.1%` | 91 | `41.8%` | `1.17` | `+0.15R` | `-5.73R` |
-| **C3 + C4 Only (Bollinger/RSI) — Linear** | 50 tickers / W | `\$139,224` | `+39.2%` | `+2.23%` | `24.9%` | 272 | `34.6%` | `1.16` | `+0.18R` | `-3.50R` |
-| **C3 + C4 Only (Bollinger/RSI) — Cake + Cherry** | 50 tickers / W | `\$361,994` | `+262.0%` | `+8.94%` | `13.2%` | 277 | `44.0%` | `1.99` | `+0.53R` | `-2.67R` |
-| **Monthly Timeframe (`--years 15`)** | 50 tickers / M | `\$100,000` | `0.0%` | `0.00%` | `0.0%` | **0** | — | — | — | — |
+| Experiment | Universe / TF | Final Equity | Total Return | CAGR | MTM Max DD | Trades | Win Rate | Profit Factor |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **ALL Components — Linear Only (No Regime Filter)** | 50 tickers / W | `\$103,999` | `+4.0%` | `+0.26%` | `42.9%` | 506 | `32.4%` | `1.01` |
+| **ALL Components — Cake + Cherry (No Regime Filter)** | 50 tickers / W | **`\$436,577`** | **`+336.6%`** | **`+10.32%`** | **`24.2%`** | 526 | `39.2%` | **`1.49`** |
+| **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Linear | 50 tickers / W | `\$68,907` | `-31.1%` | `-2.45%` | `38.2%` | 122 | `28.7%` | `0.63` |
+| **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Cake+Cherry | 50 tickers / W | `\$76,148` | `-23.9%` | `-1.80%` | `28.8%` | 122 | `30.3%` | `0.71` |
+| **C3 + C4 Only (Bollinger/RSI)** — Linear | 50 tickers / W | `\$135,775` | `+35.8%` | `+2.06%` | `30.3%` | 276 | `34.1%` | `1.14` |
+| **C3 + C4 Only (Bollinger/RSI)** — Cake + Cherry | 50 tickers / W | **`\$342,271`** | **`+242.3%`** | **`+8.55%`** | **`18.4%`** | 281 | `43.4%` | **`1.92`** |
+| **Barbell JDB Linear Sleeve (`MaxCat=2`, `QQQ < EMA20`, `\$17k` start)** | 50 tickers / W | **`\$87,935`** | **`+417.3%`** | **`+14.6%`** | `44.8%` | 161 | `39.8%` | **`1.58`** |
+| **Monthly Timeframe (`--years 15`)** | 50 tickers / M | `\$100,000` | `0.0%` | `0.00%` | `0.0%` | **0** | — | — |
+
+> **Audit Note (2026-12-22):** Removing same-bar C2 look-ahead (`M2`) exposed `31` previously skipped same-bar stop-outs (`91 → 122` C2 trades), confirming that **blind C2 shorting during a 15-year bull market has negative expectancy (`PF 0.63–0.71`)** — whereas adding JDB's **`QQQ < Weekly EMA20` macro short-regime gate + `MaxCat=2`** restores strong linear expectancy (**`PF 1.58`**, `+\$70,935` net on `\$17k`, combined `$20k` Barbell **`+13.18%` CAGR**). Meanwhile, **`C3+C4 Cake+Cherry`** remains elite (`PF 1.92`, `18.4%` MTM DD).
 
 > **Why Monthly (`M`) shows `0` trades with `--years 15`:**
 > `15 years × 12 months = 180` monthly bars, which is **below the `200`-bar warm-up required for Monthly `MA200`** (`t >= 205`). This does **not** mean monthly setups do not exist — to backtest Monthly `MA200`, pass `--years 25` or `--years 30` (providing `300+` monthly bars).

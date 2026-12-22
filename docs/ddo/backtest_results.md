@@ -6,30 +6,30 @@
 
 ## 1. Full-Size Index (`^GSPC` / `SPX`, `$100,000` Account, `VRP >= 0` + `Close > SMA200`)
 
-### A. Conservative Sizing (`10%` BPR/tranche, max `30%` total sleeve)
+### A. Conservative Sizing (`10%` BPR/tranche, max `30%` total sleeve — Post-Audit Skew-Adjusted `surface_iv` & MTM DD)
 | Strategy | Trades | Win Rate | Profit Factor | Net CAGR | Total Return | Max DD | Sharpe | Avg Hold | Verdict |
 | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :---: |
-| **`DDO_CPS`** *(42-DTE 20/13Δ Credit Put Spread)* | 379 | **77.3%** | **1.59** | **+10.7%** | **+237.1%** | **17.7%** | **1.15** | 15.8d | **PASS (Top Pick)** |
-| **`DDO_BWBF`** *(21-DTE Broken Wing Put Butterfly)* | 381 | **80.1%** | **1.61** | **+10.0%** | **+210.7%** | 26.6% | **1.10** | 7.9d | **PASS** |
-| **`DDO_1122`** *(45-DTE 1-1-2-2 Put Ratio)* | 57* | **82.5%** | **1.90** | +1.5%* | +19.5%* | **12.3%** | 0.54 | 22.8d | **PASS (Needs `>= $15k` BPR/lot)** |
+| **`DDO_CPS`** *(42-DTE 20/13Δ Credit Put Spread)* | 378 | **80.7%** | **1.63** | **+6.7%** | **+115.5%** | **16.5%** | **1.16** | 14.2d | **PASS (Top Pick)** |
+| **`DDO_BWBF`** *(21-DTE Broken Wing Put Butterfly)* | 377 | **87.3%** | **1.64** | **+3.7%** | **+53.8%** | **12.1%** | **0.94** | 13.8d | **PASS** |
+| **`DDO_1122`** *(45-DTE 1-1-2-2 Put Ratio)* | 0* | — | — | — | — | — | — | — | **FAIL (Skew/BPR Drag)** |
 
-*\*At `10%` of `$100k` (`$10k`), a full `SPX` `1-1-2-2` lot (`~$12k–$18k` BPR) only fits in low-vol regimes. At `25%` BPR/tranche (`$25k`), `DDO_1122` executes **296 trades** with **78.4% WR**, **PF 1.40**, **+10.9% Net CAGR**, and **30.7% Max DD**.*
+*\*With full put-skew pricing (`surface_iv`) enabled, `SPX` `1-1-2-2` BPR exceeds `\$10k` (`10%` of `\$100k`). At `25%` BPR/tranche (`\$25k`), `DDO_1122` executes **108 trades** with **80.6% WR**, **PF `1.04`**, **+0.4% Net CAGR**, and **25.6% Max DD** — realistic downside put-wing skew eliminates most of `1-1-2-2`'s edge.*
 
-### B. Aggressive Sizing (`25%` BPR/tranche, max `75%` sleeve — Gross vs. Net)
-| Strategy | Gross PF | **Net PF** | Gross CAGR | **Net CAGR** | Net Max DD | Net Sharpe |
-| :--- | :-: | :-: | :-: | :-: | :-: | :-: |
-| **`DDO_BWBF`** *(VRP + MA200)* | 1.93 | **1.69** | +35.3% | **+24.9%** | 62.6% | **1.10** |
-| **`DDO_CPS`** *(VRP + MA200)* | 1.41 | **1.38** | +27.1% | **+24.0%** | 46.0% | **1.15** |
-| **`DDO_1122`** *(VRP + MA200)* | 1.39 | **1.40** | +11.0% | **+10.9%** | 30.7% | 0.82 |
+### B. Aggressive Sizing (`25%` BPR/tranche, max `75%` sleeve — Net of Costs & Put Skew)
+| Strategy | Trades | Win Rate | **Net PF** | **Net CAGR** | Total Return | Net Max DD | Net Sharpe |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| **`DDO_CPS`** *(VRP + MA200)* | 379 | **80.5%** | **1.56** | **+18.6%** | **+662.3%** | 41.9% | **1.15** |
+| **`DDO_BWBF`** *(VRP + MA200)* | 381 | **87.1%** | **1.77** | **+11.4%** | **+261.4%** | 32.2% | **0.95** |
+| **`DDO_1122`** *(VRP + MA200)* | 108 | **80.6%** | 1.04 | +0.4% | +4.6% | 25.6% | 0.14 |
 
 ---
 
-## 2. Critical Finding: Small-Account Fee Trap (`XSP` Narrow Wings)
+## 2. Critical Finding: Small-Account Fee Trap (`XSP`, `\$20,000` Account, `15%` BPR)
 
-When running the exact same strategies on `1/10th`-size **`XSP`** (`$20,000` account) with narrow `1–2 pt` wings:
-- **`DDO_BWBF` (`1-pt` wing):** `101` of `129` trades hit gross TP (`78%`), **yet Net PF collapsed to `0.01`** because `4 legs × 2 sides × ($1.15 + $1.50) = $21.20` round-trip cost ate `> 200%` of the `$10` profit target!
-- **`DDO_CPS` (`2–3 pt` wing):** Net PF `0.95` (fee drag erodes the thin credit on `1-lot` XSP).
-- **`DDO_1122` (`XSP`):** Net PF `0.94` (6 legs = `$31.80` RT cost per lot).
+When running the exact same skew-adjusted strategies on `1/10th`-size **`XSP`** (`\$20,000` account, `15%` BPR/tranche):
+- **`DDO_CPS` (`XSP`):** `380` trades, **80.0% WR**, **Net PF `1.20`**, **+3.6% CAGR** (`+53.1%` total, `33.1%` Max DD, Sharpe `0.51`) — only marginally viable DDO structure on `\$20k`.
+- **`DDO_BWBF` (`XSP` narrow wing):** `284` trades, **Net PF `0.19`** (`-11.7%` CAGR, `77.6%` DD) — 4-leg round-trip costs eat the entire butterfly edge!
+- **`DDO_1122` (`XSP`):** `104` trades, **Net PF `0.85`** (`-0.7%` CAGR, `20.5%` DD) — 6-leg costs + steep put skew keep it net negative.
 
 ### Actionable Rule Built Into the Weekly Advisor
 1. **Fee-to-Target Guard (`cost_drag_pct <= 25%`):** Every weekly proposal computes exact round-trip IBKR commissions + half-spread slippage as a `%` of the profit target. If `cost_drag_pct > 25%` (e.g., narrow `XSP` 1-lot butterfly), the advisor **explicitly flags `STAND_DOWN_FEE_TRAP`** so you never donate your edge to commissions.
