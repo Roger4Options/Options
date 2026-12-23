@@ -609,7 +609,10 @@ def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[dict[s
     depth = 0
     elem_count = 0
     root: ET.Element | None = None
-    for event, elem in parser.read_events():
+    for ev in parser.read_events():
+        if len(ev) < 2:
+            continue
+        event, elem = ev[0], ev[1]
         if event == "start":
             depth += 1
             elem_count += 1
@@ -617,7 +620,7 @@ def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[dict[s
                 raise ValueError("RSS/Atom XML exceeds maximum nesting depth (32).")
             if elem_count > 50_000:
                 raise ValueError("RSS/Atom XML exceeds maximum element limit (50,000).")
-            if root is None:
+            if root is None and isinstance(elem, ET.Element):
                 root = elem
         elif event == "end":
             depth = max(0, depth - 1)
