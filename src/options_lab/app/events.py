@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import http.cookiejar
 import json
+import logging
 import threading
 import urllib.error
 import urllib.parse
@@ -20,6 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from options_lab.app.db import SignalDB
+from options_lab.core.http import safe_http_get_json
+
+logger = logging.getLogger(__name__)
 
 _YAHOO_CRUMB_LOCK = threading.Lock()
 _YAHOO_CRUMB_STATE: dict[str, Any] = {"opener": None, "crumb": "", "ts": 0.0}
@@ -39,8 +43,8 @@ def _get_yahoo_crumb_opener(timeout: float = 5.0) -> tuple[urllib.request.Opener
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
         try:
             opener.open(urllib.request.Request("https://fc.yahoo.com", headers={"User-Agent": _YAHOO_BROWSER_UA}), timeout=timeout)
-        except Exception:
-            pass  # fc.yahoo.com intentionally returns 404 while setting the A3 consent cookie
+        except (urllib.error.URLError, OSError):
+            logger.debug("fc.yahoo.com consent cookie probe returned non-2xx as expected")
         req_c = urllib.request.Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers={"User-Agent": _YAHOO_BROWSER_UA})
         with opener.open(req_c, timeout=timeout) as resp_c:
             crumb = resp_c.read(256).decode("utf-8", errors="replace").strip()
@@ -159,11 +163,15 @@ def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, A
             with opener.open(req, timeout=timeout) as resp:
                 payload = json.loads(resp.read(512_000).decode("utf-8"))
         except Exception:
-            # Fallback to direct request (also preserves unit-test mocks on urllib.request.urlopen)
+            # Fallback to direct SSRF-hardened request
             url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc}?modules=calendarEvents"
-            req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_BROWSER_UA})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                payload = json.loads(resp.read(512_000).decode("utf-8"))
+            payload = safe_http_get_json(
+                url,
+                headers={"User-Agent": _YAHOO_BROWSER_UA},
+                timeout=timeout,
+                max_bytes=512_000,
+                retries=0,
+            )
         res = (payload.get("quoteSummary", {}).get("result") or [{}])[0]
         dates = res.get("calendarEvents", {}).get("earnings", {}).get("earningsDate") or []
         if dates and isinstance(dates[0], dict) and dates[0].get("raw"):

@@ -6,14 +6,13 @@ import csv
 import dataclasses
 import datetime as dt
 import io
-import json
 import logging
 import threading
-import urllib.request
 from pathlib import Path
 from typing import Literal
 
 from options_lab.core.calendar import is_us_market_holiday, to_ny_time, us_market_close_minutes
+from options_lab.core.http import safe_http_get_json
 from options_lab.core.storage import atomic_write_text
 
 logger = logging.getLogger(__name__)
@@ -186,9 +185,7 @@ def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
         f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
         f"?period1={start_ts}&period2={end_ts}&interval=1d&events=div%2Csplits"
     )
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLab/2.0)"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    payload = safe_http_get_json(url, timeout=20.0, max_bytes=8 * 1024 * 1024, retries=2)
     result = payload["chart"]["result"][0]
     timestamps = result["timestamp"]
     quote = result["indicators"]["quote"][0]

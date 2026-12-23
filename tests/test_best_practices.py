@@ -250,7 +250,17 @@ class TestBestPracticesReviewFixes(unittest.TestCase):
                     self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
 
                 # Serve /js/* modules & block path traversal
-                for mod in ("formatters.js", "api.js", "a11y.js"):
+                for mod in (
+                    "formatters.js",
+                    "api.js",
+                    "a11y.js",
+                    "charts.js",
+                    "action_desk.js",
+                    "discovery.js",
+                    "jdb_feed.js",
+                    "portfolio.js",
+                    "modals.js",
+                ):
                     with urllib.request.urlopen(f"{base}/js/{mod}", timeout=5) as r:
                         self.assertEqual(r.status, 200)
                         self.assertIn("export ", r.read().decode("utf-8"))

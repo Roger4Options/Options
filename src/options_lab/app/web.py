@@ -83,6 +83,8 @@ def _validate_watchlist_path(root_dir: Path, raw_watchlist: Any) -> str:
     resolved = (cand if cand.is_absolute() else (root_dir / cand)).resolve()
     if not resolved.is_relative_to(base_dir):
         raise ValueError("Invalid watchlist path: must stay inside config/watchlists/")
+    if resolved.name != "global_all.json" and not resolved.exists():
+        raise ValueError(f"Watchlist file does not exist: '{raw}'")
     return str(resolved.relative_to(root_dir.resolve())).replace("\\", "/")
 
 

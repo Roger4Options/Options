@@ -102,7 +102,7 @@ class TestIntegrationAndE2E(unittest.TestCase):
 
                 synth_bars, synth_vol = generate_synthetic_rut_daily_bars(n_days=120)
                 with mock.patch(
-                    "options_lab.app.signal_engine.load_symbol_and_vol_series",
+                    "options_lab.app.sync.load_symbol_and_vol_series",
                     return_value=(synth_bars, synth_vol, SYMBOL_PROFILES["XSP"]),
                 ):
                     code_tf, res_tf = _http_json(

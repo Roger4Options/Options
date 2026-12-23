@@ -1,0 +1,261 @@
+// Portfolio tab, TimeFlies status card, Open Risk snapshot, Journal & Alerts list renderers.
+
+import {
+  esc,
+  fmtUsd,
+  humanCategory,
+  humanInstrument,
+  tip,
+} from "./formatters.js";
+import { renderJournalCurve } from "./charts.js";
+
+export function renderTimefliesStatusCard({ cap, macro, sigs, queue, upMac }) {
+  const tfHost = document.getElementById("tfStatusHost");
+  if (!tfHost) return;
+  if (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only") {
+    tfHost.innerHTML = "";
+    return;
+  }
+  const tfSigs = sigs.filter(s => s.sleeve === "timeflies");
+  const tfInQueue = queue.some(s => s.sleeve === "timeflies");
+  if (tfInQueue) {
+    tfHost.innerHTML = "";
+    return;
+  }
+  if (!tfSigs.length) {
+    tfHost.innerHTML = `
+      <div class="tf-status-card" style="border-left-color: var(--amber);">
+        <div class="tf-status-head">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <strong style="font-size:14px;">TimeFlies Weekly Sleeve</strong>
+            <span class="badge b-approach">AWAITING SYNC</span>
+          </div>
+          <span class="muted">${esc(macro.timeflies_vol_verdict || "Sync setups to evaluate weekly TimeFlies VRP & IV regime.")}</span>
+        </div>
+      </div>`;
+    return;
+  }
+
+  tfHost.innerHTML = tfSigs.map(s => {
+    const pl = s.payload || {};
+    const mr = s.max_return || {};
+    const vrpVal = pl.vrp_pts != null ? pl.vrp_pts : s.distance_pct;
+    const isNegVrp = s.state === "BLOCKED_NEG_VRP" || (vrpVal != null && Number(vrpVal) < 0);
+    let pillText = "ARMED — WAIT THU WINDOW";
+    let pillCls = "b-approach";
+    let accentCol = "var(--amber)";
+    if (isNegVrp) {
+      pillText = "STAND DOWN — NEGATIVE VRP";
+      pillCls = "b-invalid";
+      accentCol = "var(--red)";
+    } else if (s.state === "INVALIDATED") {
+      pillText = "STAND DOWN — IV CAP BREACHED";
+      pillCls = "b-invalid";
+      accentCol = "var(--red)";
+    } else if (s.state === "ENTRY_SIGNAL") {
+      pillText = "ACTIVE / ENTER";
+      pillCls = "b-entry";
+      accentCol = "var(--green)";
+    } else if (s.state === "BLOCKED_OPEN" || s.state === "FILLED") {
+      pillText = "OPEN POSITION";
+      pillCls = "b-filled";
+      accentCol = "var(--purple)";
+    }
+    const bpUsd = pl.deployed_bp_usd || pl.recommended_bp_usd || cap.timeflies_target_bp_usd || 0;
+    const vrpColor = (vrpVal != null && Number(vrpVal) < 0) ? "var(--red)" : "var(--green)";
+    const evWarn = (s.event_risk && s.event_risk.has_warning)
+      ? `<span class="badge b-approach" title="${esc(s.event_risk.note || "")}">&#9888; ${esc(s.event_risk.badge)}</span>`
+      : (upMac.length ? `<span class="badge b-approach">&#9888; ${esc(upMac[0].type)} ${esc(upMac[0].date)}</span>` : "");
+    return `
+    <div class="tf-status-card" style="border-left-color: ${accentCol};">
+      <div class="tf-status-head">
+        <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
+          <strong style="font-size:14.5px;letter-spacing:-0.01em;">TimeFlies Weekly Sleeve</strong>
+          <span class="badge ${pillCls}">${pillText}</span>
+          <span class="badge b-neutral mono">${esc(s.symbol)} · ${esc(s.last_price)}</span>
+          ${evWarn}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="ghost sm" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}">Visualize Payoff Tent</button>
+          ${s.state === "ENTRY_SIGNAL" ? `<button type="button" class="success sm" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Mark Filled</button>` : ""}
+        </div>
+      </div>
+      <div class="tf-status-metrics mono">
+        <div><span>Symbol / Spot</span><b>${esc(s.symbol)} · ${esc(s.last_price)}</b></div>
+        <div><span>ATM IV vs Cap</span><b>${esc(pl.atm_iv_pct ?? "—")}% / &le;${esc(pl.max_iv_cap_pct ?? "—")}%</b></div>
+        <div><span>VRP ${tip("vrp")}</span><b style="color:${vrpColor};">${vrpVal != null ? (Number(vrpVal) >= 0 ? "+" : "") + esc(vrpVal) + " pts" : "—"}</b></div>
+        <div><span>Deployed BP ${tip("bp")} · Max Return</span><b>${fmtUsd(bpUsd)} · <span style="color:var(--green);">+${esc(mr.return_on_bp_pct ?? 10)}%${mr.max_return_usd ? " (+" + fmtUsd(mr.max_return_usd) + ")" : ""}</span></b></div>
+        <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b>${esc(s.stop_price || "—")} – ${esc(s.target_price || "—")}</b></div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+        <div style="color:var(--text-secondary);">${esc(s.wait_note || macro.timeflies_vol_verdict || "")}</div>
+        ${(s.event_risk && s.event_risk.note) ? `<div style="color:var(--amber);font-weight:600;">&#9888; ${esc(s.event_risk.note)}</div>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr }) {
+  const exp = state.directional_exposure || {};
+  const capCol = exp.cap_breached ? "var(--red)" : (exp.near_cap ? "var(--amber)" : "var(--green)");
+  const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
+  const exposureInnerHtml = `
+    <div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:8px;align-items:center;">
+      <div><b>Net Beta Risk ${tip("beta", "right")}:</b> <span class="num" style="color:var(--green)">Long ${fmtUsd(exp.long_risk_usd)}</span> vs <span class="num" style="color:var(--red)">Short ${fmtUsd(exp.short_risk_usd)}</span> <span class="muted">(Net: <b style="color:var(--text)">${exp.net_direction || "FLAT"} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b>)</span></div>
+      <div class="num"><b>Correlated Equity ${tip("corr", "left")} (${exp.equity_dominant_side || "FLAT"}):</b> <b style="color:${capCol}">${exp.equity_dominant_pct ?? 0}%</b> / ${exp.cap_pct ?? 6}% cap (${fmtUsd(exp.cap_usd)})</div>
+    </div>
+    <div class="exposure-bar"><div class="exposure-bar-fill" style="width:${pctFill}%;background:${capCol};"></div></div>
+    ${exp.warning_message ? `<div style="color:${capCol};font-weight:600;font-size:12px;">&#9888; ${esc(exp.warning_message)}</div>` : ""}
+  `;
+
+  // Action Desk quick Open Positions & Exposure snapshot
+  const marks = jrn.open_marks || {};
+  document.getElementById("quickBetaStrip").innerHTML = `<div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">${exposureInnerHtml}</div>`;
+  document.getElementById("quickPosSummary").innerHTML = openPos.length
+    ? `<span class="tabular"><b>${openPos.length}</b> open · Unrealized: <b style="color:${unrlCol}">${unrlValStr}</b></span>`
+    : "No open positions logged yet";
+  document.getElementById("quickPosPills").innerHTML = openPos.length
+    ? openPos.map(p => {
+        const mk = marks[p.id] || {};
+        const pCol = mk.unrealized_pnl_usd == null ? "var(--muted)" : (mk.unrealized_pnl_usd >= 0 ? "var(--green)" : "var(--red)");
+        const pTxt = mk.unrealized_bp_pct != null
+          ? `${mk.unrealized_bp_pct >= 0 ? "+" : ""}${mk.unrealized_bp_pct}%`
+          : (mk.unrealized_pnl_usd != null ? `${mk.unrealized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(mk.unrealized_pnl_usd)}` : "—");
+        const qtp = mk.quick_tp_50 || {};
+        const rrChip = qtp.triggered
+          ? `<span class="badge b-entry" title="${esc(qtp.note || "")}">CLOSE · 50% TP</span>`
+          : (mk.max_rr != null ? `<span class="muted num">Max ${esc(mk.max_rr)}x</span>` : "");
+        const dteChip = mk.dte != null ? `<span class="badge ${mk.dte <= 2 ? "b-invalid" : (mk.dte <= 14 ? "b-approach" : "b-neutral")}">${mk.dte}d DTE</span>` : "";
+        return `<div class="qpos-pill" style="${qtp.triggered ? "border-color:var(--green-border);" : ""}">
+          <strong>${esc(p.symbol)}</strong>
+          <span class="muted">${esc(p.direction.toUpperCase())} x${esc(p.qty)}</span>
+          ${dteChip}
+          <span class="num" style="color:${pCol};font-weight:700;">${esc(pTxt)}</span>
+          ${rrChip}
+        </div>`;
+      }).join("")
+    : "";
+
+  // Portfolio tab: Beta Exposure & Open Positions table
+  const expBox = document.getElementById("betaExposureBox");
+  if (expBox) {
+    expBox.style.borderLeftColor = capCol;
+    expBox.style.borderColor = exp.cap_breached ? "rgba(244,63,94,0.55)" : (exp.near_cap ? "rgba(245,158,11,0.45)" : "var(--border)");
+    expBox.style.borderLeftWidth = "4px";
+    expBox.innerHTML = exposureInnerHtml;
+  }
+
+  document.getElementById("posCount").textContent = openPos.length;
+  const hdrEl = document.getElementById("posUnrlHeader");
+  if (hdrEl) {
+    hdrEl.style.color = unrlCol;
+    hdrEl.textContent = totUnrl != null ? `· Unrealized: ${unrlValStr}` : "";
+  }
+  document.getElementById("posBody").innerHTML = openPos.map(p => {
+    const mk = marks[p.id] || {};
+    const encPid = encodeURIComponent(p.id);
+    let markHtml = `<span class="muted">${esc(mk.mark_note || "—")}</span>`;
+    if (mk.unrealized_pnl_usd != null) {
+      const col = mk.unrealized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
+      const markBadge = mk.is_estimate
+        ? `<span class="badge b-approach" title="${esc(mk.mark_note)}">Est.</span>`
+        : `<span class="badge b-entry" title="${esc(mk.mark_note)}">Exact</span>`;
+      const pctMain = mk.unrealized_bp_pct != null ? `${mk.unrealized_bp_pct >= 0 ? "+" : ""}${mk.unrealized_bp_pct}% on BP` : `${mk.unrealized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(mk.unrealized_pnl_usd)}`;
+      const subDetails = `${mk.unrealized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(mk.unrealized_pnl_usd)}${mk.unrealized_r != null ? ` · ${mk.unrealized_r >= 0 ? "+" : ""}${mk.unrealized_r}R` : ""}`;
+      markHtml = `
+        <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">
+          <b style="color:${col}">${pctMain}</b>
+          ${markBadge}
+        </div>
+        <div class="muted">${subDetails} · ${p.entry_price ? Number(p.entry_price).toFixed(2) + " &rarr; " : "Live "}${mk.live_price != null ? Number(mk.live_price).toFixed(2) : "—"}</div>`;
+    } else if (mk.live_price != null) {
+      markHtml = `<b>${mk.live_price}</b><div class="muted">${esc(mk.mark_note)}</div>`;
+    }
+    const qtp = mk.quick_tp_50 || {};
+    const qtpLine = qtp.triggered
+      ? `<div style="margin-top:3px;"><span class="badge b-entry" title="${esc(qtp.note)}">&#10003; ${esc(qtp.badge)}</span></div>`
+      : (qtp.eligible ? `<div class="muted">${esc(qtp.note)}</div>` : "");
+    let maxPotHtml = `<span class="muted">${esc(mk.max_potential_note || "—")}</span>${qtpLine}`;
+    if (mk.max_profit_usd != null) {
+      const rrTxt = mk.max_rr != null ? `${mk.max_rr}x R/R` : "";
+      const bpTxt = mk.max_return_bp_pct != null ? `+${mk.max_return_bp_pct}% BP` : "";
+      maxPotHtml = `<b style="color:var(--green);">${rrTxt || bpTxt}</b><div class="muted">+${fmtUsd(mk.max_profit_usd)}${bpTxt && rrTxt ? " · " + bpTxt : ""}${mk.max_potential_note ? " · " + esc(mk.max_potential_note) : ""}</div>${qtpLine}`;
+    }
+    const closeBtn = qtp.triggered
+      ? `<button type="button" class="success sm" data-action="close-pos" data-id="${encPid}" title="${esc(qtp.note)}">Close (+50% TP)</button>`
+      : `<button type="button" class="danger sm" data-action="close-pos" data-id="${encPid}">Close</button>`;
+    return `
+    <tr style="${qtp.triggered ? "background:rgba(34,197,94,0.06);" : ""}">
+      <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(p.sleeve.toUpperCase())} · ${esc(p.entry_date)}</div></td>
+      <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(humanCategory(p.category))}</div></td>
+      <td class="nowrap">${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(p.direction.toUpperCase())} x${p.qty}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? "b-invalid" : (mk.dte <= 14 ? "b-approach" : "b-neutral")}">${esc(mk.dte_label)}</span>` : ""}</td>
+      <td class="mono right nowrap">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
+      <td class="mono right nowrap">${markHtml}</td>
+      <td class="mono right">${maxPotHtml}</td>
+      <td class="mono right nowrap">${p.stop_price ?? "—"} / ${p.k1_price ?? "—"} / ${p.target_price ?? (esc(p.exit_by_date) || "—")}</td>
+      <td class="right" style="white-space:nowrap;">
+        <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-pos-viz" data-id="${encPid}">Chart</button>${closeBtn}
+      </td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
+
+  // Performance Journal KPIs, Realized Equity Curve & Closed Trades
+  const tfStat = (jrn.by_sleeve || {}).timeflies || { trades: 0, pnl: 0 };
+  const jdbStat = (jrn.by_sleeve || {}).jdb || { trades: 0, pnl: 0 };
+  const mrStat = (jrn.by_sleeve || {}).mean_reversion || { trades: 0, pnl: 0 };
+  const mrTot = (mrStat.pnl || 0) + (mrStat.unrealized_pnl_usd || 0);
+  const showMrAttr = cap.enable_mean_reversion || (mrStat.open_count || 0) > 0 || (mrStat.trades || 0) > 0;
+  const closedCnt = jrn.closed_count || 0;
+  const realUsd = jrn.total_realized_pnl_usd || 0;
+  const rCol = closedCnt === 0 ? "var(--text)" : (realUsd >= 0 ? "var(--green)" : "var(--red)");
+  const rAccent = closedCnt === 0 ? "var(--border-strong)" : rCol;
+  const rPct = jrn.total_realized_return_pct || 0;
+  document.getElementById("journalKpis").innerHTML = `
+    <div class="kpi" style="--accent: ${rAccent};">
+      <div class="label">Total Realized Return</div>
+      <div class="value" style="color:${rCol}">${closedCnt === 0 ? "—" : `${rPct >= 0 ? "+" : ""}${rPct}% <span style="font-size:13.5px;font-weight:600;">(${realUsd >= 0 ? "+" : ""}${fmtUsd(realUsd)})</span>`}</div>
+      <div class="sub">${closedCnt === 0 ? "No closed trades yet" : `${closedCnt} closed (${jrn.wins || 0}W / ${jrn.losses || 0}L)`}</div>
+    </div>
+    <div class="kpi" style="--accent: var(--border-strong);">
+      <div class="label">Win Rate &amp; Profit Factor ${tip("pf")}</div>
+      <div class="value">${closedCnt === 0 ? "—" : `${jrn.win_rate_pct || 0}% · PF ${jrn.profit_factor || 0}`}</div>
+      <div class="sub">${closedCnt === 0 ? "Closes after your first completed trade" : `Avg R: ${(jrn.avg_r || 0) >= 0 ? "+" : ""}${jrn.avg_r || 0}R · Max DD: ${fmtUsd(jrn.max_drawdown_usd)}`}</div>
+    </div>
+    <div class="kpi" style="--accent: var(--border-strong);">
+      <div class="label">Sleeve Attribution (Realized + Open)</div>
+      <div class="value" style="font-size:14.5px;">TF ${((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0)) >= 0 ? "+" : ""}${fmtUsd((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0))} · JDB ${((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0)) >= 0 ? "+" : ""}${fmtUsd((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0))}${showMrAttr ? ` · MR ${mrTot >= 0 ? "+" : ""}${fmtUsd(mrTot)}` : ""}</div>
+      <div class="sub">TF: ${tfStat.open_count || 0} open · JDB: ${jdbStat.open_count || 0} open${showMrAttr ? ` · MR: ${mrStat.open_count || 0} open` : ""}</div>
+    </div>
+    <div class="kpi" style="--accent: ${unrlCol};">
+      <div class="label">Current Unrealized (All Open)</div>
+      <div class="value" style="color:${unrlCol};font-size:18px;">${unrlValStr}</div>
+      <div class="sub">${jrn.has_estimated_marks ? "Linear/Fut exact · Options BS/tent est." : "Live mark-to-market"}</div>
+    </div>
+  `;
+  renderJournalCurve(jrn.equity_curve || []);
+  document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {
+    const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
+    return `<tr>
+      <td class="mono">${esc(tr.exit_date)}</td>
+      <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(tr.sleeve.toUpperCase())})</span></td>
+      <td>${esc(humanInstrument(tr.instrument))} x${esc(tr.qty)}</td>
+      <td class="mono right">${fmtUsd(tr.risk_usd)}</td>
+      <td class="mono right" style="color:${col}"><b>${tr.return_pct >= 0 ? "+" : ""}${tr.return_pct}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)})</span></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted" style="text-align:center;padding:26px;">No closed trades yet. Close an open position to build your live equity curve.</td></tr>`;
+}
+
+export function renderAlertsFeedList(alerts) {
+  document.getElementById("alertList").innerHTML = (alerts || []).map(a => `
+    <div class="alert-item ${esc(a.severity)} ${a.acknowledged ? "ack" : ""}">
+      <div class="alert-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="badge ${a.severity === "ACTION" ? "b-entry" : ((a.severity === "WARN" || a.severity === "WARNING") ? "b-approach" : "b-armed")}">${esc(a.severity)}</span>
+          <strong>${esc(a.title)}</strong>
+        </div>
+        <span class="muted mono">${esc(a.created_at)}</span>
+      </div>
+      <div style="color:var(--text-secondary);line-height:1.45;">${esc(a.message)}</div>
+    </div>
+  `).join("") || `<div class="muted" style="padding:26px;text-align:center;">No signal events logged yet.</div>`;
+}

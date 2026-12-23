@@ -20,7 +20,7 @@ python run.py app --profile small_20k
 # Generate a weekly Markdown action plan in reports/
 python run.py plan --profile small_20k --refresh-cache
 
-# Run the full offline test suite (120 Python tests)
+# Run the full offline test suite (122 Python tests)
 python run.py test
 ```
 
@@ -34,7 +34,7 @@ Then run via the installed entry point or module:
 ```bash
 poetry run options-lab app --profile small_20k
 poetry run python -m options_lab profiles
-poetry run pytest                     # 120 Python tests (offline)
+poetry run pytest                     # 122 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
 node --test tests/js/formatters.test.mjs   # 6 JS unit tests
@@ -106,7 +106,7 @@ python run.py jdb-feed add --text "\$PLTR 50% fib short @ 165 SL 180 Tgt 110" --
 python run.py jdb-feed sync                                        # Sync X API v2 / RSS -> reports/jdb_feed_comparison.md
 python run.py positions list                                       # View live ledger (also: positions add / close)
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
-python run.py test                                                 # Run all 120 offline Python tests
+python run.py test                                                 # Run all 122 offline Python tests
 ```
 
 ---
@@ -138,11 +138,11 @@ Options/
 │   │   ├── mean_reversion/          # backtest, advisor, rsi2_ibs (Sleeve 3)
 │   │   ├── vix_curl/                # backtest, advisor (CLI)
 │   │   └── ddo/                     # backtest, advisor (CLI)
-│   └── app/                         # Level 1 Desk: db, market_feed, signal_engine, valuation, journal, discovery,
-│       └── static/                  # jdb_feed, events, visualizer, scheduler, notifier, web, http_router
+│   └── app/                         # Level 1 Desk: db, market_feed, sync, watcher, signal_engine, valuation, journal,
+│       └── static/                  # discovery, jdb_feed, events, visualizer, scheduler, notifier, web, http_router
 │           ├── index.html & styles.css
-│           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed}.js
-└── tests/                           # 120 offline Python tests + tests/js/formatters.test.mjs (6 JS tests)
+│           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed,portfolio,modals}.js
+└── tests/                           # 122 offline Python tests + tests/js/formatters.test.mjs (6 JS tests)
 ```
 
 ---

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import tempfile
 import threading
@@ -267,7 +266,7 @@ class TestAuditFindings(unittest.TestCase):
             db = SignalDB(Path(tmp) / "signals.db")
             with (
                 patch("options_lab.app.events._get_yahoo_crumb_opener", side_effect=urllib.error.URLError("401 Unauthorized")),
-                patch("options_lab.app.events.urllib.request.urlopen", side_effect=urllib.error.URLError("401 Unauthorized")),
+                patch("options_lab.app.events.safe_http_get_json", side_effect=urllib.error.URLError("401 Unauthorized")),
             ):
                 st = get_cached_earnings_status(db, "PLTR", allow_network=True)
             self.assertEqual(st["status"], "unknown")
@@ -346,10 +345,7 @@ class TestAuditFindings(unittest.TestCase):
                 ]
             }
         }
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = json.dumps(mock_payload).encode("utf-8")
-        fake_resp.__enter__.return_value = fake_resp
-        with patch("options_lab.app.market_feed.urllib.request.urlopen", return_value=fake_resp):
+        with patch("options_lab.app.market_feed.safe_http_get_json", return_value=mock_payload):
             q = fetch_live_quote("SPY")
         self.assertIsNotNone(q)
         assert q is not None

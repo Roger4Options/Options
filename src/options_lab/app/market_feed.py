@@ -9,7 +9,6 @@ import json
 import logging
 import urllib.error
 import urllib.parse
-import urllib.request
 
 from options_lab.core.calendar import (
     count_us_trading_days as count_us_trading_days,
@@ -29,6 +28,9 @@ from options_lab.core.calendar import (
 from options_lab.core.calendar import (
     to_ny_time as to_ny_time,
 )
+from options_lab.core.http import safe_http_get_json
+
+logger = logging.getLogger(__name__)
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +60,9 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> LiveQuote | None:
     ysym, scale = _yahoo_symbol_for_ticker(symbol)
     enc = urllib.parse.quote(ysym, safe="")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{enc}?range=5d&interval=5m"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLabApp/2.0)"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        payload = safe_http_get_json(url, timeout=timeout, retries=1)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
         return None
 
     results = payload.get("chart", {}).get("result") or []
@@ -157,6 +157,7 @@ def fetch_live_quotes(symbols: list[str], max_workers: int = 8) -> dict[str, Liv
                 q = fut.result()
                 if q is not None:
                     out[sym] = q
-            except Exception:
+            except Exception as exc:
+                logger.warning("Live quote fetch failed for %s: %s", sym, exc)
                 continue
     return out

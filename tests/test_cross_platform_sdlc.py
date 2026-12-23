@@ -173,6 +173,60 @@ class TestCrossPlatformSDLC(unittest.TestCase):
             self.assertIsNotNone(ctrl2.profile_override)
             self.assertEqual(ctrl2.profile_override["account"], 25000.0)
 
+    def test_virtual_global_all_watchlist_and_validation(self) -> None:
+        from options_lab.app.web import _validate_watchlist_path
+        from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
+
+        # Virtual global_all.json is valid and dynamically composes the 3 canonical packs
+        validated = _validate_watchlist_path(ROOT, "config/watchlists/global_all.json")
+        self.assertEqual(validated, "config/watchlists/global_all.json")
+        syms, cats = load_watchlist_metadata(ROOT / validated)
+        self.assertGreaterEqual(len(syms), 150)
+        self.assertIn("SPY", cats)
+        self.assertIn("RR.L", cats)
+
+        # Non-existent arbitrary watchlists inside config/watchlists/ must be rejected
+        with self.assertRaises(ValueError):
+            _validate_watchlist_path(ROOT, "config/watchlists/does_not_exist.json")
+
+    def test_wheel_paths_unified_calendar_and_split_signal_engine(self) -> None:
+        import datetime as dt
+        import tempfile
+
+        from options_lab.app import http_router, signal_engine, sync, watcher
+        from options_lab.core import calendar, paths
+        from options_lab.strategies.timeflies.advisor import next_weekly_fridays as tf_next_fridays
+
+        # Wheel layout (<site-packages>/options_lab/core/paths.py -> parents[2] has config/profiles.json)
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / "site-packages"
+            fake_paths_py = sp / "options_lab" / "core" / "paths.py"
+            fake_paths_py.parent.mkdir(parents=True)
+            fake_paths_py.write_text("", encoding="utf-8")
+            (sp / "config").mkdir(parents=True)
+            (sp / "config" / "profiles.json").write_text("{}", encoding="utf-8")
+            other_cwd = Path(tmp) / "empty_cwd"
+            other_cwd.mkdir()
+            with (
+                mock.patch.dict("os.environ", {"OPTIONS_LAB_HOME": ""}, clear=False),
+                mock.patch.object(paths, "__file__", str(fake_paths_py)),
+                mock.patch("pathlib.Path.cwd", return_value=other_cwd),
+            ):
+                self.assertEqual(paths.resolve_workspace_root(), sp.resolve())
+
+        # Canonical next_weekly_fridays matches TimeFlies advisor across normal & holiday dates
+        for d in (dt.date(2026, 11, 5), dt.date(2026, 12, 17), dt.date(2026, 11, 9)):
+            f_c, b_c, exit_c = calendar.next_weekly_fridays(d, min_front_dte=6)
+            f_t, b_t = tf_next_fridays(d, min_front_dte=6)
+            self.assertEqual((f_c, b_c), (f_t, b_t))
+            self.assertLess(exit_c, f_c)
+
+        # Signal engine facade cleanly delegates to sync & watcher, and http_router exposes route tables
+        self.assertIs(signal_engine.sync_armed_setups, sync.sync_armed_setups)
+        self.assertIs(signal_engine.evaluate_fast_tick, watcher.evaluate_fast_tick)
+        self.assertIn("/api/state", http_router._GET_API_ROUTES)
+        self.assertIn("/api/custom-sync", http_router._POST_API_ROUTES)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,8 +16,13 @@ def resolve_workspace_root() -> Path:
     cwd = Path.cwd().resolve()
     if (cwd / "config" / "profiles.json").exists():
         return cwd
-    # src/options_lab/core/paths.py -> parents[3] is repo root
-    pkg_repo = Path(__file__).resolve().parents[3]
-    if (pkg_repo / "config" / "profiles.json").exists() or (pkg_repo / "run.py").exists():
-        return pkg_repo
+    # Check both installed-wheel site-packages root (parents[2]) and git checkout root (parents[3])
+    here = Path(__file__).resolve()
+    for depth in (3, 2):
+        if len(here.parents) > depth:
+            cand = here.parents[depth]
+            if (cand / "config" / "profiles.json").exists():
+                return cand
+    if len(here.parents) > 3 and (here.parents[3] / "run.py").exists():
+        return here.parents[3]
     return cwd

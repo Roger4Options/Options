@@ -21,6 +21,7 @@ import datetime as dt
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -41,6 +42,8 @@ from options_lab.core.http import safe_http_get_text, validate_public_https_url
 from options_lab.core.storage import atomic_write_json as _core_atomic_write_json
 from options_lab.core.storage import file_lock
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
+
+logger = logging.getLogger(__name__)
 
 _HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 _CASHTAG_RE = re.compile(r"(?<![A-Za-z0-9_])\$([A-Z]{1,5}(?:\.[A-Z]{1,2}|-[A-Z])?)(?![A-Za-z0-9])")
@@ -208,8 +211,8 @@ def collect_known_tickers(root_dir: Path) -> set[str]:
             try:
                 syms, _ = load_watchlist_metadata(p)
                 known.update(s.upper() for s in syms)
-            except Exception:
-                pass
+            except (OSError, ValueError, KeyError) as exc:
+                logger.debug("Skipping unreadable watchlist %s: %s", p, exc)
     for item in load_custom_tickers(root_dir / "data" / "custom_tickers.json"):
         known.add(str(item["symbol"]).upper())
     return known

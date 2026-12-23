@@ -147,7 +147,7 @@ Given `Entry (E)` and `Target (G)` (with distance `D = |G - E|`, direction `s �
 
 ## 5. Discretionary-to-Quantitative Mapping & Known Limitations
 
-| JDB Discretionary Concept | Quantitative Proxy in `jdb_backtest.py` | Sensitivity / Caveat |
+| JDB Discretionary Concept | Quantitative Proxy in `strategies/jdb/backtest.py` | Sensitivity / Caveat |
 | :--- | :--- | :--- |
 | "Naked eye" pre-selection of ~50 growth/bubble tickers | User-supplied watchlist (`--ticker` / `--csv`) | Avoids survivorship bias only if delisted/failed bubble leaders are included in backtests. |
 | Visual fit of SMA vs. EMA & dominant timeframe | Automated streak length (`≥70` bull / `≥40` bear) with 1-bad-candle tolerance & touch count tie-break | Real charts sometimes shift dominance (`MA50 → MA20`) mid-trend; trailing logic approximates this. |

@@ -60,7 +60,7 @@ jobs:
       - name: Install Poetry and verify packaging, lint, types & console script
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip "poetry==1.8.5"
+          python -m pip install --upgrade pip "poetry>=1.9,<2.2"
           poetry check
           poetry install --no-interaction
           poetry run ruff check src tests run.py

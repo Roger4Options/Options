@@ -55,10 +55,44 @@ class PortfolioConfig:
     scan_lookback_bars: int = 4             # Recent bars to include in latest-setup scanner
 
 
+VIRTUAL_GLOBAL_ALL_FILES: tuple[str, ...] = (
+    "jdb_50.json",
+    "eu_uk_leaders.json",
+    "us_growth_leaders.json",
+)
+
+
 def load_watchlist_metadata(
     path: Path, observed_only: bool = False, categories: set[str] | None = None
 ) -> tuple[list[str], dict[str, str]]:
-    """Load ticker symbols and category map from a JDB JSON watchlist or plain text file."""
+    """Load ticker symbols and category map from a JDB JSON watchlist or plain text file.
+
+    Supports virtual ``global_all.json`` (dynamically composed from the 3 canonical packs
+    in ``path.parent`` when no static ``global_all.json`` exists on disk).
+    """
+    if path.name == "global_all.json" and not path.exists():
+        merged_syms: list[str] = []
+        merged_cats: dict[str, str] = {}
+        seen: set[str] = set()
+        found_any = False
+        for sub_name in VIRTUAL_GLOBAL_ALL_FILES:
+            sub_path = path.parent / sub_name
+            if not sub_path.exists():
+                continue
+            found_any = True
+            sub_syms, sub_cats = load_watchlist_metadata(
+                sub_path, observed_only=observed_only, categories=categories
+            )
+            for s in sub_syms:
+                su = s.upper()
+                if su not in seen:
+                    seen.add(su)
+                    merged_syms.append(s)
+                    merged_cats[s] = sub_cats.get(s, "Uncategorized")
+        if not found_any:
+            raise FileNotFoundError(f"Virtual watchlist '{path}' has no component packs in {path.parent}")
+        return merged_syms, merged_cats
+
     if path.suffix.lower() == ".json":
         payload = json.loads(path.read_text(encoding="utf-8"))
         entries = payload.get("tickers", [])

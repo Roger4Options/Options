@@ -29,7 +29,12 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from options_lab.core.calendar import previous_us_trading_day as _previous_us_trading_day
+from options_lab.core.calendar import (
+    next_weekly_fridays as _core_next_weekly_fridays,
+)
+from options_lab.core.calendar import (
+    previous_us_trading_day as _previous_us_trading_day,
+)
 from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_ema, compute_realized_vol
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
@@ -90,17 +95,8 @@ def compute_position_bpr_per_lot(
 
 
 def next_weekly_fridays(as_of: dt.date, min_front_dte: int = 6) -> tuple[dt.date, dt.date]:
-    """
-    Return actual upcoming (front_expiry, back_expiry) weekly option expiration dates.
-    Per OCC/CBOE rules, if a Friday expiration falls on a U.S. market holiday
-    (e.g., Good Friday, Christmas Dec 25, New Year's Day Jan 1), expiry moves to
-    the preceding trading day (Thursday).
-    """
-    d = as_of + dt.timedelta(days=min_front_dte)
-    while d.weekday() != 4:  # 4 = Friday
-        d += dt.timedelta(days=1)
-    front_exp = _previous_us_trading_day(d)
-    back_exp = _previous_us_trading_day(d + dt.timedelta(days=7))
+    """Return upcoming OCC-adjusted (front_expiry, back_expiry) via canonical core.calendar."""
+    front_exp, back_exp, _ = _core_next_weekly_fridays(as_of, min_front_dte=min_front_dte)
     return front_exp, back_exp
 
 

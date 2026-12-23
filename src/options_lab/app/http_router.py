@@ -1,8 +1,8 @@
 """
 HTTP Router, Security Headers, CSRF Guard & Static Asset Server for Options Lab Web UI.
 
-Extracted from `web.py` so HTTP transport/security concerns stay cleanly decoupled
-from `SignalAppController` orchestration.
+Uses declarative route tables (`_GET_API_ROUTES` / `_POST_API_ROUTES`) so transport
+and security enforcement stay concise and decoupled from endpoint dispatch.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import urllib.parse
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -30,6 +31,13 @@ CSP_HEADER = (
     "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 )
 
+_STATIC_FILES: dict[str, tuple[str, str]] = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+}
+
 
 def _is_allowed_local_origin(origin: str) -> bool:
     if not origin:
@@ -43,6 +51,207 @@ def _is_allowed_local_host(host_header: str) -> bool:
         return True
     parsed = urllib.parse.urlparse(f"http://{host_header.strip()}")
     return (parsed.hostname or "").lower() in ALLOWED_LOCAL_HOSTS
+
+
+# ---------------------------------------------------------------------------
+# Declarative GET Route Handlers
+# ---------------------------------------------------------------------------
+
+
+def _get_state(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
+    h._send_json(ctrl.get_state())
+
+
+def _get_journal_csv(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
+    csv_bytes = export_positions_csv(load_positions(ctrl.positions_path)).encode("utf-8")
+    h._send_bytes(
+        csv_bytes,
+        "text/csv; charset=utf-8",
+        extra_headers={"Content-Disposition": 'attachment; filename="options_lab_journal.csv"'},
+    )
+
+
+def _get_signal_chart(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
+    key = (qs.get("key") or [""])[0]
+    if not key:
+        h._send_json({"ok": False, "error": "Missing 'key' query parameter"}, status=HTTPStatus.BAD_REQUEST)
+        return
+    try:
+        h._send_json({"ok": True, "chart": ctrl.get_signal_chart(key)})
+    except KeyError as exc:
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
+    except Exception as exc:
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+
+def _get_position_chart(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
+    pid = (qs.get("id") or [""])[0]
+    if not pid:
+        h._send_json({"ok": False, "error": "Missing 'id' query parameter"}, status=HTTPStatus.BAD_REQUEST)
+        return
+    try:
+        h._send_json({"ok": True, "chart": ctrl.get_position_chart(pid)})
+    except KeyError as exc:
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
+    except Exception as exc:
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+
+def _get_discovery_search(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
+    q = (qs.get("q") or [""])[0]
+    h._send_json({"ok": True, "results": ctrl.discovery_search(q)})
+
+
+def _get_discovery_chart(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
+    sym = (qs.get("symbol") or [""])[0]
+    if not sym:
+        h._send_json({"ok": False, "error": "Missing 'symbol' query parameter"}, status=HTTPStatus.BAD_REQUEST)
+        return
+    try:
+        h._send_json({"ok": True, "chart": ctrl.discovery_chart(sym)})
+    except Exception as exc:
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+
+def _get_discovery_watchlist(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
+    h._send_json({"ok": True, "tickers": load_custom_tickers(ctrl.custom_tickers_path)})
+
+
+def _get_jdb_feed(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
+    h._send_json({"ok": True, "feed": build_jdb_feed_payload(ctrl.root_dir)})
+
+
+_GET_API_ROUTES: dict[str, Callable[[Any, Any, dict[str, list[str]]], None]] = {
+    "/api/state": _get_state,
+    "/api/journal/export.csv": _get_journal_csv,
+    "/api/signals/chart": _get_signal_chart,
+    "/api/positions/chart": _get_position_chart,
+    "/api/discovery/search": _get_discovery_search,
+    "/api/discovery/chart": _get_discovery_chart,
+    "/api/discovery/watchlist": _get_discovery_watchlist,
+    "/api/jdb-feed": _get_jdb_feed,
+}
+
+
+# ---------------------------------------------------------------------------
+# Declarative POST Route Handlers
+# ---------------------------------------------------------------------------
+
+
+def _post_sync(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    res = ctrl.sync_now(profile_name=body.get("profile"), refresh_cache=bool(body.get("refresh_cache", False)))
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+def _post_custom_sync(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    with ctrl._op_lock:
+        res = ctrl.sync_custom(body)
+        ctrl.poll_now()
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+def _post_poll(ctrl: Any, _body: dict[str, Any]) -> dict[str, Any]:
+    res = ctrl.poll_now()
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+def _post_spread_check(_ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    res = evaluate_custom_broker_spread(
+        direction=str(body.get("direction", "short")),
+        long_strike=float(body["long_strike"]),
+        short_strike=float(body["short_strike"]),
+        long_bid=float(body["long_bid"]),
+        long_ask=float(body["long_ask"]),
+        short_bid=float(body["short_bid"]),
+        short_ask=float(body["short_ask"]),
+        risk_usd=float(body.get("risk_usd", 500.0)),
+    )
+    return {"ok": True, "audit": res}
+
+
+def _post_signals_fill(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    res = ctrl.mark_filled(str(body["signal_key"]), body)
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+def _post_signals_dismiss(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    res = ctrl.dismiss_signal(str(body["signal_key"]))
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+def _post_positions_close(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    res = ctrl.close_open_position(str(body["id"]), float(body["pnl"]))
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+def _post_discovery_inspect(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    sym = str(body.get("symbol", "")).strip()
+    res = ctrl.discovery_inspect_symbol(sym, refresh_cache=bool(body.get("refresh_cache", False)))
+    return {"ok": True, "item": res}
+
+
+def _post_discovery_scan(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "report": ctrl.discovery_scan(body)}
+
+
+def _post_discovery_watchlist(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    act = str(body.get("action", "add")).lower()
+    sym = str(body.get("symbol", "")).strip()
+    tickers = ctrl.manage_custom_watchlist(
+        act,
+        sym,
+        category=str(body.get("category", "Custom_Discovery")),
+        notes=str(body.get("notes", "")),
+    )
+    return {"ok": True, "tickers": tickers, "state": ctrl.get_state()}
+
+
+def _post_jdb_feed_ingest(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "post": ctrl.jdb_feed_ingest(body), "state": ctrl.get_state()}
+
+
+def _post_jdb_feed_sync(ctrl: Any, _body: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "result": ctrl.jdb_feed_sync(), "state": ctrl.get_state()}
+
+
+def _post_jdb_feed_config(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "config": ctrl.jdb_feed_config(body), "state": ctrl.get_state()}
+
+
+def _post_jdb_feed_delete(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    ctrl.jdb_feed_delete(str(body.get("post_id", "")).strip())
+    return {"ok": True, "state": ctrl.get_state()}
+
+
+def _post_alerts_ack(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    aid = body.get("id")
+    cnt = ctrl.db.acknowledge_alerts(int(aid) if aid is not None else None)
+    return {"ok": True, "acknowledged": cnt, "state": ctrl.get_state()}
+
+
+def _post_send_digest(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+    res = ctrl.send_digest(digest_type=str(body.get("digest_type", "auto")), force=bool(body.get("force", True)))
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
+_POST_API_ROUTES: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
+    "/api/sync": _post_sync,
+    "/api/custom-sync": _post_custom_sync,
+    "/api/poll": _post_poll,
+    "/api/tools/spread-check": _post_spread_check,
+    "/api/signals/fill": _post_signals_fill,
+    "/api/signals/dismiss": _post_signals_dismiss,
+    "/api/positions/close": _post_positions_close,
+    "/api/discovery/inspect": _post_discovery_inspect,
+    "/api/discovery/scan": _post_discovery_scan,
+    "/api/discovery/watchlist": _post_discovery_watchlist,
+    "/api/jdb-feed/ingest": _post_jdb_feed_ingest,
+    "/api/jdb-feed/sync": _post_jdb_feed_sync,
+    "/api/jdb-feed/config": _post_jdb_feed_config,
+    "/api/jdb-feed/delete": _post_jdb_feed_delete,
+    "/api/alerts/ack": _post_alerts_ack,
+    "/api/actions/send-digest": _post_send_digest,
+}
 
 
 def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
@@ -65,7 +274,14 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", CSP_HEADER)
 
-        def _send_bytes(self, raw: bytes, content_type: str, status: int = HTTPStatus.OK, *, extra_headers: dict[str, str] | None = None) -> None:
+        def _send_bytes(
+            self,
+            raw: bytes,
+            content_type: str,
+            status: int = HTTPStatus.OK,
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             self.send_response(status)
             self._send_security_headers()
             self.send_header("Content-Type", content_type)
@@ -105,14 +321,10 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
             return parsed, None
 
         def _try_serve_static(self, path: str) -> bool:
-            if path in ("/", "/index.html"):
-                self._send_bytes((STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
-                return True
-            if path == "/styles.css":
-                self._send_bytes((STATIC_DIR / "styles.css").read_bytes(), "text/css; charset=utf-8")
-                return True
-            if path == "/app.js":
-                self._send_bytes((STATIC_DIR / "app.js").read_bytes(), "application/javascript; charset=utf-8")
+            static_hit = _STATIC_FILES.get(path)
+            if static_hit is not None:
+                fname, ctype = static_hit
+                self._send_bytes((STATIC_DIR / fname).read_bytes(), ctype)
                 return True
             if path.startswith("/js/") and path.endswith(".js"):
                 js_dir = (STATIC_DIR / "js").resolve()
@@ -134,78 +346,19 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                 self._send_json({"ok": False, "error": "Forbidden Host header."}, status=HTTPStatus.FORBIDDEN)
                 return
             try:
-                self._handle_get()
+                parsed = urllib.parse.urlparse(self.path)
+                if self._try_serve_static(parsed.path):
+                    return
+                handler_fn = _GET_API_ROUTES.get(parsed.path)
+                if handler_fn is None:
+                    self._send_json({"ok": False, "error": "Not found"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                handler_fn(self, ctrl, urllib.parse.parse_qs(parsed.query))
             except ValueError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception:
                 logger.exception("Unhandled error in GET %s", self.path)
                 self._send_json({"ok": False, "error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
-
-        def _handle_get(self) -> None:
-            parsed = urllib.parse.urlparse(self.path)
-            path = parsed.path
-            if self._try_serve_static(path):
-                return
-            if path == "/api/state":
-                self._send_json(ctrl.get_state())
-                return
-            if path == "/api/journal/export.csv":
-                csv_bytes = export_positions_csv(load_positions(ctrl.positions_path)).encode("utf-8")
-                self._send_bytes(
-                    csv_bytes,
-                    "text/csv; charset=utf-8",
-                    extra_headers={"Content-Disposition": 'attachment; filename="options_lab_journal.csv"'},
-                )
-                return
-            if path == "/api/signals/chart":
-                qs = urllib.parse.parse_qs(parsed.query)
-                key = (qs.get("key") or [""])[0]
-                if not key:
-                    self._send_json({"ok": False, "error": "Missing 'key' query parameter"}, status=HTTPStatus.BAD_REQUEST)
-                    return
-                try:
-                    self._send_json({"ok": True, "chart": ctrl.get_signal_chart(key)})
-                except KeyError as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
-                except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return
-            if path == "/api/positions/chart":
-                qs = urllib.parse.parse_qs(parsed.query)
-                pid = (qs.get("id") or [""])[0]
-                if not pid:
-                    self._send_json({"ok": False, "error": "Missing 'id' query parameter"}, status=HTTPStatus.BAD_REQUEST)
-                    return
-                try:
-                    self._send_json({"ok": True, "chart": ctrl.get_position_chart(pid)})
-                except KeyError as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
-                except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return
-            if path == "/api/discovery/search":
-                qs = urllib.parse.parse_qs(parsed.query)
-                q = (qs.get("q") or [""])[0]
-                self._send_json({"ok": True, "results": ctrl.discovery_search(q)})
-                return
-            if path == "/api/discovery/chart":
-                qs = urllib.parse.parse_qs(parsed.query)
-                sym = (qs.get("symbol") or [""])[0]
-                if not sym:
-                    self._send_json({"ok": False, "error": "Missing 'symbol' query parameter"}, status=HTTPStatus.BAD_REQUEST)
-                    return
-                try:
-                    self._send_json({"ok": True, "chart": ctrl.discovery_chart(sym)})
-                except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return
-            if path == "/api/discovery/watchlist":
-                self._send_json({"ok": True, "tickers": load_custom_tickers(ctrl.custom_tickers_path)})
-                return
-            if path == "/api/jdb-feed":
-                self._send_json({"ok": True, "feed": build_jdb_feed_payload(ctrl.root_dir)})
-                return
-            self._send_json({"ok": False, "error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def _check_csrf(self) -> bool:
             """Reject cross-origin / DNS-rebinding / non-JSON form POSTs."""
@@ -227,8 +380,8 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                     clen = min(max(0, int(self.headers.get("Content-Length", "0") or "0")), 4096)
                     if clen > 0:
                         self.rfile.read(clen)
-                except Exception:
-                    pass
+                except (OSError, ValueError):
+                    pass  # Best-effort drain before returning 403
                 self._send_json(
                     {"ok": False, "error": "Forbidden: JSON Content-Type and X-OptionsLab-Client header required."},
                     status=HTTPStatus.FORBIDDEN,
@@ -240,96 +393,16 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                 self._send_json({"ok": False, "error": msg}, status=status_code)
                 return
             path = urllib.parse.urlparse(self.path).path
+            handler_fn = _POST_API_ROUTES.get(path)
+            if handler_fn is None:
+                self._send_json({"ok": False, "error": "Unknown endpoint"}, status=HTTPStatus.NOT_FOUND)
+                return
             try:
-                self._handle_post(path, body)
+                self._send_json(handler_fn(ctrl, body))
             except (ValueError, KeyError, TypeError) as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception:
                 logger.exception("Unhandled error in POST %s", path)
                 self._send_json({"ok": False, "error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
-
-        def _handle_post(self, path: str, body: dict[str, Any]) -> None:
-            if path == "/api/sync":
-                res = ctrl.sync_now(profile_name=body.get("profile"), refresh_cache=bool(body.get("refresh_cache", False)))
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/custom-sync":
-                with ctrl._op_lock:
-                    res = ctrl.sync_custom(body)
-                    ctrl.poll_now()
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/poll":
-                res = ctrl.poll_now()
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/tools/spread-check":
-                res = evaluate_custom_broker_spread(
-                    direction=str(body.get("direction", "short")),
-                    long_strike=float(body["long_strike"]),
-                    short_strike=float(body["short_strike"]),
-                    long_bid=float(body["long_bid"]),
-                    long_ask=float(body["long_ask"]),
-                    short_bid=float(body["short_bid"]),
-                    short_ask=float(body["short_ask"]),
-                    risk_usd=float(body.get("risk_usd", 500.0)),
-                )
-                self._send_json({"ok": True, "audit": res})
-                return
-            if path == "/api/signals/fill":
-                res = ctrl.mark_filled(str(body["signal_key"]), body)
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/signals/dismiss":
-                res = ctrl.dismiss_signal(str(body["signal_key"]))
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/positions/close":
-                res = ctrl.close_open_position(str(body["id"]), float(body["pnl"]))
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/discovery/inspect":
-                sym = str(body.get("symbol", "")).strip()
-                res = ctrl.discovery_inspect_symbol(sym, refresh_cache=bool(body.get("refresh_cache", False)))
-                self._send_json({"ok": True, "item": res})
-                return
-            if path == "/api/discovery/scan":
-                res = ctrl.discovery_scan(body)
-                self._send_json({"ok": True, "report": res})
-                return
-            if path == "/api/discovery/watchlist":
-                act = str(body.get("action", "add")).lower()
-                sym = str(body.get("symbol", "")).strip()
-                tickers = ctrl.manage_custom_watchlist(
-                    act, sym, category=str(body.get("category", "Custom_Discovery")), notes=str(body.get("notes", "")),
-                )
-                self._send_json({"ok": True, "tickers": tickers, "state": ctrl.get_state()})
-                return
-            if path == "/api/jdb-feed/ingest":
-                rec = ctrl.jdb_feed_ingest(body)
-                self._send_json({"ok": True, "post": rec, "state": ctrl.get_state()})
-                return
-            if path == "/api/jdb-feed/sync":
-                res = ctrl.jdb_feed_sync()
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            if path == "/api/jdb-feed/config":
-                cfg = ctrl.jdb_feed_config(body)
-                self._send_json({"ok": True, "config": cfg, "state": ctrl.get_state()})
-                return
-            if path == "/api/jdb-feed/delete":
-                ctrl.jdb_feed_delete(str(body.get("post_id", "")).strip())
-                self._send_json({"ok": True, "state": ctrl.get_state()})
-                return
-            if path == "/api/alerts/ack":
-                aid = body.get("id")
-                cnt = ctrl.db.acknowledge_alerts(int(aid) if aid is not None else None)
-                self._send_json({"ok": True, "acknowledged": cnt, "state": ctrl.get_state()})
-                return
-            if path == "/api/actions/send-digest":
-                res = ctrl.send_digest(digest_type=str(body.get("digest_type", "auto")), force=bool(body.get("force", True)))
-                self._send_json({"ok": True, "result": res, "state": ctrl.get_state()})
-                return
-            self._send_json({"ok": False, "error": "Unknown endpoint"}, status=HTTPStatus.NOT_FOUND)
 
     return Handler

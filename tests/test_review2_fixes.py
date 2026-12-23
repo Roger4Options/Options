@@ -259,12 +259,12 @@ class TestReview2Fixes(unittest.TestCase):
                 notifier = _FakeNotifier(should_succeed=True)
 
                 with (
-                    mock.patch("options_lab.app.signal_engine.load_or_fetch_yahoo_bars", side_effect=_fake_load_bars),
-                    mock.patch("options_lab.app.signal_engine.fetch_watchlist_bars", return_value=({"SPY": jdb_weekly}, {})),
-                    mock.patch("options_lab.app.signal_engine.load_symbol_and_vol_series", return_value=(mr_bars, tf_iv_map)),
-                    mock.patch("options_lab.app.signal_engine.run_advisor", return_value=fake_jdb_advisor_rep),
-                    mock.patch("options_lab.app.signal_engine.run_barbell_advisor", return_value=fake_tf_barbell_rep),
-                    mock.patch("options_lab.app.signal_engine.is_timeflies_entry_window", return_value=True),
+                    mock.patch("options_lab.app.sync.load_or_fetch_yahoo_bars", side_effect=_fake_load_bars),
+                    mock.patch("options_lab.app.sync.fetch_watchlist_bars", return_value=({"SPY": jdb_weekly}, {})),
+                    mock.patch("options_lab.app.sync.load_symbol_and_vol_series", return_value=(mr_bars, tf_iv_map)),
+                    mock.patch("options_lab.app.sync.run_advisor", return_value=fake_jdb_advisor_rep),
+                    mock.patch("options_lab.app.sync.run_barbell_advisor", return_value=fake_tf_barbell_rep),
+                    mock.patch("options_lab.app.watcher.is_timeflies_entry_window", return_value=True),
                 ):
                     sync_armed_setups(
                         db,

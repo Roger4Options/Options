@@ -117,22 +117,18 @@ def snap_occ_friday_expiry(as_of: dt.date, target_dte: int) -> dt.date:
     return previous_us_trading_day(cand)
 
 
-def next_weekly_fridays(as_of: dt.date) -> tuple[dt.date, dt.date, dt.date]:
+def next_weekly_fridays(as_of: dt.date, min_front_dte: int = 6) -> tuple[dt.date, dt.date, dt.date]:
     """
     Compute upcoming real OCC weekly option expiration dates for TimeFlies:
-      - front_exp: next week's Friday (~8 DTE from Thursday; rolls back to Thu on NYSE holidays)
-      - back_exp:  following week's Friday (~15 DTE; rolls back to Thu on NYSE holidays)
+      - front_exp: next week's Friday (at least ``min_front_dte`` away; rolls back on NYSE holidays)
+      - back_exp:  following week's Friday (+7d nominal; rolls back on NYSE holidays)
       - hard_exit: 2 calendar days before front_exp (snapped to a trading day)
     """
-    days_to_fri = (4 - as_of.weekday()) % 7
-    if days_to_fri == 0:
-        days_to_fri = 7
-    front_nominal = as_of + dt.timedelta(days=days_to_fri)
-    if (front_nominal - as_of).days < 5:
-        front_nominal += dt.timedelta(days=7)
-    back_nominal = front_nominal + dt.timedelta(days=7)
-    front_exp = previous_us_trading_day(front_nominal)
-    back_exp = previous_us_trading_day(back_nominal)
+    d = as_of + dt.timedelta(days=max(1, int(min_front_dte)))
+    while d.weekday() != 4:  # 4 = Friday
+        d += dt.timedelta(days=1)
+    front_exp = previous_us_trading_day(d)
+    back_exp = previous_us_trading_day(d + dt.timedelta(days=7))
     hard_exit = previous_us_trading_day(front_exp - dt.timedelta(days=2))
     return front_exp, back_exp, hard_exit
 

@@ -4,6 +4,8 @@
 
 This report documents the empirical results of running all 5 items from the **Recommended Next Validation Checklist Before Live Use** in [backtest_results_and_interpretation.md](./backtest_results_and_interpretation.md).
 
+> **Post-Audit Note (2026-12-22):** This validation sweep was captured on `2026-12-12` **before** the M2/S13/N7 backtest audit (which booked same-bar C2 stop-outs honestly as `-1R` and marked both Cake linear and Cherry Black-Scholes option legs for intra-trade MTM drawdown). The relative conclusions below (sector caps, `QQQ < Weekly EMA20` short-regime gate, and live option-chain skew/spread discipline) still hold; for the authoritative post-audit headline figures (Unfiltered Cake+Cherry `+335.2%` / `PF 1.49` / `36.0%` MTM DD; Regime-filtered `MaxCat=2` + `QQQ < EMA20`: Linear `PF 1.67` / `20.3%` DD & Cake+Cherry `PF 1.99` / `15.4%` DD), see [backtest_results_and_interpretation.md](./backtest_results_and_interpretation.md).
+
 ---
 
 ## Executive Verdict: What Passed, What Changed, and Recommended Production Config
@@ -17,13 +19,13 @@ This report documents the empirical results of running all 5 items from the **Re
 | **5. Real Live Option Chains (`SPY`, `QQQ`, `SOXX`, `GLD`)** | **CRITICAL WARNING** | Major ETF spreads are tight (`SPY 0.48%`, `QQQ 3.72%`, `GLD 4.49%`; `SOXX` deep OTM `14.04%`), **but** real put skew is `+19%–24.5%` relative (`+4–5.3` vol pts) and buying 9M puts *after* price has already dropped below the 50% Fib entry **fails JDB's `>= 1:5` intrinsic R/R gate across all 4 ETFs (`1.15x–3.19x`)**. |
 
 ### Recommended Baseline Configuration for Live Paper/Production Tracking
-```powershell
-$env:PYTHONPATH="src"; python -m options_lab.strategies.jdb.portfolio `
-  --watchlist config/watchlists/jdb_50.json `
-  --timeframe W --years 15 `
-  --max-per-category 2 `
-  --short-regime-ticker QQQ --short-regime-ma EMA20 `
-  --opt-spread 0.15 --iv-mult 1.15 `
+```bash
+poetry run python -m options_lab.strategies.jdb.portfolio \
+  --watchlist config/watchlists/jdb_50.json \
+  --timeframe W --years 15 \
+  --max-per-category 2 \
+  --short-regime-ticker QQQ --short-regime-ma EMA20 \
+  --opt-spread 0.15 --iv-mult 1.15 \
   --compare --scan-latest
 ```
 

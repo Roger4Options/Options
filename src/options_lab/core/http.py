@@ -161,6 +161,27 @@ def safe_http_get_text(
     return raw.decode("utf-8", errors="replace")
 
 
+def safe_http_get_json(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 12.0,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+    retries: int = 2,
+    enforce_public_https: bool = True,
+) -> Any:
+    """Perform a bounded, SSRF-checked HTTPS GET and decode the response as JSON."""
+    raw = safe_http_get_bytes(
+        url,
+        headers=headers,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        retries=retries,
+        enforce_public_https=enforce_public_https,
+    )
+    return json.loads(raw.decode("utf-8"))
+
+
 def safe_http_post_json(
     url: str,
     payload: dict[str, Any],

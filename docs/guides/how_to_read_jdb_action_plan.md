@@ -110,7 +110,7 @@ These setups **already triggered** within the last 4 Weekly bars (`W`) or 2 Mont
 | :--- | :--- |
 | **`Trigger`** | `post_EMA50_break` / `post_SMA50_break` = confirmed dominant-MA breakdown; `pointed_roof_blowoff` = sharp parabolic bubble top collapse. |
 | **`Close` → `50% Limit Entry (Bounce)`** | Where price sits now vs. the exact `50%` Fibonacci retracement level where you place your resting limit order / alert. Smaller `+Bounce %` (e.g., `IWM +6.5%`, `QQQ +6.9%`, `EWN +8.8%`) = closest to triggering; large `+Bounce %` (`TSM +21.4%`, `AMD +22.4%`) = deeper watchlist alerts. |
-| **`SL @ 69.44%`** | JDB's exact stop-loss (`61.8% + 1/5 × (100% - 61.8%) ≈ 70%`) to survive common bull-trap wicks just above `61.8%`. **Note:** If price makes a *new lower low* before bouncing, re-run `jdb_advisor.py` next week — the `0%` Fib anchor and `50%` entry will automatically adjust lower. |
+| **`SL @ 69.44%`** | JDB's exact stop-loss (`61.8% + 1/5 × (100% - 61.8%) ≈ 70%`) to survive common bull-trap wicks just above `61.8%`. **Note:** If price makes a *new lower low* before bouncing, re-run `python run.py jdb` next week — the `0%` Fib anchor and `50%` entry will automatically adjust lower. |
 | **`Target MA200`** | Weekly `MA200` structural target. |
 | **`Exp R/R`** | Guaranteed `>= 5.0x` at the `50% Limit Entry`. |
 | **`EU Bear Put Spread (At 50% Trigger)` & `Est Spread R/R & Sizing`** | Ready-to-trade defined-risk Bear Put Debit Spread (`Buy K_long Put / Sell K_short Put`, ~180 DTE) sized for your `1R` budget — **no stock shorting or margin borrow required**. Selling the lower-strike put captures the steep equity put skew (`+4` to `+5` vol pts verified in Validation 5) to finance the long put and caps max loss strictly at the net debit paid. |

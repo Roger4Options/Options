@@ -1,0 +1,274 @@
+// Modal & Drawer controllers: Fill Trade, Close Position, Settings/Custom Strategy, and Bell Drawer.
+
+import { fmtUsd, humanSetup } from "./formatters.js";
+
+export function createModalsModule({ api, showToast, openDialog, closeDialog, getState, renderAll }) {
+  let fillSignalKey = null;
+  let closePosIdPending = null;
+
+  function openBellDrawer() {
+    openDialog(document.getElementById("bellDrawerBackdrop"));
+  }
+  function closeBellDrawer() {
+    closeDialog(document.getElementById("bellDrawerBackdrop"));
+  }
+
+  function closeAllModals() {
+    document.querySelectorAll(".modal-backdrop.open").forEach(m => closeDialog(m));
+    closeBellDrawer();
+  }
+
+  function syncFillComboVisibility() {
+    const isTf = document.getElementById("fInstrument").value === "option_5leg";
+    document.getElementById("tfComboBpBox").style.display = isTf ? "block" : "none";
+  }
+
+  function recalcComboBp() {
+    const a = parseFloat(document.getElementById("fComboABp").value) || 0;
+    const b = parseFloat(document.getElementById("fComboBBp").value) || 0;
+    const tot = Math.round((a + b) * 100) / 100;
+    if (tot > 0) {
+      const tp = Math.round(tot * 0.10);
+      const sl = Math.round(tot * 0.18);
+      document.getElementById("fBp").value = Math.round(tot);
+      document.getElementById("fRisk").value = sl;
+      document.getElementById("tfComboSummary").innerHTML =
+        `Total BP: <b style="color:var(--text);">${fmtUsd(tot)}</b> · <span style="color:var(--green);">+10% TP: +${fmtUsd(tp)}</span> · <span style="color:var(--red);">-18% SL: -${fmtUsd(sl)}</span>`;
+    } else {
+      document.getElementById("tfComboSummary").textContent = "Enter Combo A & Combo B BP to auto-sum Total BP & -18% SL";
+    }
+  }
+
+  function openFillModal(encKey) {
+    const appState = getState();
+    const key = decodeURIComponent(encKey);
+    const sig = ((appState && appState.signals) || []).find(s => s.signal_key === key);
+    if (!sig) return;
+    fillSignalKey = key;
+    const pl = sig.payload || {};
+    document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${humanSetup(sig.setup_type)})`;
+    document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
+    const instVal = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
+    document.getElementById("fInstrument").value = instVal;
+    const rawRecQty = pl.recommended_qty != null ? Number(pl.recommended_qty) : (pl.recommended_lots != null ? Number(pl.recommended_lots) : 1);
+    document.getElementById("fQty").value = Number.isFinite(rawRecQty) ? rawRecQty : 1;
+    if (rawRecQty <= 0) {
+      document.getElementById("fillTicketPreview").textContent = `⚠ WARNING: Recommended size is 0 (1 share/contract exceeds your 1R risk budget). ${sig.execution_summary}`;
+    }
+    document.getElementById("fBp").value = Math.round(pl.recommended_bp_usd || pl.deployed_bp_usd || pl.default_risk_usd || 500);
+    document.getElementById("fRisk").value = Math.round(pl.recommended_risk_usd || pl.risk_usd || pl.default_risk_usd || 500);
+    document.getElementById("fComboABp").value = "";
+    document.getElementById("fComboBBp").value = "";
+    document.getElementById("fEntry").value = sig.last_price || sig.trigger_price || 0;
+    document.getElementById("fStop").value = sig.stop_price || 0;
+    document.getElementById("fNotes").value = sig.execution_summary.slice(0, 180);
+    syncFillComboVisibility();
+    recalcComboBp();
+    openDialog(document.getElementById("fillModal"));
+  }
+
+  function closePos(id) {
+    closePosIdPending = id;
+    document.getElementById("closePosTitle").textContent = `Close Position ${id}`;
+    document.getElementById("closePosSubtitle").textContent = "Record your realized net PnL (after broker commissions) to log this trade in the Journal.";
+    document.getElementById("closePosPnl").value = "0";
+    openDialog(document.getElementById("closePosModal"));
+  }
+
+  function updateCustomVisibility() {
+    const st = document.getElementById("cStrategy").value;
+    document.getElementById("rowTfCap").style.display = st === "both" ? "block" : "none";
+    document.getElementById("rowTfBp").style.display = (st === "both" || st === "timeflies") ? "block" : "none";
+    document.getElementById("rowJdbRisk").style.display = (st === "both" || st === "jdb" || st === "mean_reversion") ? "block" : "none";
+    document.getElementById("rowJdbInst").style.display = (st === "both" || st === "jdb") ? "block" : "none";
+    document.getElementById("rowEnableMr").style.display = st === "mean_reversion" ? "none" : "block";
+  }
+
+  function openSettingsModal() {
+    const appState = getState();
+    const cap = (appState && appState.capital) || {};
+    if (cap.total_account_usd) document.getElementById("cAccount").value = Math.round(cap.total_account_usd);
+    if (cap.timeflies_cash_sleeve_usd) document.getElementById("cTfCap").value = Math.round(cap.timeflies_cash_sleeve_usd);
+    if (cap.timeflies_target_bp_usd) document.getElementById("cTfBp").value = Math.round(cap.timeflies_target_bp_usd);
+    if (cap.jdb_risk_pct != null && Number(cap.jdb_risk_pct) > 0) {
+      document.getElementById("cJdbRisk").value = Number(cap.jdb_risk_pct).toFixed(1);
+    } else if (cap.jdb_1r_usd && cap.jdb_sleeve_usd) {
+      document.getElementById("cJdbRisk").value = ((cap.jdb_1r_usd / cap.jdb_sleeve_usd) * 100).toFixed(1);
+    }
+    if (cap.jdb_instrument_mode) document.getElementById("cJdbInst").value = cap.jdb_instrument_mode;
+    if (cap.strategy_mode) {
+      const sm = cap.strategy_mode === "barbell" ? "both" : (cap.strategy_mode === "jdb_only" ? "jdb" : (cap.strategy_mode === "timeflies_only" ? "timeflies" : "mean_reversion"));
+      document.getElementById("cStrategy").value = sm;
+    }
+    if (cap.enable_mean_reversion != null) document.getElementById("cEnableMr").checked = Boolean(cap.enable_mean_reversion);
+    const wlSel = document.getElementById("cWatchlist");
+    if (wlSel && appState && appState.active_watchlist) {
+      const targetWl = String(appState.active_watchlist);
+      if ([...wlSel.options].some(o => o.value === targetWl)) wlSel.value = targetWl;
+    }
+    updateCustomVisibility();
+    openDialog(document.getElementById("settingsModal"));
+  }
+
+  function closeSettingsModal() {
+    closeDialog(document.getElementById("settingsModal"));
+  }
+
+  function bindEvents() {
+    document.getElementById("btnBell").onclick = openBellDrawer;
+    document.getElementById("btnCloseDrawer").onclick = closeBellDrawer;
+    document.getElementById("bellDrawerBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "bellDrawerBackdrop") closeBellDrawer();
+    });
+    document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) closeDialog(backdrop);
+      });
+    });
+
+    document.getElementById("fInstrument").onchange = syncFillComboVisibility;
+    document.getElementById("fComboABp").oninput = recalcComboBp;
+    document.getElementById("fComboBBp").oninput = recalcComboBp;
+
+    document.getElementById("btnCancelFill").onclick = () => closeDialog(document.getElementById("fillModal"));
+    document.getElementById("btnConfirmFill").onclick = async (e) => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
+      const origTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        const comboA = parseFloat(document.getElementById("fComboABp").value) || 0;
+        const comboB = parseFloat(document.getElementById("fComboBBp").value) || 0;
+        const res = await api("/api/signals/fill", "POST", {
+          signal_key: fillSignalKey,
+          instrument: document.getElementById("fInstrument").value,
+          qty: parseInt(document.getElementById("fQty").value, 10) || 1,
+          buying_power_usd: parseFloat(document.getElementById("fBp").value) || 0,
+          combo_a_bp_usd: comboA > 0 ? comboA : undefined,
+          combo_b_bp_usd: comboB > 0 ? comboB : undefined,
+          risk_usd: parseFloat(document.getElementById("fRisk").value) || 0,
+          entry_price: parseFloat(document.getElementById("fEntry").value) || 0,
+          stop_price: parseFloat(document.getElementById("fStop").value) || 0,
+          notes: document.getElementById("fNotes").value,
+        });
+        closeDialog(document.getElementById("fillModal"));
+        renderAll(res.state, true);
+        showToast("Trade logged in Portfolio.", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    };
+
+    document.getElementById("btnCancelClosePos").onclick = () => {
+      closePosIdPending = null;
+      closeDialog(document.getElementById("closePosModal"));
+    };
+    document.getElementById("btnConfirmClosePos").onclick = async (e) => {
+      if (!closePosIdPending) return;
+      const pnl = parseFloat(document.getElementById("closePosPnl").value);
+      if (Number.isNaN(pnl) || !Number.isFinite(pnl)) {
+        showToast("Please enter a valid numeric PnL value.", "error");
+        return;
+      }
+      const btn = e.currentTarget;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Closing...";
+      try {
+        const res = await api("/api/positions/close", "POST", { id: closePosIdPending, pnl });
+        const closedId = closePosIdPending;
+        closePosIdPending = null;
+        closeDialog(document.getElementById("closePosModal"));
+        renderAll(res.state, true);
+        showToast(`Closed ${closedId} (${pnl >= 0 ? "+" : ""}${fmtUsd(pnl)}).`, "success");
+      } catch (err) {
+        showToast(err.message || "Failed to close position.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    };
+
+    document.getElementById("cStrategy").onchange = updateCustomVisibility;
+    document.getElementById("btnSettings").onclick = openSettingsModal;
+    document.getElementById("activeModePill").onclick = openSettingsModal;
+    document.getElementById("btnCloseSettings").onclick = closeSettingsModal;
+    document.getElementById("btnCancelCustom").onclick = closeSettingsModal;
+
+    document.getElementById("btnApplyCustom").onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Syncing...";
+      try {
+        const stVal = document.getElementById("cStrategy").value;
+        const res = await api("/api/custom-sync", "POST", {
+          strategy: stVal,
+          enable_mean_reversion: stVal === "mean_reversion" ? true : document.getElementById("cEnableMr").checked,
+          account: parseFloat(document.getElementById("cAccount").value) || 20000,
+          timeflies_capital: parseFloat(document.getElementById("cTfCap").value) || 3000,
+          timeflies_bp: parseFloat(document.getElementById("cTfBp").value) || 1000,
+          jdb_risk: (parseFloat(document.getElementById("cJdbRisk").value) || 2.0) / 100.0,
+          jdb_instrument: document.getElementById("cJdbInst").value,
+          watchlist: document.getElementById("cWatchlist").value,
+          refresh_cache: document.getElementById("chkRefresh").checked,
+        });
+        closeSettingsModal();
+        renderAll(res.state);
+        showToast("Custom strategy & watchlist synced.", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Apply Custom Setup & Sync";
+      }
+    };
+
+    document.getElementById("btnSync").onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Syncing...";
+      try {
+        const profile = document.getElementById("profileSelect").value;
+        const refresh_cache = document.getElementById("chkRefresh").checked;
+        renderAll((await api("/api/sync", "POST", { profile, refresh_cache })).state);
+        closeSettingsModal();
+        showToast(`Synced setups for ${profile}.`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Sync Setups";
+      }
+    };
+
+    document.getElementById("profileSelect").onchange = async (e) => {
+      const profile = e.target.value;
+      document.getElementById("btnSync").disabled = true;
+      try {
+        await api("/api/sync", "POST", { profile, refresh_cache: false });
+        renderAll((await api("/api/poll", "POST")).state);
+        closeSettingsModal();
+        showToast(`Switched active profile to ${profile}.`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        document.getElementById("btnSync").disabled = false;
+      }
+    };
+  }
+
+  return {
+    bindEvents,
+    openBellDrawer,
+    closeBellDrawer,
+    closeAllModals,
+    openFillModal,
+    closePos,
+    openSettingsModal,
+    closeSettingsModal,
+  };
+}

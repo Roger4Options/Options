@@ -711,9 +711,9 @@ class TestSignalApp(unittest.TestCase):
             db = SignalDB(Path(tmp) / "signals.db")
             pfile = Path(tmp) / "positions.json"
             with (
-                patch("options_lab.app.signal_engine.fetch_watchlist_bars", return_value=({}, {})),
-                patch("options_lab.app.signal_engine.run_advisor", return_value=fake_jdb),
-                patch("options_lab.app.signal_engine.get_cached_earnings_date", return_value=None),
+                patch("options_lab.app.sync.fetch_watchlist_bars", return_value=({}, {})),
+                patch("options_lab.app.sync.run_advisor", return_value=fake_jdb),
+                patch("options_lab.app.sync.get_cached_earnings_date", return_value=None),
             ):
                 sync_armed_setups(
                     db,

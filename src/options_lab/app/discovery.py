@@ -17,20 +17,23 @@ from __future__ import annotations
 import concurrent.futures
 import datetime as dt
 import json
+import logging
 import re
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
+from options_lab.core.http import safe_http_get_json
 from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
 from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.storage import atomic_write_json, file_lock
 from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
 from options_lab.strategies.jdb.backtest import compute_ema, compute_rsi
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
+
+logger = logging.getLogger(__name__)
 
 _SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^-]{1,18}$")
 
@@ -148,8 +151,8 @@ def list_universe_packs(root_dir: Path) -> list[dict[str, Any]]:
                     try:
                         syms, _ = load_watchlist_metadata(sp)
                         union_syms.update(s.upper() for s in syms)
-                    except Exception:
-                        pass
+                    except (OSError, ValueError, KeyError) as exc:
+                        logger.debug("Skipping unreadable watchlist %s: %s", sp, exc)
             out.append({"id": key, "label": label, "path": "dynamic(jdb_50+eu_uk+us_growth)", "count": len(union_syms), "exists": any_exists})
             continue
         p = root_dir / rel_path
@@ -238,11 +241,9 @@ def search_yahoo_tickers(query: str, max_results: int = 10, timeout: float = 8.0
         "https://query1.finance.yahoo.com/v1/finance/search"
         f"?q={urllib.parse.quote(q)}&quotesCount={max(1, min(20, max_results))}&newsCount=0&enableFuzzyQuery=true"
     )
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLab/2.0)"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        payload = safe_http_get_json(url, timeout=timeout, retries=1)
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
         return []
 
     out: list[dict[str, Any]] = []
@@ -280,12 +281,10 @@ def fetch_yahoo_screener_symbols(
             "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved"
             f"?formatted=false&scrIds={urllib.parse.quote(scr_id)}&count={max(5, min(50, count_per_screener))}"
         )
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; OptionsLab/2.0)"})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
+            payload = safe_http_get_json(url, timeout=timeout, retries=1)
             quotes = payload.get("finance", {}).get("result", [{}])[0].get("quotes", [])
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, IndexError, KeyError):
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, IndexError, KeyError, ValueError):
             continue
         for q in quotes:
             sym = str(q.get("symbol", "")).strip().upper()
