@@ -73,10 +73,14 @@ def evaluate_live_cake_cherry(
     cherry_risk = risk_budget * (1.0 / 3.0)
     cake_units = cake_risk / stop_dist
 
+    if risk_budget <= 0:
+        raise ValueError("risk_budget must be > 0.")
     q1, q2, q3 = setup.quotes
     p1 = q1.ask if fill_at == "ask" else q1.mid
     p2 = q2.ask if fill_at == "ask" else q2.mid
     p3 = q3.ask if fill_at == "ask" else q3.mid
+    if min(p1, p2, p3) <= 0.0:
+        raise ValueError("All 3 option quote prices must be > 0.")
 
     if allocation == "equal_contracts":
         # JDB's Nov 16, 2023 example: equal contract count across K1, K2, K3 (constant hand-off exposure)

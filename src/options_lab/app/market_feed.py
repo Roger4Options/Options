@@ -32,8 +32,6 @@ from options_lab.core.http import safe_http_get_json
 
 logger = logging.getLogger(__name__)
 
-logger = logging.getLogger(__name__)
-
 
 @dataclasses.dataclass(frozen=True)
 class LiveQuote:

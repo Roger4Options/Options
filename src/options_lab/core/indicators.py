@@ -46,6 +46,8 @@ def compute_bollinger(
     mid = compute_sma(values, period)
     upper: list[float | None] = [None] * len(values)
     lower: list[float | None] = [None] * len(values)
+    if period <= 0:
+        return upper, mid, lower
     for i in range(period - 1, len(values)):
         window = values[i - period + 1 : i + 1]
         m = mid[i]
@@ -62,20 +64,20 @@ def compute_rsi(values: list[float], period: int = 14) -> list[float | None]:
     """Strictly causal Wilder RSI."""
     n = len(values)
     out: list[float | None] = [None] * n
-    if n <= period:
+    if period <= 0 or n <= period:
         return out
     gains = [max(0.0, values[i] - values[i - 1]) for i in range(1, period + 1)]
     losses = [max(0.0, values[i - 1] - values[i]) for i in range(1, period + 1)]
     avg_gain = sum(gains) / period
     avg_loss = sum(losses) / period
-    out[period] = 100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+    out[period] = 50.0 if (avg_gain == 0.0 and avg_loss == 0.0) else (100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss)))
     for i in range(period + 1, n):
         delta = values[i] - values[i - 1]
         gain = max(0.0, delta)
         loss = max(0.0, -delta)
         avg_gain = (avg_gain * (period - 1) + gain) / period
         avg_loss = (avg_loss * (period - 1) + loss) / period
-        out[i] = 100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+        out[i] = 50.0 if (avg_gain == 0.0 and avg_loss == 0.0) else (100.0 if avg_loss == 0.0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss)))
     return out
 
 

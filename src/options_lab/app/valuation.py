@@ -9,11 +9,12 @@ decoupled from closed-trade performance analytics and EU tax CSV export.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from typing import Any, Literal
 
-from options_lab.app.market_feed import LiveQuote
-from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.app.market_feed import LiveQuote, to_ny_time
+from options_lab.core.instruments import CME_FUTURES_SPECS, quote_price_to_usd_multiplier
 from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.portfolio.positions import Position
 
@@ -86,7 +87,8 @@ def compute_signal_max_return(
         max_profit = pts * float(spec["micro_pt_val"]) * qty
         basis = f"{qty}x {spec['micro']} to target"
     elif inst in ("linear_shares", "shares") and entry_px > 0 and target_px > 0:
-        max_profit = abs(target_px - entry_px) * qty
+        px_usd_mult = quote_price_to_usd_multiplier(symbol)
+        max_profit = abs(target_px - entry_px) * px_usd_mult * qty
         basis = f"{qty} sh to target"
     else:
         rr_est = float(pl.get("est_spread_rr") or pl.get("staged_rr") or pl.get("live_rr") or pl.get("expected_rr") or struct_rr or 0.0)
@@ -286,7 +288,7 @@ def _estimate_open_unrealized(
             "mark_note": "No live mark",
         }
 
-    ref_day = today or dt.date.today()
+    ref_day = today or to_ny_time().date()
     px = float(quote.price)
     ep = float(pos.entry_price)
     move_pct = round(((px / ep) - 1.0) * 100.0, 2)
@@ -303,7 +305,10 @@ def _estimate_open_unrealized(
         ccy = str(exch.get("display_ccy", "USD"))
         fx_usd = currency_to_usd_rate(ccy)
         px_disp = px / div
-        ep_disp = ep / div if (div > 1.0 and ep > px_disp * 15.0) else ep
+        if div > 1.0 and px_disp > 0 and ep > 0 and abs(math.log(ep / px)) < abs(math.log(ep / px_disp)):
+            ep_disp = ep / div
+        else:
+            ep_disp = ep
         move_pct_disp = round(((px_disp / ep_disp) - 1.0) * 100.0, 2) if ep_disp > 0 else move_pct
         upnl_local = sign * (px_disp - ep_disp) * pos.qty
         upnl = round(upnl_local * fx_usd, 2)
@@ -374,7 +379,8 @@ def _estimate_open_unrealized(
         rel_chg = (v_now - v_entry) / v_entry
 
         if inst == "jdb_original":
-            cake_pnl = sign * (px - ep) * pos.qty
+            px_usd_mult = quote_price_to_usd_multiplier(pos.symbol)
+            cake_pnl = sign * (px - ep) * px_usd_mult * pos.qty
             cherry_cost = risk * (1.0 / 3.0)
             cherry_pnl = max(-cherry_cost, cherry_cost * rel_chg)
             est_pnl = round(cake_pnl + cherry_pnl, 2)
@@ -442,7 +448,8 @@ def _estimate_open_max_potential(pos: Position) -> dict[str, Any]:
             max_profit = round(abs(tp - ep) * mult * pt_val * qty, 2)
             note = f"To target {tp:g}"
     elif inst in ("linear_shares", "shares", "stock", "jdb_original") and ep > 0 and tp > 0:
-        max_profit = round(abs(tp - ep) * qty, 2)
+        px_usd_mult = quote_price_to_usd_multiplier(pos.symbol)
+        max_profit = round(abs(tp - ep) * px_usd_mult * qty, 2)
         note = f"To target {tp:g}"
 
     if max_profit is None or max_profit <= 0:
@@ -466,7 +473,7 @@ def _compute_open_dte(pos: Position, today: dt.date | None = None) -> dict[str, 
     if inst not in ("option_spread", "option_5leg", "jdb_original") and pos.sleeve != "timeflies":
         return {"dte": None, "days_to_exit": None, "dte_label": None}
 
-    ref_day = today or dt.date.today()
+    ref_day = today or to_ny_time().date()
     dte: int | None = None
     days_to_exit: int | None = None
 
@@ -514,7 +521,7 @@ def _evaluate_quick_tp_50(
     today: dt.date | None = None,
 ) -> dict[str, Any]:
     """Quick Take-Profit 50% Rule: suggest closing early when >50% DTE remains and >=+50% BP is reached."""
-    ref_day = today or dt.date.today()
+    ref_day = today or to_ny_time().date()
     bp = float(pos.buying_power_usd or 0.0)
     if bp <= 0 or pos.sleeve == "timeflies":
         return {"eligible": False, "triggered": False, "badge": None, "note": ""}

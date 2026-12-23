@@ -46,8 +46,9 @@ export const verdictBadgeCls = (v) => ({
   MANAGEMENT_UPDATE: "b-approach",
 }[v] || "b-neutral");
 
-export function createJdbFeedModule({ api, showToast, renderAll }) {
+export function createJdbFeedModule({ api, showToast, renderAll, onMutation }) {
   let jdbCfgPopulated = false;
+  let deleteBusy = false;
 
   function renderJdbFeed(feed) {
     if (!feed) return;
@@ -124,7 +125,7 @@ export function createJdbFeedModule({ api, showToast, renderAll }) {
             ${lvBits.length ? `<div class="mono" style="font-size:11.5px;margin-top:2px;">${esc(lvBits.join(" · "))}</div>` : ""}
           </td>
           <td>
-            <div><b>${esc(humanSetup(r.engine_primary))}</b> ${r.engine_close != null ? `<span class="mono muted">(${r.engine_close} ${esc(r.engine_ccy || "USD")})</span>` : ""}</div>
+            <div><b>${esc(humanSetup(r.engine_primary))}</b> ${r.engine_close != null ? `<span class="mono muted">(${esc(r.engine_close)} ${esc(r.engine_ccy || "USD")})</span>` : ""}</div>
             ${engLevels.length ? `<div class="mono" style="font-size:11.5px;">${esc(engLevels.join(" · "))}</div>` : ""}
             <div class="muted">${esc(r.engine_summary || "")}</div>
           </td>
@@ -155,7 +156,7 @@ export function createJdbFeedModule({ api, showToast, renderAll }) {
             <div class="jdb-post-head">
               <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
                 <strong>@${esc(p.handle || "JDB_trading")}</strong>
-                <span class="badge ${sentimentBadgeCls(p.sentiment)}">${esc(humanSentiment(p.sentiment))} (${p.sentiment_score >= 0 ? "+" : ""}${p.sentiment_score})</span>
+                <span class="badge ${sentimentBadgeCls(p.sentiment)}">${esc(humanSentiment(p.sentiment))} (${p.sentiment_score >= 0 ? "+" : ""}${esc(p.sentiment_score)})</span>
                 <span class="badge b-neutral">${esc(p.direction || "NEUTRAL")}</span>
                 <span class="muted mono">${esc((p.posted_at || "").slice(0, 16))}</span>
                 ${linkHtml}
@@ -170,19 +171,27 @@ export function createJdbFeedModule({ api, showToast, renderAll }) {
   }
 
   async function deleteJdbPostItem(postId) {
+    if (deleteBusy) return;
+    deleteBusy = true;
     try {
+      if (onMutation) onMutation();
       const res = await api("/api/jdb-feed/delete", "POST", { post_id: postId });
-      renderAll(res.state);
+      if (onMutation) onMutation();
+      renderAll(res.state, true);
       showToast("Post removed.", "info");
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      deleteBusy = false;
     }
   }
 
   function bindEvents() {
-    document.getElementById("btnJdbFeedCfgToggle").onclick = () => {
+    document.getElementById("btnJdbFeedCfgToggle").onclick = (e) => {
       const box = document.getElementById("jdbFeedCfgBox");
-      box.style.display = box.style.display === "none" ? "block" : "none";
+      const open = box.style.display === "none";
+      box.style.display = open ? "block" : "none";
+      e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
     };
 
     document.getElementById("btnJdbCfgSave").onclick = async (e) => {
@@ -190,17 +199,20 @@ export function createJdbFeedModule({ api, showToast, renderAll }) {
       btn.disabled = true; btn.textContent = "Saving...";
       const msg = document.getElementById("jdbFeedStatusMsg");
       try {
+        if (onMutation) onMutation();
         const res = await api("/api/jdb-feed/config", "POST", {
           handle: document.getElementById("jdbCfgHandle").value.trim(),
           rss_feed_url: document.getElementById("jdbCfgRss").value.trim(),
           x_bearer_token: document.getElementById("jdbCfgToken").value.trim(),
           auto_add_to_watchlist: document.getElementById("jdbCfgAutoAdd").checked,
         });
+        if (onMutation) onMutation();
         document.getElementById("jdbCfgToken").value = "";
         document.getElementById("jdbFeedCfgBox").style.display = "none";
+        document.getElementById("btnJdbFeedCfgToggle").setAttribute("aria-expanded", "false");
         msg.textContent = `Saved feed settings (@${res.config.handle} · ${res.config.active_source}).`;
         jdbCfgPopulated = false;
-        renderAll(res.state);
+        renderAll(res.state, true);
       } catch (err) {
         msg.textContent = `Error: ${err.message}`;
       } finally {
@@ -210,23 +222,28 @@ export function createJdbFeedModule({ api, showToast, renderAll }) {
 
     document.getElementById("btnJdbIngest").onclick = async (e) => {
       const text = document.getElementById("jdbPostInput").value.trim();
-      if (!text) return;
+      if (!text) {
+        showToast("Paste a @JDB_trading post text first.", "warn");
+        return;
+      }
       const btn = e.currentTarget;
       btn.disabled = true; btn.textContent = "Analyzing...";
       const msg = document.getElementById("jdbFeedStatusMsg");
       msg.textContent = "Parsing tickers, sentiment, changes & running live Engine comparison...";
       try {
+        if (onMutation) onMutation();
         const res = await api("/api/jdb-feed/ingest", "POST", {
           text,
           url: document.getElementById("jdbPostUrl").value.trim(),
           auto_add: document.getElementById("jdbPostAutoAdd").checked,
         });
+        if (onMutation) onMutation();
         const p = res.post;
         document.getElementById("jdbPostInput").value = "";
         document.getElementById("jdbPostUrl").value = "";
         const addedTxt = (p.auto_added && p.auto_added.length) ? ` · Added to watchlist: ${p.auto_added.join(", ")}` : "";
         msg.textContent = `Analyzed (${humanSentiment(p.sentiment)} · ${(p.tickers || []).length} ticker(s))${addedTxt}.`;
-        renderAll(res.state);
+        renderAll(res.state, true);
       } catch (err) {
         msg.textContent = `Error: ${err.message}`;
       } finally {

@@ -95,13 +95,13 @@
           <div class="queue-pane-head">
             <span>Setup</span>
             <span style="display:inline-flex;align-items:center;gap:8px;">
-              <span>Price &middot; Upside / Sim</span>
+              <span>Price &middot; Max / Est.</span>
               <span class="kbd-hint" title="Use Up/Down arrow keys to move through setups"><kbd>&uarr;</kbd><kbd>&darr;</kbd></span>
             </span>
           </div>
           <div class="queue-list" id="actionQueueList" role="listbox" aria-label="Today's Action Queue"></div>
         </div>
-        <aside class="inspector-pane" id="actionInspector" aria-live="polite"></aside>
+        <aside class="inspector-pane" id="actionInspector" aria-label="Selected Trade Inspector"></aside>
       </div>
 
       <!-- Compact Open Positions & Exposure Snapshot -->
@@ -139,7 +139,7 @@
               <th class="right">Capital / Risk</th>
               <th class="right">Live Return</th>
               <th class="right">Max Potential</th>
-              <th class="right">Stop / K1 / Target</th>
+              <th class="right">Stop / K1 / Target or Exit</th>
               <th class="right">Action</th>
             </tr>
           </thead>
@@ -177,16 +177,16 @@
     </section>
 
     <!-- ══ TAB 3: EXPLORE (UNIFIED RADAR + GLOBAL DISCOVERY) ══════════════ -->
-    <section class="tab-panel" id="panel-explore" role="tabpanel">
+    <section class="tab-panel" id="panel-explore" role="tabpanel" aria-labelledby="tab-explore">
       <div class="explore-subbar">
         <div class="seg-control" id="exploreModeSwitch" role="tablist" aria-label="Explore Views">
-          <button class="seg-btn active" data-sub="radar" role="tab" aria-selected="true">
+          <button type="button" id="subtab-radar" class="seg-btn active" data-sub="radar" role="tab" aria-selected="true" aria-controls="explore-radar" tabindex="0">
             My Watchlist Radar <span class="tab-pill" id="subBadgeRadar">0</span>
           </button>
-          <button class="seg-btn" data-sub="discovery" role="tab" aria-selected="false">
+          <button type="button" id="subtab-discovery" class="seg-btn" data-sub="discovery" role="tab" aria-selected="false" aria-controls="explore-discovery" tabindex="-1">
             Global Discovery <span class="tab-pill" id="subBadgeDiscovery" style="display:none;">0</span>
           </button>
-          <button class="seg-btn" data-sub="jdbfeed" role="tab" aria-selected="false">
+          <button type="button" id="subtab-jdbfeed" class="seg-btn" data-sub="jdbfeed" role="tab" aria-selected="false" aria-controls="explore-jdbfeed" tabindex="-1">
             @JDB Feed <span class="tab-pill" id="subBadgeJdbFeed" style="display:none;">0</span>
           </button>
         </div>
@@ -194,16 +194,16 @@
       </div>
 
       <!-- SUB-VIEW A: WATCHLIST RADAR -->
-      <div class="explore-subpanel active" id="explore-radar">
+      <div class="explore-subpanel active" id="explore-radar" role="tabpanel" aria-labelledby="subtab-radar">
         <div class="radar-toolbar">
-          <div class="filter-pills" id="filterTabs">
-            <button type="button" class="tab active" data-filter="ALL">All Active</button>
-            <button type="button" class="tab" data-filter="TIER1">Confirmed (Tier 1)</button>
-            <button type="button" class="tab" data-filter="TIER2">50% Fib Traps</button>
-            <button type="button" class="tab" data-filter="POSSIBLE">Developing</button>
-            <button type="button" class="tab" data-filter="TIMEFLIES">TimeFlies</button>
-            <button type="button" class="tab" data-filter="MR_DAILY">2-Day Dip (RSI2+IBS)</button>
-            <button type="button" class="tab" data-filter="DONE">History</button>
+          <div class="filter-pills" id="filterTabs" role="group" aria-label="Filter watchlist by setup tier">
+            <button type="button" class="tab active" data-filter="ALL" aria-pressed="true">All Active</button>
+            <button type="button" class="tab" data-filter="TIER1" aria-pressed="false">Confirmed (Tier 1)</button>
+            <button type="button" class="tab" data-filter="TIER2" aria-pressed="false">50% Fib Traps</button>
+            <button type="button" class="tab" data-filter="POSSIBLE" aria-pressed="false">Developing</button>
+            <button type="button" class="tab" data-filter="TIMEFLIES" aria-pressed="false">TimeFlies</button>
+            <button type="button" class="tab" data-filter="MR_DAILY" aria-pressed="false">2-Day Dip (RSI2+IBS)</button>
+            <button type="button" class="tab" data-filter="DONE" aria-pressed="false">History</button>
           </div>
           <div class="search-box">
             <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -232,17 +232,17 @@
       </div>
 
       <!-- SUB-VIEW B: GLOBAL DISCOVERY -->
-      <div class="explore-subpanel" id="explore-discovery">
+      <div class="explore-subpanel" id="explore-discovery" role="tabpanel" aria-labelledby="subtab-discovery">
         <div class="quick-risk-card" style="margin-bottom:16px;">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
             <div>
               <strong style="font-size:14px;">Inspect Any Global Stock or ETF</strong>
               <div class="muted">Search by company name or symbol (e.g. <code>Rolls-Royce</code>, <code>RR.L</code>, <code>RHM.DE</code>, <code>GEV</code>) across Multi-Year Trends, JDB, and 2-Day Dips.</div>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <input id="discQuery" type="search" placeholder="Company or ticker (e.g. Rolls-Royce, RR.L)..." style="min-width:295px;" />
-              <button id="btnDiscSearch" class="ghost sm">Find</button>
-              <button id="btnDiscInspect" class="primary sm">Analyze Symbol</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%;">
+              <input id="discQuery" type="search" aria-label="Search company name or global ticker" placeholder="Company or ticker (e.g. Rolls-Royce, RR.L)..." style="width:min(295px, 100%);min-width:0;" />
+              <button type="button" id="btnDiscSearch" class="ghost sm">Find</button>
+              <button type="button" id="btnDiscInspect" class="primary sm">Analyze Symbol</button>
             </div>
           </div>
           <div id="discSearchHits" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
@@ -251,7 +251,7 @@
 
         <div class="radar-toolbar" style="margin-bottom:12px;">
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
-            <select id="discUniverse">
+            <select id="discUniverse" aria-label="Discovery Market Universe">
               <option value="eu_uk_leaders">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE, ASML.AS)</option>
               <option value="us_growth_leaders">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
               <option value="global_all">Global All (~193 US + EU/UK Leaders)</option>
@@ -261,8 +261,8 @@
               <input id="chkDiscScreener" type="checkbox" style="width:auto;" />
               + Live Yahoo Screener
             </label>
-            <button id="btnRunDiscovery" class="primary sm">Scan Market</button>
-            <span class="muted" id="discStatusHint"></span>
+            <button type="button" id="btnRunDiscovery" class="primary sm">Scan Market</button>
+            <span class="muted" id="discStatusHint" aria-live="polite"></span>
           </div>
         </div>
 
@@ -296,7 +296,7 @@
       </div>
 
       <!-- SUB-VIEW C: @JDB_TRADING X/TWITTER MONITOR & ENGINE COMPARISON -->
-      <div class="explore-subpanel" id="explore-jdbfeed">
+      <div class="explore-subpanel" id="explore-jdbfeed" role="tabpanel" aria-labelledby="subtab-jdbfeed">
         <div class="quick-risk-card" style="margin-bottom:16px;">
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -305,8 +305,8 @@
               <span class="badge b-armed" id="jdbFeedSourceBadge">Manual Paste</span>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <button id="btnJdbFeedSync" class="ghost sm" title="Pull latest posts from configured X API v2 or RSS feed">Sync X / RSS</button>
-              <button id="btnJdbFeedCfgToggle" class="ghost sm">Feed Source &#9662;</button>
+              <button type="button" id="btnJdbFeedSync" class="ghost sm" title="Pull latest posts from configured X API v2 or RSS feed">Sync X / RSS</button>
+              <button type="button" id="btnJdbFeedCfgToggle" class="ghost sm" aria-expanded="false" aria-controls="jdbFeedCfgBox">Feed Source &#9662;</button>
             </div>
           </div>
 
@@ -340,15 +340,15 @@
           </div>
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;flex:1;">
-              <input id="jdbPostUrl" type="text" placeholder="Optional post link (https://x.com/JDB_trading/status/...)" style="flex:1;min-width:220px;" />
+              <input id="jdbPostUrl" type="text" aria-label="Optional source post URL" placeholder="Optional post link (https://x.com/JDB_trading/status/...)" style="flex:1;min-width:180px;" />
               <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
                 <input id="jdbPostAutoAdd" type="checkbox" checked style="width:auto;" />
                 Auto-add tickers to Watchlist
               </label>
             </div>
-            <button id="btnJdbIngest" class="primary sm">Analyze &amp; Compare vs Engine</button>
+            <button type="button" id="btnJdbIngest" class="primary sm">Analyze &amp; Compare vs Engine</button>
           </div>
-          <div class="muted" id="jdbFeedStatusMsg" style="margin-top:6px;"></div>
+          <div class="muted" id="jdbFeedStatusMsg" aria-live="polite" style="margin-top:6px;"></div>
         </div>
 
         <div class="sec-head" style="margin-top:6px;">
@@ -403,7 +403,7 @@
   </div>
 
   <!-- ══ MODAL: DESK SETTINGS (PROFILE + SYNC + CUSTOM STRATEGY) ══════════ -->
-  <div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+  <div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" aria-hidden="true">
     <div class="modal">
       <div class="modal-head">
         <div>
@@ -480,7 +480,7 @@
   </div>
 
   <!-- ══ MODAL: ENTRY VISUALIZER + BROKER QUOTE AUDITOR ═══════════════════ -->
-  <div class="modal-backdrop" id="vizModal" role="dialog" aria-modal="true" aria-labelledby="vizTitle">
+  <div class="modal-backdrop" id="vizModal" role="dialog" aria-modal="true" aria-labelledby="vizTitle" aria-hidden="true">
     <div class="modal wide">
       <div class="modal-head">
         <div>
@@ -513,15 +513,15 @@
           <div class="form-row"><label for="saSAsk">Short Ask</label><input id="saSAsk" type="number" step="0.01" /></div>
         </div>
         <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:10px;">
-          <button id="btnRunSpreadAudit" class="primary sm">Audit Broker Quotes</button>
-          <div id="spreadAuditResult" class="mono" style="font-size:12px;"></div>
+          <button type="button" id="btnRunSpreadAudit" class="primary sm">Audit Broker Quotes</button>
+          <div id="spreadAuditResult" class="mono" aria-live="polite" style="font-size:12px;"></div>
         </div>
       </div>
     </div>
   </div>
 
   <!-- ══ MODAL: MARK FILLED ═══════════════════════════════════════════════ -->
-  <div class="modal-backdrop" id="fillModal" role="dialog" aria-modal="true" aria-labelledby="fillTitle">
+  <div class="modal-backdrop" id="fillModal" role="dialog" aria-modal="true" aria-labelledby="fillTitle" aria-hidden="true">
     <div class="modal">
       <div class="modal-head">
         <div>

@@ -30,6 +30,7 @@ from typing import Any, Literal
 
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
 from options_lab.core.indicators import compute_realized_vol
+from options_lab.core.metrics import compute_profit_factor
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
 
 # ---------------------------------------------------------------------------
@@ -582,8 +583,6 @@ class TimeFliesBacktester:
 
         wins = [t for t in trades if t.net_pnl > 0]
         losses = [t for t in trades if t.net_pnl < 0]
-        gross_win = sum(t.net_pnl for t in wins)
-        gross_loss = abs(sum(t.net_pnl for t in losses))
         rocs = [t.roc_pct for t in trades]
         total_fees = sum(t.fees_and_slip for t in trades)
 
@@ -621,7 +620,7 @@ class TimeFliesBacktester:
             "trades": len(trades),
             "skipped_by_vix": skipped_by_vix,
             "win_rate_pct": round(len(wins) / len(trades) * 100.0, 1) if trades else 0.0,
-            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (float("inf") if gross_win > 0 else 0.0),
+            "profit_factor": compute_profit_factor([t.net_pnl for t in trades]),
             "avg_roc_pct": round(statistics.mean(rocs), 2) if rocs else 0.0,
             "avg_win_roc_pct": round(statistics.mean(t.roc_pct for t in wins), 2) if wins else 0.0,
             "avg_loss_roc_pct": round(statistics.mean(t.roc_pct for t in losses), 2) if losses else 0.0,

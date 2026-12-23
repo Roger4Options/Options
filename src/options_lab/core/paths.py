@@ -16,7 +16,7 @@ def resolve_workspace_root() -> Path:
     cwd = Path.cwd().resolve()
     if (cwd / "config" / "profiles.json").exists():
         return cwd
-    # Check both installed-wheel site-packages root (parents[2]) and git checkout root (parents[3])
+    # Check both git checkout root (parents[3]) and installed-wheel site-packages root (parents[2])
     here = Path(__file__).resolve()
     for depth in (3, 2):
         if len(here.parents) > depth:
@@ -26,3 +26,19 @@ def resolve_workspace_root() -> Path:
     if len(here.parents) > 3 and (here.parents[3] / "run.py").exists():
         return here.parents[3]
     return cwd
+
+
+def resolve_user_data_dir(workspace_root: Path | None = None) -> Path:
+    """Return a writable directory for mutable user state (DB, positions, cache).
+
+    In a git checkout or explicit ``OPTIONS_LAB_HOME``, uses ``workspace_root / 'data'``.
+    In a wheel installed under ``site-packages`` (read-only / ephemeral on upgrades),
+    falls back to ``~/.options_lab/data`` so mutable state never pollutes ``site-packages``.
+    """
+    env_home = os.environ.get("OPTIONS_LAB_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser().resolve() / "data"
+    root = (workspace_root or resolve_workspace_root()).resolve()
+    if "site-packages" in root.parts or "dist-packages" in root.parts:
+        return Path.home() / ".options_lab" / "data"
+    return root / "data"

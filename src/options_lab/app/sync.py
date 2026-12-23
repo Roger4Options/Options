@@ -737,21 +737,20 @@ def sync_armed_setups(
             }
 
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
-    _sync_jdb_signals(db, prof_name, jdb_section, inst_mode, jdb_1r_usd, valid_keys)
-
-    if enable_mr:
-        _sync_mr_sleeve(
-            db, prof_name, account, jdb_risk, positions, cache_dir,
-            refresh_cache, max_cache_age_hours, valid_keys, cap_summary, macro_summary,
-        )
 
     with db.transaction():
+        _sync_jdb_signals(db, prof_name, jdb_section, inst_mode, jdb_1r_usd, valid_keys)
+        if enable_mr:
+            _sync_mr_sleeve(
+                db, prof_name, account, jdb_risk, positions, cache_dir,
+                refresh_cache, max_cache_age_hours, valid_keys, cap_summary, macro_summary,
+            )
         pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
         now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         db.set_meta("active_profile", prof_name)
         db.set_meta("last_slow_sync_at", now_iso)
-        db.set_meta("macro_summary_json", json.dumps(macro_summary))
-        db.set_meta("capital_summary_json", json.dumps(cap_summary))
+        db.set_meta("macro_summary_json", json.dumps(macro_summary, allow_nan=False))
+        db.set_meta("capital_summary_json", json.dumps(cap_summary, allow_nan=False))
         db.set_meta("last_error", "")
         db.prune_old_alerts(keep_latest=500)
     if strategy_mode not in ("timeflies_only", "mean_reversion_only"):

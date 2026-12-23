@@ -491,8 +491,8 @@ def compare_ticker_jdb_vs_engine(
             eng_summary = str(eng.get("summary") or "")
             raw_dir = str(eng.get("direction") or "neutral").upper()
             badges = eng.get("badges") or []
-            if "PARABOLIC_EXTENDED_WATCH" in badges and eng_primary == "MONITOR":
-                eng_primary = "PARABOLIC_EXTENDED_WATCH"
+            if ("PARABOLIC_WATCH" in badges or "PARABOLIC_EXTENDED_WATCH" in badges) and eng_primary == "MONITOR":
+                eng_primary = "PARABOLIC_WATCH"
                 eng_dir = "EXTENDED"
             elif eng_primary == "MONITOR":
                 eng_dir = "NEUTRAL"
@@ -517,7 +517,7 @@ def compare_ticker_jdb_vs_engine(
     elif jdb_dir == "NEUTRAL":
         verdict = "INFO_WATCH"
         verdict_note = f"JDB commentary without explicit direction. Engine reads {eng_primary} ({eng_dir})."
-    elif eng_primary == "PARABOLIC_EXTENDED_WATCH" and jdb_dir == "LONG":
+    elif eng_primary in ("PARABOLIC_WATCH", "PARABOLIC_EXTENDED_WATCH") and jdb_dir == "LONG":
         verdict = "CONFLICT"
         verdict_note = "Caution: JDB is bullish, but Engine flags Parabolic Extension (>1.7x W-SMA200) — wait for pullback."
     elif eng_dir in ("LONG", "SHORT") and eng_dir == jdb_dir:
@@ -598,10 +598,32 @@ def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> l
 
 
 def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[dict[str, Any]]:
-    """Parse standard RSS 2.0 or Atom XML feed into normalized posts."""
+    """Parse standard RSS 2.0 or Atom XML feed into normalized posts (DTD/entity & depth guarded)."""
     if len(xml_text) > 2 * 1024 * 1024:
         raise ValueError("RSS/Atom XML feed exceeds 2 MB safety limit.")
-    root = ET.fromstring(xml_text)
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml_text, flags=re.IGNORECASE):
+        raise ValueError("Rejected XML feed containing DOCTYPE/ENTITY declarations.")
+    # Guard against deep-nesting / excessive element count DoS using incremental XMLPullParser
+    parser = ET.XMLPullParser(events=("start", "end"))
+    parser.feed(xml_text)
+    depth = 0
+    elem_count = 0
+    root: ET.Element | None = None
+    for event, elem in parser.read_events():
+        if event == "start":
+            depth += 1
+            elem_count += 1
+            if depth > 32:
+                raise ValueError("RSS/Atom XML exceeds maximum nesting depth (32).")
+            if elem_count > 50_000:
+                raise ValueError("RSS/Atom XML exceeds maximum element limit (50,000).")
+            if root is None:
+                root = elem
+        elif event == "end":
+            depth = max(0, depth - 1)
+    parser.close()
+    if root is None:
+        return []
     items: list[dict[str, Any]] = []
 
     def _local(tag: str) -> str:

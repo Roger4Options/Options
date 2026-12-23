@@ -211,6 +211,7 @@ def build_vertical_spread_proposal(
     rvol: float,
     risk_usd: float,
     acfg: Any,
+    symbol: str = "",
 ) -> dict[str, Any]:
     """
     Build an EU-trader-friendly Defined-Risk Vertical Debit Spread (no stock shorting required):
@@ -219,6 +220,7 @@ def build_vertical_spread_proposal(
     """
     if ref_price <= 0 or target_price <= 0 or risk_usd <= 0:
         return {}
+    px_usd_mult = quote_price_to_usd_multiplier(symbol)
     t_years = getattr(acfg, "spread_maturity_years", 0.5)
     dte = int(round(t_years * 365))
     iv_base = max(0.15, min(1.20, rvol))
@@ -258,9 +260,10 @@ def build_vertical_spread_proposal(
     est_debit = min(est_debit, width * 0.90)
     max_profit_per_sh = max(0.0, width - est_debit)
     spread_rr = max_profit_per_sh / est_debit if est_debit > 0 else 0.0
-    cost_per_contract = est_debit * 100.0
-    contracts = int(risk_usd // cost_per_contract)
-    exact_contracts = risk_usd / cost_per_contract
+    cost_per_contract = est_debit * 100.0 * px_usd_mult
+    max_profit_per_contract = max_profit_per_sh * 100.0 * px_usd_mult
+    contracts = int(risk_usd // cost_per_contract) if cost_per_contract > 0 else 0
+    exact_contracts = risk_usd / cost_per_contract if cost_per_contract > 0 else 0.0
     breakeven = (k_long - est_debit) if direction == "short" else (k_long + est_debit)
     leg_tag = "P" if direction == "short" else "C"
 
@@ -273,7 +276,7 @@ def build_vertical_spread_proposal(
         "width": width,
         "est_debit": round(est_debit, 2),
         "cost_per_contract_usd": round(cost_per_contract, 0),
-        "max_profit_per_contract_usd": round(max_profit_per_sh * 100.0, 0),
+        "max_profit_per_contract_usd": round(max_profit_per_contract, 0),
         "est_spread_rr": round(spread_rr, 2),
         "breakeven": round(breakeven, 2),
         "contracts_for_1R": contracts,
@@ -360,7 +363,7 @@ def build_jdb_original_proposal(
         est_asks.append(max(0.05, theo * (1.0 + slip)))
 
     p1, p2, p3 = est_asks
-    ladder_cost_1set_usd = (p1 + p2 + p3) * 100.0
+    ladder_cost_1set_usd = (p1 + p2 + p3) * 100.0 * px_usd_mult
     ladder_sets = int(cherry_risk_usd // ladder_cost_1set_usd) if ladder_cost_1set_usd > 0 else 0
     ladder_affordable = ladder_sets >= 1
     actual_cherry_cost = (ladder_sets * ladder_cost_1set_usd) if ladder_affordable else 0.0
@@ -375,9 +378,9 @@ def build_jdb_original_proposal(
     full_linear_risk = full_linear_shares * stop_dist_usd
 
     if ladder_affordable:
-        k1_payoff_at_k2 = abs(k2 - k1) * 100.0 * ladder_sets
-        k2_payoff_at_k3 = abs(k3 - k2) * 100.0 * ladder_sets
-        k3_tail_payoff = (0.20 * target_dist) * 100.0 * ladder_sets
+        k1_payoff_at_k2 = abs(k2 - k1) * 100.0 * px_usd_mult * ladder_sets
+        k2_payoff_at_k3 = abs(k3 - k2) * 100.0 * px_usd_mult * ladder_sets
+        k3_tail_payoff = (0.20 * target_dist) * 100.0 * px_usd_mult * ladder_sets
         total_deployed_risk = max(1.0, actual_cake_risk + actual_cherry_cost)
         net_cherry_k3 = k1_payoff_at_k2 + k2_payoff_at_k3 - actual_cherry_cost
         net_cake_cherry_k3 = cake_profit_at_k1 + net_cherry_k3

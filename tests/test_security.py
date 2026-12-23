@@ -100,10 +100,16 @@ class TestSecurityHardening(unittest.TestCase):
 
         n_win = AlertNotifier(AlertConfig(console_enabled=False, desktop_notifications_enabled=True))
         with mock.patch.object(sys, "platform", "win32"), mock.patch("subprocess.Popen") as popen:
-            n_win.send("Title\nLine2", "Body\r\nEvil", severity="ACTION")
+            n_win.send("Title\nLine2\u2019; calc", "Body\r\nEvil", severity="ACTION")
             cmd = popen.call_args[0][0]
-            self.assertIn("-EncodedCommand", cmd)
-            self.assertNotIn("-Command", cmd)
+            env = popen.call_args.kwargs.get("env") or {}
+            # Static PowerShell script reads untrusted title/body solely from environment variables
+            self.assertIn("$env:OL_NOTIFY_TITLE", cmd[-1])
+            self.assertIn("$env:OL_NOTIFY_MSG", cmd[-1])
+            self.assertNotIn("Evil", cmd[-1])
+            self.assertNotIn("calc", cmd[-1])
+            self.assertIn("Title", env.get("OL_NOTIFY_TITLE", ""))
+            self.assertIn("Evil", env.get("OL_NOTIFY_MSG", ""))
 
     def test_csv_formula_injection_neutralized(self) -> None:
         p = Position(

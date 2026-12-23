@@ -33,6 +33,7 @@ from options_lab.core.data import (
     load_or_fetch_yahoo_bars,
     resample_bars,
 )
+from options_lab.core.metrics import compute_profit_factor
 from options_lab.strategies.jdb.backtest import (
     Component2State,
     JDBBacktester,
@@ -457,9 +458,6 @@ class JDBPortfolioBacktester:
             max_dd = max(max_dd, dd)
 
         wins = [tr for tr in trades if tr.total_pnl > 0]
-        losses = [tr for tr in trades if tr.total_pnl < 0]
-        gross_win = sum(tr.total_pnl for tr in wins)
-        gross_loss = abs(sum(tr.total_pnl for tr in losses))
         r_multiples = [tr.r_multiple for tr in trades]
 
         if len(equity_curve) >= 2:
@@ -474,13 +472,11 @@ class JDBPortfolioBacktester:
         for comp in sorted({tr.signal.component for tr in trades}):
             ct = [tr for tr in trades if tr.signal.component == comp]
             cw = [tr for tr in ct if tr.total_pnl > 0]
-            cgw = sum(tr.total_pnl for tr in cw)
-            cgl = abs(sum(tr.total_pnl for tr in ct if tr.total_pnl <= 0))
             cr = [tr.r_multiple for tr in ct]
             by_component[comp] = {
                 "trades": len(ct),
                 "win_rate_pct": round(len(cw) / len(ct) * 100.0, 1),
-                "profit_factor": round(cgw / cgl, 2) if cgl > 0 else (float("inf") if cgw > 0 else 0.0),
+                "profit_factor": compute_profit_factor([tr.total_pnl for tr in ct]),
                 "total_pnl": round(sum(tr.total_pnl for tr in ct), 2),
                 "avg_r": round(statistics.mean(cr), 2),
                 "max_r": round(max(cr), 2),
@@ -520,7 +516,7 @@ class JDBPortfolioBacktester:
             "skipped_by_category_cap": skipped_by_category_cap,
             "skipped_by_short_regime": skipped_by_short_regime,
             "win_rate_pct": round((len(wins) / len(trades) * 100.0) if trades else 0.0, 2),
-            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (float("inf") if gross_win > 0 else 0.0),
+            "profit_factor": compute_profit_factor([tr.total_pnl for tr in trades]),
             "avg_r_multiple": round(statistics.mean(r_multiples), 2) if r_multiples else 0.0,
             "max_r_win": round(max(r_multiples), 2) if r_multiples else 0.0,
             "worst_r_loss": round(min(r_multiples), 2) if r_multiples else 0.0,

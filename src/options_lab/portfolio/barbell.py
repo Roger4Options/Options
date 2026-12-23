@@ -107,7 +107,8 @@ def run_combined_barbell_backtest(
     # 1. TimeFlies sleeve backtest: ~$1,000 Buying Power position backed by $3,000 cash sleeve
     tf_cap = bcfg.timeflies_capital
     tf_bp_target = min(bcfg.timeflies_target_bp, tf_cap)
-    tf_lots = max(1, int(tf_bp_target // min(tf_profile["allocated_capital_per_lot"], tf_bp_target)))
+    denom_lot = min(tf_profile["allocated_capital_per_lot"], tf_bp_target)
+    tf_lots = max(1, int(tf_bp_target // denom_lot)) if denom_lot > 0 else 1
     # Calibrate wing widths so 1-lot structural BPR matches ~$1k BP (5-pt Put Diag + 10/15-pt BWB on RUT)
     tf_max_iv = 30.0 if tf_symbol in ("^RUT", "IWM", "QQQ") else 25.0
     tf_cfg = TimeFliesConfig(
@@ -501,7 +502,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             f"### Active TimeFlies Ticket: **`{sel['symbol']}`** (`{sel['verdict']}`, `{t['recommended_lots']}x` lot → `~${t['deployed_buying_power_usd']:,.0f}` Buying Power backed by `${cap['timeflies_sleeve_usd']:,.0f}` cash sleeve)",
             "",
             f"- **Expirations:** Front **`{t['front_expiry']}`** (`{t['front_dte']} DTE`) | Back **`{t['back_expiry']}`** (`{t['back_dte']} DTE`; use holiday-adjusted Thursday `Dec 24` if Friday is a holiday!) | **Hard Exit:** **`{t['hard_exit_date']}`** (`2 DTE`)",
-            f"- **Buying Power & Targets:** Deployed BP **`~${t['deployed_buying_power_usd']:,.0f}`** (`${t['cash_buffer_usd']:,.0f}` cash buffer held for adjustments) | Profit Target **`+${t['profit_target_usd']:,.0f}`** (`+10%` of BP / `+{t['profit_target_usd']/cap['timeflies_sleeve_usd']*100:.1f}%` of `${cap['timeflies_sleeve_usd']:,.0f}` sleeve) | Hard Stop **`-${abs(t['stop_loss_usd']):,.0f}`** (`-18%` of BP / `-{abs(t['stop_loss_usd'])/cap['total_account_usd']*100:.2f}%` of total account)",
+            f"- **Buying Power & Targets:** Deployed BP **`~${t['deployed_buying_power_usd']:,.0f}`** (`${t['cash_buffer_usd']:,.0f}` cash buffer held for adjustments) | Profit Target **`+${t['profit_target_usd']:,.0f}`** (`+10%` of BP / `+{(t['profit_target_usd']/cap['timeflies_sleeve_usd']*100) if cap['timeflies_sleeve_usd'] > 0 else 0.0:.1f}%` of `${cap['timeflies_sleeve_usd']:,.0f}` sleeve) | Hard Stop **`-${abs(t['stop_loss_usd']):,.0f}`** (`-18%` of BP / `-{(abs(t['stop_loss_usd'])/cap['total_account_usd']*100) if cap['total_account_usd'] > 0 else 0.0:.2f}%` of total account)",
             f"- **Combo A (Put Diagonal):** `{ca['legs']}` — Est Mid `~${ca['est_mid_per_share']}` **{ca['side']}**",
             f"- **Combo B (Call BWB):** `{cb['legs']}` — Est Mid `~${cb['est_mid_per_share']}` **{cb['side']}**",
             f"- **Net Entry & Greeks:** `~${t['net_debit_per_lot_usd']:+,.0f}`/lot | `Delta {g['delta']:+.1f}` · `Theta +${g['theta_per_day_usd']:.1f}/day` · `Vega +${g['vega_per_1pct_iv_usd']:.1f}/1%IV` | **2-DTE Breakevens:** `{be['downside']}` (`{be['downside_pct']}%`) to `{be['upside']}` (`+{be['upside_pct']}%`)",
@@ -660,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeflies-capital", type=float, default=3_000.0, help="Cash sleeve reserved for Simon Black TimeFlies (default: 3000)")
     parser.add_argument("--timeflies-bp", type=float, default=1_000.0, help="Target deployed Buying Power per TimeFlies position inside cash sleeve (default: 1000)")
     parser.add_argument("--jdb-risk", type=float, default=0.03, help="JDB risk per trade as fraction of JDB sleeve (default: 0.03)")
-    parser.add_argument("--jdb-instrument", choices=["options", "mes", "both", "jdb_original"], default="both", help="JDB execution instrument: options, mes, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 Ladder)")
+    parser.add_argument("--jdb-instrument", choices=["auto", "options", "mes", "emini", "both", "jdb_original"], default="both", help="JDB execution instrument: auto, options, mes, emini, both, or jdb_original (2/3 Shares Cake + 1/3 K1/K2/K3 Ladder)")
     parser.add_argument("--force-barbell", action="store_true", help="Override small-account Barbell guardrail (> $35k accounts default to pure JDB)")
     parser.add_argument("--jdb-watchlist", type=Path, default=Path("config/watchlists/jdb_50.json"))
     parser.add_argument("--positions", type=Path, default=Path("data/positions.json"), help="Optional JSON ledger of live open positions")

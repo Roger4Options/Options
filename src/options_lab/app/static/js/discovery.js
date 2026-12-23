@@ -3,6 +3,7 @@
  */
 
 import { esc, humanSetup } from "./formatters.js";
+import { createLatestGuard } from "./api.js";
 
 export function renderCustomWatchlistChips(tickers) {
   const cntEl = document.getElementById("customWlCount");
@@ -23,14 +24,24 @@ export function renderCustomWatchlistChips(tickers) {
   }).join("");
 }
 
-export function createDiscoveryModule({ api, showToast, openDialog, renderAll, chartGuard, onRenderJdbChart, onResetViz }) {
+export function createDiscoveryModule({ api, showToast, openDialog, renderAll, chartGuard, onRenderJdbChart, onResetViz, onMutation }) {
+  const inspectGuard = createLatestGuard();
+  const searchGuard = createLatestGuard();
+  let customBusy = false;
+
   async function manageCustomTicker(action, symbol, category = "Custom_Discovery", notes = "") {
+    if (customBusy) return;
+    customBusy = true;
     try {
+      if (onMutation) onMutation();
       const res = await api("/api/discovery/watchlist", "POST", { action, symbol, category, notes });
-      renderAll(res.state);
+      if (onMutation) onMutation();
+      renderAll(res.state, true);
       showToast(action === "add" ? `Added ${symbol} to custom watchlist.` : `Removed ${symbol} from custom watchlist.`, "success");
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      customBusy = false;
     }
   }
 
@@ -59,11 +70,16 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
 
   async function inspectGlobalSymbol(symbol) {
     const sym = String(symbol || "").trim().toUpperCase();
-    if (!sym) return;
+    if (!sym) {
+      showToast("Enter a ticker or company name first.", "warn");
+      return;
+    }
+    const req = inspectGuard.next();
     const host = document.getElementById("discInspectCard");
     host.innerHTML = `<div class="muted">Analyzing <b>${esc(sym)}</b> across Secular Breakout, JDB (W/M), and Connors RSI(2)+IBS...</div>`;
     try {
-      const res = await api("/api/discovery/inspect", "POST", { symbol: sym, refresh_cache: false });
+      const res = await api("/api/discovery/inspect", "POST", { symbol: sym, refresh_cache: false }, { signal: req.signal });
+      if (!inspectGuard.isCurrent(req.id)) return;
       const it = res.item;
       const enc = encodeURIComponent(it.symbol);
       const badgesHtml = (it.badges || []).map(b => `<span class="badge b-entry">${esc(humanSetup(b))}</span>`).join(" ");
@@ -73,7 +89,7 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <strong style="font-size:16px;color:#fff;">${esc(it.symbol)}</strong>
               <span class="badge b-neutral">${esc(it.exchange)}</span>
-              <span class="badge ${it.score >= 70 ? "b-entry" : "b-approach"}">Score ${it.score}/100</span>
+              <span class="badge ${it.score >= 70 ? "b-entry" : "b-approach"}">Score ${esc(it.score)}/100</span>
               ${badgesHtml}
             </div>
             <div style="display:flex;gap:6px;">
@@ -82,12 +98,14 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
             </div>
           </div>
           <div class="mono" style="font-size:12.5px;margin-bottom:6px;">
-            Price: <b>${it.close_display} ${esc(it.display_ccy)}</b> · 1Y: <b style="color:${it.ret_1y_pct >= 0 ? "var(--green)" : "var(--red)"}">${it.ret_1y_pct >= 0 ? "+" : ""}${it.ret_1y_pct}%</b> · vs 52wH: <b>${it.dist_52w_pct}%</b> · RSI(2): <b>${it.rsi2}</b> · IBS: <b>${it.ibs}</b>
+            Price: <b>${esc(it.close_display)} ${esc(it.display_ccy)}</b> · 1Y: <b style="color:${it.ret_1y_pct >= 0 ? "var(--green)" : "var(--red)"}">${it.ret_1y_pct >= 0 ? "+" : ""}${esc(it.ret_1y_pct)}%</b> · vs 52wH: <b>${esc(it.dist_52w_pct)}%</b> · RSI(2): <b>${esc(it.rsi2)}</b> · IBS: <b>${esc(it.ibs)}</b>
           </div>
           <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:6px;">${esc(it.summary)}</div>
           <div class="ticket" style="font-size:12px;">${esc(it.execution_ticket)}</div>
         </div>`;
     } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (!inspectGuard.isCurrent(req.id)) return;
       host.innerHTML = `<div style="color:var(--red);">Could not inspect ${esc(sym)}: ${esc(err.message)}</div>`;
     }
   }
@@ -95,11 +113,16 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
   function bindEvents() {
     document.getElementById("btnDiscSearch").onclick = async () => {
       const q = document.getElementById("discQuery").value.trim();
-      if (!q) return;
+      if (!q) {
+        showToast("Enter a company name or ticker to search.", "warn");
+        return;
+      }
+      const req = searchGuard.next();
       const host = document.getElementById("discSearchHits");
       host.innerHTML = `<span class="muted">Searching global exchanges...</span>`;
       try {
-        const res = await api(`/api/discovery/search?q=${encodeURIComponent(q)}`);
+        const res = await api(`/api/discovery/search?q=${encodeURIComponent(q)}`, "GET", null, { signal: req.signal });
+        if (!searchGuard.isCurrent(req.id)) return;
         const hits = res.results || [];
         if (!hits.length) {
           host.innerHTML = `<span class="muted">No global matches for "${esc(q)}". Try a Yahoo ticker symbol directly (e.g. RR.L, RHM.DE, GEV).</span>`;
@@ -112,13 +135,15 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
           </button>`;
         }).join("");
       } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (!searchGuard.isCurrent(req.id)) return;
         host.innerHTML = `<span style="color:var(--red);">${esc(err.message)}</span>`;
       }
     };
 
     document.getElementById("btnDiscInspect").onclick = () => {
       const q = document.getElementById("discQuery").value.trim();
-      if (q) inspectGlobalSymbol(q);
+      inspectGlobalSymbol(q);
     };
     document.getElementById("discQuery").addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -151,16 +176,16 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
         document.getElementById("discBody").innerHTML = opps.map(r => {
           const enc = encodeURIComponent(r.symbol);
           return `<tr>
-            <td class="mono"><b>${r.score}</b></td>
+            <td class="mono"><b>${esc(r.score)}</b></td>
             <td><strong style="color:#fff;">${esc(r.symbol)}</strong><div class="muted">${esc(r.exchange)} · ${esc(r.category)}</div></td>
             <td><span class="badge ${r.score >= 75 ? "b-entry" : "b-approach"}">${esc(humanSetup(r.primary_opportunity))}</span><div class="muted">${esc(r.summary)}</div></td>
-            <td class="mono right"><b>${r.close_display}</b> <span class="muted">${esc(r.display_ccy)}</span></td>
-            <td class="mono right"><b style="color:${r.ret_1y_pct >= 0 ? "var(--green)" : "var(--red)"}">${r.ret_1y_pct >= 0 ? "+" : ""}${r.ret_1y_pct}%</b><div class="muted">${r.dist_52w_pct}% vs 52wH</div></td>
-            <td class="mono right">${r.rsi2}</td>
+            <td class="mono right"><b>${esc(r.close_display)}</b> <span class="muted">${esc(r.display_ccy)}</span></td>
+            <td class="mono right"><b style="color:${r.ret_1y_pct >= 0 ? "var(--green)" : "var(--red)"}">${r.ret_1y_pct >= 0 ? "+" : ""}${esc(r.ret_1y_pct)}%</b><div class="muted">${esc(r.dist_52w_pct)}% vs 52wH</div></td>
+            <td class="mono right">${esc(r.rsi2)}</td>
             <td class="mono" style="font-size:11.5px;max-width:320px;">${esc(r.execution_ticket)}</td>
             <td class="right" style="white-space:nowrap;">
               <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-disc-chart" data-sym="${enc}">Chart</button>
-              <button type="button" class="success sm" data-action="manage-custom" data-op="add" data-sym="${enc}" data-cat="${encodeURIComponent(r.category)}" data-note="${encodeURIComponent(r.summary)}">+ Track</button>
+              <button type="button" class="success sm" data-action="manage-custom" data-op="add" data-sym="${enc}" data-cat="${encodeURIComponent(r.category || "")}" data-note="${encodeURIComponent(r.summary || "")}">+ Track</button>
             </td>
           </tr>`;
         }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:24px;">No opportunities matched in this scan.</td></tr>`;

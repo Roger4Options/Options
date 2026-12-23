@@ -43,6 +43,7 @@ from options_lab.core.indicators import (
     compute_rsi,
     compute_sma,
 )
+from options_lab.core.metrics import compute_profit_factor
 from options_lab.core.pricing import black_scholes_price
 
 # ---------------------------------------------------------------------------
@@ -901,9 +902,6 @@ class JDBBacktester:
             max_dd = max(max_dd, dd)
 
         wins = [tr for tr in trades if tr.total_pnl > 0]
-        losses = [tr for tr in trades if tr.total_pnl < 0]
-        gross_win = sum(tr.total_pnl for tr in wins)
-        gross_loss = abs(sum(tr.total_pnl for tr in losses))
         r_multiples = [tr.r_multiple for tr in trades]
 
         years = max(0.25, len(self.bars) / self.bars_per_year)
@@ -921,7 +919,7 @@ class JDBBacktester:
             "signals_detected": len(signals),
             "trades_executed": len(trades),
             "win_rate_pct": round((len(wins) / len(trades) * 100.0) if trades else 0.0, 2),
-            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (float("inf") if gross_win > 0 else 0.0),
+            "profit_factor": compute_profit_factor([tr.total_pnl for tr in trades]),
             "avg_r_multiple": round(statistics.mean(r_multiples), 2) if r_multiples else 0.0,
             "max_r_win": round(max(r_multiples), 2) if r_multiples else 0.0,
             "worst_r_loss": round(min(r_multiples), 2) if r_multiples else 0.0,

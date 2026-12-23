@@ -23,7 +23,16 @@ export const esc = (v) => String(v ?? "")
   .replace(/</g, "&lt;")
   .replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;")
-  .replace(/'/g, "&#39;");
+  .replace(/'/g, "&#39;")
+  .replace(/`/g, "&#96;");
+
+export const safeDecode = (v) => {
+  try {
+    return decodeURIComponent(String(v ?? ""));
+  } catch (_) {
+    return String(v ?? "");
+  }
+};
 
 export const shortTf = (tf) => ({ W: "W", M: "M", D: "D", Weekly: "W", Monthly: "M", Daily: "D" }[tf] || tf || "");
 
@@ -31,7 +40,12 @@ export const tip = (key, align = "") => {
   const text = GLOSSARY_TIPS[key];
   if (!text) return "";
   const cls = align
-    ? " " + align.split(/\s+/).filter(Boolean).map(c => (c.startsWith("tip-") ? c : `tip-${c}`)).join(" ")
+    ? " " + align
+        .split(/\s+/)
+        .map(c => c.replace(/[^a-z0-9_-]/gi, ""))
+        .filter(Boolean)
+        .map(c => (c.startsWith("tip-") ? c : `tip-${c}`))
+        .join(" ")
     : "";
   return `<span class="tip-icon${cls}" tabindex="0" data-tip="${esc(text)}" aria-label="${esc(text)}">?</span>`;
 };
@@ -68,7 +82,9 @@ export const cleanCopy = (txt) => String(txt || "")
   .replace(/\bSTAND_DOWN_NEG_VRP\b/g, "Stand Down (Negative VRP)");
 
 export const fmtUsd = (n) => {
-  const v = Number(n || 0);
+  if (n == null || n === "") return "$0";
+  const v = Number(n);
+  if (!Number.isFinite(v)) return "—";
   const absStr = Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
   return v < 0 ? `-$${absStr}` : `$${absStr}`;
 };

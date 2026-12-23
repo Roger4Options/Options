@@ -261,6 +261,32 @@ def run_ddo_backtest(
     cfg: DDOBacktestConfig,
 ) -> dict[str, Any]:
     """Run a strictly causal daily mark-to-market backtest for one DDO strategy over historical bars."""
+    if cfg.initial_capital <= 0:
+        raise ValueError("initial_capital must be > 0.")
+    if len(bars) <= 25:
+        return {
+            "strategy": cfg.strategy,
+            "symbol": cfg.symbol,
+            "period": f"{bars[0].date.isoformat()} -> {bars[-1].date.isoformat()} (0.0y)" if bars else "n/a",
+            "filters": {
+                "max_iv_cap_pct": round(cfg.max_iv_cap * 100.0, 1),
+                "require_positive_vrp": cfg.require_positive_vrp,
+                "require_above_ma200": cfg.require_above_ma200,
+            },
+            "trades": 0,
+            "win_rate_pct": 0.0,
+            "profit_factor": 0.0,
+            "total_return_pct": 0.0,
+            "cagr_pct": 0.0,
+            "max_dd_pct": 0.0,
+            "sharpe": 0.0,
+            "avg_hold_days": 0.0,
+            "avg_pnl_usd": 0.0,
+            "final_equity_usd": round(cfg.initial_capital, 2),
+            "total_costs_usd": 0.0,
+            "exit_breakdown": {},
+            "skipped": {"iv_cap": 0, "neg_vrp": 0, "below_ma200": 0, "bpr_too_large": 0},
+        }
     closes = [b.close for b in bars]
     rvol_20 = compute_realized_vol(closes, 252.0, window=20)
     surf_cfg = TimeFliesConfig(risk_free_rate=cfg.risk_free_rate)

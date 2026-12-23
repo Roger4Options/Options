@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from options_lab.app.db import SignalDB
-from options_lab.core.http import safe_http_get_json
+from options_lab.core.http import _read_capped, _SafeHTTPSRedirectHandler, safe_http_get_json
 
 logger = logging.getLogger(__name__)
 
@@ -40,14 +40,21 @@ def _get_yahoo_crumb_opener(timeout: float = 5.0) -> tuple[urllib.request.Opener
         if _YAHOO_CRUMB_STATE["opener"] is not None and _YAHOO_CRUMB_STATE["crumb"] and (now_ts - float(_YAHOO_CRUMB_STATE["ts"])) < 1800.0:
             return _YAHOO_CRUMB_STATE["opener"], str(_YAHOO_CRUMB_STATE["crumb"])
         cj = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(cj),
+            _SafeHTTPSRedirectHandler(resolve_dns=True),
+        )
         try:
-            opener.open(urllib.request.Request("https://fc.yahoo.com", headers={"User-Agent": _YAHOO_BROWSER_UA}), timeout=timeout)
+            with opener.open(
+                urllib.request.Request("https://fc.yahoo.com", headers={"User-Agent": _YAHOO_BROWSER_UA}),
+                timeout=timeout,
+            ) as _resp:
+                _resp.read(1024)
         except (urllib.error.URLError, OSError):
             logger.debug("fc.yahoo.com consent cookie probe returned non-2xx as expected")
         req_c = urllib.request.Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers={"User-Agent": _YAHOO_BROWSER_UA})
         with opener.open(req_c, timeout=timeout) as resp_c:
-            crumb = resp_c.read(256).decode("utf-8", errors="replace").strip()
+            crumb = _read_capped(resp_c, 1024).decode("utf-8", errors="replace").strip()
         if not crumb:
             raise ValueError("Empty Yahoo crumb returned")
         _YAHOO_CRUMB_STATE.update({"opener": opener, "crumb": crumb, "ts": now_ts})
@@ -161,7 +168,7 @@ def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, A
             )
             req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_BROWSER_UA})
             with opener.open(req, timeout=timeout) as resp:
-                payload = json.loads(resp.read(512_000).decode("utf-8"))
+                payload = json.loads(_read_capped(resp, 512_000).decode("utf-8"))
         except Exception:
             # Fallback to direct SSRF-hardened request
             url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc}?modules=calendarEvents"

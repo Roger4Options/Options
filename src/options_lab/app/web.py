@@ -59,6 +59,7 @@ from options_lab.app.visualizer import (
     build_signal_chart_payload,
 )
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
+from options_lab.core.paths import resolve_user_data_dir
 from options_lab.portfolio.positions import add_position, close_position, load_positions
 
 logger = logging.getLogger(__name__)
@@ -75,15 +76,28 @@ def _finite_float(val: Any, name: str, min_val: float | None = None, max_val: fl
     return f
 
 
+_VALID_POSITION_INSTRUMENTS = frozenset({
+    "option_spread",
+    "option_5leg",
+    "cme_micro_future",
+    "cme_emini_future",
+    "jdb_original",
+    "linear_shares",
+    "linear_short",
+})
+
+
 def _validate_watchlist_path(root_dir: Path, raw_watchlist: Any) -> str:
     default_rel = "config/watchlists/jdb_50.json"
     raw = str(raw_watchlist or default_rel).strip() or default_rel
     base_dir = (root_dir / "config" / "watchlists").resolve()
     cand = Path(raw)
     resolved = (cand if cand.is_absolute() else (root_dir / cand)).resolve()
-    if not resolved.is_relative_to(base_dir):
+    if not resolved.is_relative_to(base_dir) or resolved == base_dir:
         raise ValueError("Invalid watchlist path: must stay inside config/watchlists/")
-    if resolved.name != "global_all.json" and not resolved.exists():
+    if resolved.suffix.lower() not in (".json", ".txt"):
+        raise ValueError("Invalid watchlist file type: must be .json or .txt")
+    if resolved.name != "global_all.json" and not resolved.is_file():
         raise ValueError(f"Watchlist file does not exist: '{raw}'")
     return str(resolved.relative_to(root_dir.resolve())).replace("\\", "/")
 
@@ -104,12 +118,13 @@ class SignalAppController:
         cache_dir: Path | None = None,
     ) -> None:
         self.root_dir = root_dir
+        data_dir = resolve_user_data_dir(root_dir)
         self.profiles_path = root_dir / "config" / "profiles.json"
         self.alerts_cfg_path = alerts_cfg_path if alerts_cfg_path is not None else (root_dir / "config" / "alerts.json")
-        self.cache_dir = cache_dir if cache_dir is not None else (root_dir / "data" / "cache")
-        self.positions_path = positions_path or (root_dir / "data" / "positions.json")
+        self.cache_dir = cache_dir if cache_dir is not None else (data_dir / "cache")
+        self.positions_path = positions_path or (data_dir / "positions.json")
         self.custom_tickers_path = self.positions_path.parent / "custom_tickers.json"
-        self.db = SignalDB(db_path or (root_dir / "data" / "signals.db"))
+        self.db = SignalDB(db_path or (data_dir / "signals.db"))
         self.notifier = AlertNotifier(load_alert_config(self.alerts_cfg_path))
         self.poll_interval_sec = max(30, poll_interval_sec)
         self.market_hours_only = market_hours_only
@@ -410,15 +425,21 @@ class SignalAppController:
                 bp = _finite_float(body.get("buying_power_usd", payload.get("recommended_bp_usd", payload.get("deployed_bp_usd", payload.get("default_risk_usd", 500.0)))), "buying_power_usd", min_val=0.0)
             default_risk = round(bp * 0.18, 2) if (sig["sleeve"] == "timeflies" and (combo_a_bp > 0 or combo_b_bp > 0)) else payload.get("recommended_risk_usd", payload.get("risk_usd", payload.get("default_risk_usd", 500.0)))
             risk = _finite_float(body.get("risk_usd", default_risk), "risk_usd", min_val=0.0)
-            inst = str(body.get("instrument", payload.get("recommended_instrument", "option_5leg" if sig["sleeve"] == "timeflies" else "option_spread")))
+            inst = str(body.get("instrument", payload.get("recommended_instrument", "option_5leg" if sig["sleeve"] == "timeflies" else "option_spread"))).strip().lower()
+            if inst not in _VALID_POSITION_INSTRUMENTS:
+                raise ValueError(f"Unsupported instrument '{inst}'. Allowed: {sorted(_VALID_POSITION_INSTRUMENTS)}")
             notes = str(body.get("notes", sig.get("execution_summary", "")))
             if (combo_a_bp > 0 or combo_b_bp > 0) and "Combo A BP:" not in notes:
                 notes = f"{notes} | Combo A BP: ${combo_a_bp:,.0f} + Combo B BP: ${combo_b_bp:,.0f}"
             notes = notes[:240]
-            entry_px = _finite_float(body.get("entry_price", sig["last_price"] or sig["trigger_price"]), "entry_price", min_val=0.0)
-            stop_px = _finite_float(body.get("stop_price", sig["stop_price"]), "stop_price", min_val=0.0) if sig["stop_price"] else None
-            k1_px = _finite_float(body.get("k1_price", sig["k1_price"]), "k1_price", min_val=0.0) if sig["k1_price"] else None
-            target_px = _finite_float(body.get("target_price", sig["target_price"]), "target_price", min_val=0.0) if sig["target_price"] else None
+            raw_entry = body.get("entry_price") if body.get("entry_price") is not None else (sig["last_price"] or sig["trigger_price"])
+            entry_px = _finite_float(raw_entry, "entry_price", min_val=0.0)
+            raw_stop = body.get("stop_price") if body.get("stop_price") is not None else sig["stop_price"]
+            stop_px = _finite_float(raw_stop, "stop_price", min_val=0.0) if (raw_stop is not None and float(raw_stop) > 0) else None
+            raw_k1 = body.get("k1_price") if body.get("k1_price") is not None else sig["k1_price"]
+            k1_px = _finite_float(raw_k1, "k1_price", min_val=0.0) if (raw_k1 is not None and float(raw_k1) > 0) else None
+            raw_tgt = body.get("target_price") if body.get("target_price") is not None else sig["target_price"]
+            target_px = _finite_float(raw_tgt, "target_price", min_val=0.0) if (raw_tgt is not None and float(raw_tgt) > 0) else None
             exit_by = payload.get("hard_exit_date") if sig["sleeve"] == "timeflies" else None
 
             pos = add_position(

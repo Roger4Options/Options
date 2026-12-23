@@ -62,6 +62,8 @@ def run_ddo_weekly_advisor(
     include_backtest: bool = True,
 ) -> dict[str, Any]:
     """Evaluate current regime & build weekly action tickets for all 3 DDO strategies."""
+    if not bars:
+        raise ValueError(f"No historical bars available for {acfg.symbol}.")
     last_bar = bars[-1]
     as_of = last_bar.date
     spot = last_bar.close

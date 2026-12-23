@@ -153,7 +153,7 @@ def build_weekly_digest(
     cap_pct = float(exposure.get("cap_pct", 6.0))
     unrl = journal.get("total_unrealized_pnl_usd")
     unrl_str = (f"-${abs(unrl):,.0f}" if unrl < 0 else f"+${unrl:,.0f}") if unrl is not None else "n/a"
-    real_pnl = float(journal.get("total_realized_pnl_usd", 0.0))
+    real_pnl = float(journal.get("total_realized_pnl_usd") or 0.0)
     real_str = f"-${abs(real_pnl):,.0f}" if real_pnl < 0 else f"+${real_pnl:,.0f}"
 
     lines.append(
@@ -244,8 +244,8 @@ def maybe_run_scheduled_jobs(
             if res.get("sent"):
                 actions.append("sent_thursday_timeflies_digest")
 
-        # 2. Friday post-close Slow Sync + JDB Weekly Digest
-        if now_et.weekday() == 4 and hm >= (16, 15):
+        # 2. Friday post-close Slow Sync + JDB Weekly Digest (skip NYSE holidays like Good Friday / Christmas)
+        if now_et.weekday() == 4 and not is_us_market_holiday(now_et.date()) and hm >= (16, 15):
             sync_key = f"auto_friday_sync_{date_et}"
             if not ctrl.db.get_meta(sync_key):
                 ctrl.sync_now(refresh_cache=True)
@@ -255,8 +255,8 @@ def maybe_run_scheduled_jobs(
             if res.get("sent"):
                 actions.append("sent_friday_jdb_digest")
 
-        # 3. Mon-Thu post-close EOD sync when daily Connors RSI(2)+IBS sleeve is enabled
-        if now_et.weekday() in (0, 1, 2, 3) and hm >= (16, 15):
+        # 3. Mon-Thu post-close EOD sync when daily Connors RSI(2)+IBS sleeve is enabled (skip NYSE holidays)
+        if now_et.weekday() in (0, 1, 2, 3) and not is_us_market_holiday(now_et.date()) and hm >= (16, 15):
             try:
                 cap_meta = json.loads(ctrl.db.get_meta("capital_summary_json") or "{}")
             except (ValueError, TypeError):
@@ -304,17 +304,28 @@ def build_windows_scheduler_spec(
     if not _SAFE_PROFILE_RE.match(profile):
         raise ValueError(f"Unsafe profile name for scheduler generation: '{profile}'")
     root_abs = str(repo_root.resolve())
-    run_py = str((repo_root / "run.py").resolve())
-    py = python_exe
+    py = str(python_exe)
+    _UNSAFE_CMD_CHARS = set('&|<>%"\r\n')
+    if any(ch in _UNSAFE_CMD_CHARS for ch in root_abs) or any(ch in _UNSAFE_CMD_CHARS for ch in py):
+        raise ValueError("Scheduler path or python executable contains unsafe shell metacharacters.")
+    run_py_path = (repo_root / "run.py").resolve()
+    use_run_py = run_py_path.is_file()
+    run_py = str(run_py_path)
 
     def _win_tr(subcmd: str) -> str:
         # S6 + M10 fix: escape inner double-quotes as \" inside single-quoted PowerShell /TR string
         # so PowerShell 5.1 preserves paths containing spaces (e.g. C:\My Repo) when calling schtasks.exe!
-        inner = f'cmd /c cd /d \\"{root_abs}\\" && \\"{py}\\" \\"{run_py}\\" {subcmd}'
+        # Falls back to `-m options_lab` when run.py is absent (wheel install).
+        entry = f'\\"{run_py}\\"' if use_run_py else "-m options_lab"
+        inner = f'cmd /c cd /d \\"{root_abs}\\" && \\"{py}\\" {entry} {subcmd}'
+        if len(inner) > 260 and use_run_py:
+            # Keep /TR within Windows schtasks 261-character limit by using relative run.py after cd /d
+            inner = f'cmd /c cd /d \\"{root_abs}\\" && \\"{py}\\" run.py {subcmd}'
         return "'" + inner.replace("'", "''") + "'"
 
     def _unix_cmd(subcmd: str) -> str:
-        return f"cd {shlex.quote(root_abs)} && {shlex.quote(py)} {shlex.quote(run_py)} {subcmd}"
+        entry = shlex.quote(run_py) if use_run_py else "-m options_lab"
+        return f"cd {shlex.quote(root_abs)} && {shlex.quote(py)} {entry} {subcmd}"
 
     tasks = [
         {

@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12"]
+        python-version: ["3.12", "3.13"]
 
     steps:
       - name: Checkout repository
@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           node --check src/options_lab/app/static/app.js
           for f in src/options_lab/app/static/js/*.js; do node --check "$f"; done
-          node --test tests/js/formatters.test.mjs
+          for t in tests/js/*.test.mjs; do node --test "$t"; done
 
       - name: Run full zero-dependency unit, integration & E2E test suite
         run: python run.py test
@@ -70,3 +70,19 @@ jobs:
           python -c "import pathlib, tarfile, zipfile; dist = pathlib.Path('dist'); bad = [n for p in dist.glob('*.whl') for n in zipfile.ZipFile(p).namelist() if n.endswith(('alerts.json', 'social.json', 'positions.json'))] + [n for p in dist.glob('*.tar.gz') for n in tarfile.open(p).getnames() if n.endswith(('alerts.json', 'social.json', 'positions.json'))]; assert not bad, f'Leaked secret/local files in dist: {bad}'; print('Packaging secret-leak check passed')"
           poetry run options-lab --help
           poetry run options-lab profiles
+
+      - name: Smoke-test built wheel install outside repository root
+        run: |
+          set -euo pipefail
+          WHL=$(python -c "import pathlib; print(sorted(pathlib.Path('dist').glob('*.whl'))[-1].resolve())")
+          TMP_VENV=$(python -c "import tempfile; print(tempfile.mkdtemp(prefix='ol_wheel_test_'))")
+          python -m venv "$TMP_VENV/venv"
+          if [ -f "$TMP_VENV/venv/Scripts/python.exe" ]; then
+            VPY="$TMP_VENV/venv/Scripts/python.exe"
+            VOL="$TMP_VENV/venv/Scripts/options-lab.exe"
+          else
+            VPY="$TMP_VENV/venv/bin/python"
+            VOL="$TMP_VENV/venv/bin/options-lab"
+          fi
+          "$VPY" -m pip install --no-deps "$WHL"
+          (cd "$TMP_VENV" && "$VOL" --help && "$VOL" profiles)

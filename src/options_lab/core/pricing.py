@@ -39,6 +39,10 @@ def bs_price_and_greeks(
     Return (price, delta, gamma, theta_per_calendar_day, vega_per_1pct_iv) per 1 underlying unit.
     Preserves European Black-Scholes put-call parity (C - P = S - K*e^(-rT)).
     """
+    if option_type not in ("call", "put"):
+        raise ValueError(f"Invalid option_type '{option_type}'; expected 'call' or 'put'.")
+    if not all(math.isfinite(x) for x in (spot, strike, t_years, rate, vol)):
+        return 0.0, 0.0, 0.0, 0.0, 0.0
     intrinsic = max(0.0, spot - strike) if option_type == "call" else max(0.0, strike - spot)
     if t_years <= 1e-6 or vol <= 1e-6 or spot <= 0.0 or strike <= 0.0:
         delta = (1.0 if spot > strike else 0.0) if option_type == "call" else (-1.0 if spot < strike else 0.0)
@@ -73,6 +77,8 @@ def round_to_step(value: float, step: float) -> float:
 
 def round_exchange_strike(price: float) -> float:
     """Round strike to realistic exchange strike increments for equity/ETF options."""
+    if not math.isfinite(price) or price <= 0.0:
+        return 0.5
     if price >= 300.0:
         step = 5.0
     elif price >= 100.0:
@@ -81,4 +87,4 @@ def round_exchange_strike(price: float) -> float:
         step = 1.0
     else:
         step = 0.5
-    return round(round(price / step) * step, 2)
+    return max(step, round(round(price / step) * step, 2))

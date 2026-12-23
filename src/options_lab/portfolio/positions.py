@@ -6,11 +6,31 @@ import collections
 import dataclasses
 import datetime as dt
 import json
+import logging
+import math
 from pathlib import Path
 from typing import Any, Literal
 
 from options_lab.core.storage import atomic_write_json
 from options_lab.core.storage import file_lock as _positions_file_lock
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_sleeve(sleeve: str) -> Literal["timeflies", "jdb", "mean_reversion"]:
+    s = str(sleeve or "").strip().lower()
+    if s == "mr":
+        return "mean_reversion"
+    if s in ("timeflies", "jdb", "mean_reversion"):
+        return s  # type: ignore[return-value]
+    raise ValueError(f"Invalid sleeve '{sleeve}'.")
+
+
+def _require_finite(val: float, name: str) -> float:
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    return f
 
 
 @dataclasses.dataclass
@@ -37,36 +57,49 @@ class Position:
 
 
 def load_positions(path: Path | None) -> list[Position]:
-    """Load positions from JSON; returns an empty list if file does not exist yet."""
+    """Load positions from JSON; recovers gracefully (logging a warning) if corrupt or missing."""
     if path is None or not path.exists():
         return []
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("Failed to parse positions file %s (%s); returning empty ledger.", path, exc)
+        return []
     items = raw.get("positions", raw) if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        logger.warning("Unexpected positions schema in %s; returning empty ledger.", path)
+        return []
     out: list[Position] = []
     for row in items:
-        out.append(
-            Position(
-                id=str(row["id"]),
-                sleeve=row["sleeve"],
-                status=row.get("status", "open"),
-                symbol=str(row["symbol"]).upper(),
-                category=str(row.get("category", "Uncategorized")),
-                instrument=str(row.get("instrument", "option_spread")),
-                direction=row.get("direction", "neutral"),
-                qty=int(row.get("qty", 1)),
-                entry_date=str(row.get("entry_date", dt.date.today().isoformat())),
-                buying_power_usd=float(row.get("buying_power_usd", 0.0)),
-                risk_usd=float(row.get("risk_usd", 0.0)),
-                notes=str(row.get("notes", "")),
-                entry_price=float(row["entry_price"]) if row.get("entry_price") is not None else None,
-                stop_price=float(row["stop_price"]) if row.get("stop_price") is not None else None,
-                k1_price=float(row["k1_price"]) if row.get("k1_price") is not None else None,
-                target_price=float(row["target_price"]) if row.get("target_price") is not None else None,
-                exit_by_date=row.get("exit_by_date"),
-                exit_date=row.get("exit_date"),
-                realized_pnl_usd=float(row["realized_pnl_usd"]) if row.get("realized_pnl_usd") is not None else None,
+        if not isinstance(row, dict) or "id" not in row or "symbol" not in row:
+            continue
+        try:
+            sleeve_norm = _normalize_sleeve(str(row.get("sleeve", "jdb")))
+            out.append(
+                Position(
+                    id=str(row["id"]),
+                    sleeve=sleeve_norm,
+                    status=row.get("status", "open"),
+                    symbol=str(row["symbol"]).upper(),
+                    category=str(row.get("category", "Uncategorized")),
+                    instrument=str(row.get("instrument", "option_spread")),
+                    direction=row.get("direction", "neutral"),
+                    qty=int(row.get("qty", 1)),
+                    entry_date=str(row.get("entry_date", dt.date.today().isoformat())),
+                    buying_power_usd=float(row.get("buying_power_usd", 0.0)),
+                    risk_usd=float(row.get("risk_usd", 0.0)),
+                    notes=str(row.get("notes", "")),
+                    entry_price=float(row["entry_price"]) if row.get("entry_price") is not None else None,
+                    stop_price=float(row["stop_price"]) if row.get("stop_price") is not None else None,
+                    k1_price=float(row["k1_price"]) if row.get("k1_price") is not None else None,
+                    target_price=float(row["target_price"]) if row.get("target_price") is not None else None,
+                    exit_by_date=row.get("exit_by_date"),
+                    exit_date=row.get("exit_date"),
+                    realized_pnl_usd=float(row["realized_pnl_usd"]) if row.get("realized_pnl_usd") is not None else None,
+                )
             )
-        )
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.warning("Skipping malformed position row in %s: %s", path, exc)
     return out
 
 
@@ -96,8 +129,7 @@ def add_position(
     target_price: float | None = None,
     exit_by_date: str | None = None,
 ) -> Position:
-    if sleeve not in ("timeflies", "jdb", "mean_reversion", "mr"):
-        raise ValueError(f"Invalid sleeve '{sleeve}'.")
+    norm_sleeve = _normalize_sleeve(sleeve)
     if direction not in ("long", "short", "neutral"):
         raise ValueError(f"Invalid direction '{direction}'.")
     sym_clean = str(symbol or "").strip().upper()
@@ -105,13 +137,19 @@ def add_position(
         raise ValueError("Position symbol cannot be empty.")
     if int(qty) <= 0:
         raise ValueError(f"Position qty must be > 0, got {qty}.")
-    if float(buying_power_usd) < 0 or float(risk_usd) < 0:
+    bp_f = _require_finite(buying_power_usd, "buying_power_usd")
+    risk_f = _require_finite(risk_usd, "risk_usd")
+    if bp_f < 0 or risk_f < 0:
         raise ValueError("Position buying_power_usd and risk_usd must be non-negative.")
+    ep_f = _require_finite(entry_price, "entry_price") if entry_price is not None else None
+    sp_f = _require_finite(stop_price, "stop_price") if stop_price is not None else None
+    k1_f = _require_finite(k1_price, "k1_price") if k1_price is not None else None
+    tp_f = _require_finite(target_price, "target_price") if target_price is not None else None
     with _positions_file_lock(path):
         positions = load_positions(path)
         edate = entry_date or dt.date.today().isoformat()
-        prefix = "TF" if sleeve == "timeflies" else ("MR" if sleeve == "mean_reversion" else "JDB")
-        sym_u = symbol.upper()
+        prefix = "TF" if norm_sleeve == "timeflies" else ("MR" if norm_sleeve == "mean_reversion" else "JDB")
+        sym_u = sym_clean
         existing_ids = {p.id for p in positions}
         base_id = f"{prefix}-{edate}-{sym_u}"
         pid = base_id
@@ -121,7 +159,7 @@ def add_position(
             suffix += 1
         pos = Position(
             id=pid,
-            sleeve=sleeve,
+            sleeve=norm_sleeve,
             status="open",
             symbol=sym_u,
             category=category,
@@ -129,13 +167,13 @@ def add_position(
             direction=direction,
             qty=qty,
             entry_date=edate,
-            buying_power_usd=round(buying_power_usd, 2),
-            risk_usd=round(risk_usd, 2),
+            buying_power_usd=round(bp_f, 2),
+            risk_usd=round(risk_f, 2),
             notes=notes,
-            entry_price=round(entry_price, 2) if entry_price is not None else None,
-            stop_price=round(stop_price, 2) if stop_price is not None else None,
-            k1_price=round(k1_price, 2) if k1_price is not None else None,
-            target_price=round(target_price, 2) if target_price is not None else None,
+            entry_price=round(ep_f, 2) if ep_f is not None else None,
+            stop_price=round(sp_f, 2) if sp_f is not None else None,
+            k1_price=round(k1_f, 2) if k1_f is not None else None,
+            target_price=round(tp_f, 2) if tp_f is not None else None,
             exit_by_date=exit_by_date,
         )
         positions.append(pos)
@@ -149,6 +187,7 @@ def close_position(
     realized_pnl_usd: float,
     exit_date: str | None = None,
 ) -> Position:
+    pnl_f = _require_finite(realized_pnl_usd, "realized_pnl_usd")
     with _positions_file_lock(path):
         positions = load_positions(path)
         for p in positions:
@@ -161,7 +200,7 @@ def close_position(
                     )
                 p.status = "closed"
                 p.exit_date = exit_date or dt.date.today().isoformat()
-                p.realized_pnl_usd = round(realized_pnl_usd, 2)
+                p.realized_pnl_usd = round(pnl_f, 2)
                 save_positions(path, positions)
                 return p
         raise KeyError(f"Position id not found: {position_id}")

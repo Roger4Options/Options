@@ -224,7 +224,7 @@ def _build_execution_proposals(
     """Build vertical spread, CME futures, and Original JDB Cake+Cherry proposals for one setup."""
     risk_usd = acfg.account_size * acfg.risk_per_trade
     return {
-        "option_spread": build_vertical_spread_proposal(direction, ref_entry, target, rvol, risk_usd, acfg),
+        "option_spread": build_vertical_spread_proposal(direction, ref_entry, target, rvol, risk_usd, acfg, symbol=sym),
         "futures_proposal": build_futures_proposal(
             sym, direction, ref_entry, stop, target, acfg.account_size, risk_usd, acfg
         ),

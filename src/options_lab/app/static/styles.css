@@ -9,8 +9,8 @@
       --border-strong: #343842;
       --text: #f3f4f6;
       --text-secondary: #d1d5db;
-      --muted: #8b909a;
-      --dim: #636873;
+      --muted: #9398a3;
+      --dim: #858b96;
 
       --accent-bone: #f3f4f6;
       --accent-brass: #d97706;
@@ -1247,6 +1247,10 @@
       align-items: center;
       gap: 8px;
       height: 34px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       padding: 0 12px;
       border-radius: 999px;
       background: var(--panel);
@@ -1304,6 +1308,8 @@
     }
     .seg-control {
       display: inline-flex;
+      flex-wrap: wrap;
+      max-width: 100%;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 9px;

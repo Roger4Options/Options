@@ -2,20 +2,44 @@
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 from options_lab.core.http import safe_http_post_json, validate_public_https_url
+
+logger = logging.getLogger(__name__)
+_TELEGRAM_TOKEN_RE = re.compile(r"^[0-9]{4,20}:[A-Za-z0-9_-]{16,128}$")
+
+
+def _spawn_reaped(cmd: list[str], *, env: dict[str, str] | None = None) -> bool:
+    """Spawn a non-blocking subprocess and reap it in a daemon thread to avoid zombies."""
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+    except OSError:
+        return False
+
+    def _wait() -> None:
+        try:
+            proc.wait(timeout=15)
+        except Exception:
+            pass
+
+    threading.Thread(target=_wait, daemon=True).start()
+    return True
 
 
 def _sanitize_notification_text(text: str, max_len: int) -> str:
@@ -46,6 +70,9 @@ def load_alert_config(path: Path | None = None) -> AlertConfig:
     if path is not None and path.exists():
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                logger.warning("Ignoring non-object alert config in %s", path)
+                raw = {}
             cfg.console_enabled = bool(raw.get("console_enabled", True))
             cfg.windows_toast_enabled = bool(raw.get("windows_toast_enabled", False))
             cfg.desktop_notifications_enabled = bool(
@@ -54,8 +81,8 @@ def load_alert_config(path: Path | None = None) -> AlertConfig:
             cfg.telegram_bot_token = str(raw.get("telegram_bot_token", "") or "")
             cfg.telegram_chat_id = str(raw.get("telegram_chat_id", "") or "")
             cfg.discord_webhook_url = str(raw.get("discord_webhook_url", "") or "")
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            logger.warning("Failed to load alert config %s: %s", path, exc)
 
     # Environment variables always override JSON config if set
     cfg.telegram_bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", cfg.telegram_bot_token)
@@ -90,7 +117,11 @@ class AlertNotifier:
         return results
 
     def _send_telegram(self, title: str, message: str) -> bool:
-        url = f"https://api.telegram.org/bot{self.cfg.telegram_bot_token}/sendMessage"
+        token = str(self.cfg.telegram_bot_token or "").strip()
+        if not _TELEGRAM_TOKEN_RE.match(token):
+            logger.warning("Invalid Telegram bot token format; skipping send.")
+            return False
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
         try:
             safe_http_post_json(url, {"chat_id": self.cfg.telegram_chat_id, "text": f"{title}\n{message}"}, timeout=8.0)
             return True
@@ -125,47 +156,33 @@ class AlertNotifier:
         safe_title = _sanitize_notification_text(title, 64).replace("\\", "\\\\").replace('"', '\\"')
         safe_msg = _sanitize_notification_text(message, 200).replace("\\", "\\\\").replace('"', '\\"')
         script = f'display notification "{safe_msg}" with title "{safe_title}"'
-        try:
-            subprocess.Popen(
-                ["osascript", "-e", script],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
-        except OSError:
-            return False
+        return _spawn_reaped(["osascript", "-e", script])
 
     def _send_linux_notification(self, title: str, message: str) -> bool:
         if not shutil.which("notify-send"):
             return False
-        try:
-            subprocess.Popen(
-                ["notify-send", "--", _sanitize_notification_text(title, 64), _sanitize_notification_text(message, 200)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
-        except OSError:
-            return False
+        return _spawn_reaped(
+            ["notify-send", "--", _sanitize_notification_text(title, 64), _sanitize_notification_text(message, 200)]
+        )
 
     def _send_windows_balloon(self, title: str, message: str) -> bool:
-        safe_title = _sanitize_notification_text(title, 64).replace("'", "''")
-        safe_msg = _sanitize_notification_text(message, 200).replace("'", "''")
+        # Pass text strictly via environment variables (zero string interpolation in PS code —
+        # completely immune to ASCII and Unicode smart-quote tokenizer injection in PowerShell 5.1).
+        safe_title = _sanitize_notification_text(title, 64)
+        safe_msg = _sanitize_notification_text(message, 200)
         ps = (
             "Add-Type -AssemblyName System.Windows.Forms; "
             "$n = New-Object System.Windows.Forms.NotifyIcon; "
             "$n.Icon = [System.Drawing.SystemIcons]::Information; "
             "$n.Visible = $true; "
-            f"$n.ShowBalloonTip(6000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info); "
+            "$n.ShowBalloonTip(6000, $env:OL_NOTIFY_TITLE, $env:OL_NOTIFY_MSG, "
+            "[System.Windows.Forms.ToolTipIcon]::Info); "
             "Start-Sleep -Seconds 2; $n.Dispose()"
         )
-        encoded_ps = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
-        try:
-            subprocess.Popen(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded_ps],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return True
-        except OSError:
-            return False
+        env = dict(os.environ)
+        env["OL_NOTIFY_TITLE"] = safe_title
+        env["OL_NOTIFY_MSG"] = safe_msg
+        return _spawn_reaped(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+            env=env,
+        )

@@ -14,29 +14,33 @@ export function renderCardMiniViz(s) {
   const simEst = sim.is_estimate ? " <span class='muted'>(Est.)</span>" : "";
   const simHeader = `
     <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
-      <div><span class="muted">Sim PnL (Entry <b class="num" style="color:var(--text);">${s.trigger_price}</b> &rarr; Live <b class="num" style="color:${simCol};">${s.last_price}</b>):</span> <b class="num" style="color:${simCol};">${sim.label || "—"}</b>${simEst}</div>
+      <div><span class="muted">Sim PnL (Entry <b class="num" style="color:var(--text);">${esc(s.trigger_price)}</b> &rarr; Live <b class="num" style="color:${simCol};">${esc(s.last_price)}</b>):</span> <b class="num" style="color:${simCol};">${esc(sim.label || "—")}</b>${simEst}</div>
       <span class="muted" style="font-size:10.5px;color:var(--text-secondary);">Expand chart &nearr;</span>
     </div>`;
 
   let svg = "";
   const W = 380, H = 58, L = 14, R = 366, span = R - L;
   if (viz.kind === "timeflies_tent") {
-    const xLo = L + (viz.lo_be_pos_pct / 100) * span;
-    const xHi = L + (viz.hi_be_pos_pct / 100) * span;
+    const loPct = Number.isFinite(Number(viz.lo_be_pos_pct)) ? Number(viz.lo_be_pos_pct) : 18;
+    const hiPct = Number.isFinite(Number(viz.hi_be_pos_pct)) ? Number(viz.hi_be_pos_pct) : 82;
+    const spPct = Number.isFinite(Number(viz.spot_pos_pct)) ? Number(viz.spot_pos_pct) : 50;
+    const xLo = L + (loPct / 100) * span;
+    const xHi = L + (hiPct / 100) * span;
     const xMid = (xLo + xHi) / 2;
-    const xSpot = L + (viz.spot_pos_pct / 100) * span;
+    const xSpot = L + (spPct / 100) * span;
     const yZero = 36, yPeak = 12, yLoss = 50;
+    const tpPct = mr.return_on_bp_pct != null ? mr.return_on_bp_pct : 10;
     svg = `
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" aria-hidden="true">
         <line x1="${L}" y1="${yZero}" x2="${R}" y2="${yZero}" stroke="#343842" stroke-dasharray="3,3" stroke-width="1"/>
         <polygon points="${xLo},${yZero} ${xMid},${yPeak} ${xHi},${yZero}" fill="rgba(34,197,94,0.16)" stroke="#22c55e" stroke-width="1.6"/>
         <line x1="${L}" y1="${yLoss}" x2="${xLo}" y2="${yZero}" stroke="#ef4444" stroke-width="1.5"/>
         <line x1="${xHi}" y1="${yZero}" x2="${R}" y2="${yLoss}" stroke="#ef4444" stroke-width="1.5"/>
         <line x1="${xSpot}" y1="8" x2="${xSpot}" y2="52" stroke="${viz.inside_tent ? "#f3f4f6" : "#ef4444"}" stroke-width="1.5" stroke-dasharray="2,2"/>
         <circle cx="${xSpot}" cy="${viz.inside_tent ? 22 : 44}" r="4" fill="${viz.inside_tent ? "#f3f4f6" : "#ef4444"}" stroke="#101114" stroke-width="1.5"/>
-        <text x="${xLo}" y="55" fill="#8b909a" font-size="9" text-anchor="middle">BE ${s.stop_price}</text>
-        <text x="${xMid}" y="9" fill="#22c55e" font-size="9" text-anchor="middle">+${mr.return_on_bp_pct || 10}% TP</text>
-        <text x="${xHi}" y="55" fill="#8b909a" font-size="9" text-anchor="middle">BE ${s.target_price}</text>
+        <text x="${xLo}" y="55" fill="#8b909a" font-size="9" text-anchor="middle">BE ${esc(s.stop_price)}</text>
+        <text x="${xMid}" y="9" fill="#22c55e" font-size="9" text-anchor="middle">+${esc(tpPct)}% TP</text>
+        <text x="${xHi}" y="55" fill="#8b909a" font-size="9" text-anchor="middle">BE ${esc(s.target_price)}</text>
       </svg>`;
   } else if (viz.kind === "jdb_payoff_track") {
     const xStop = L;
@@ -54,17 +58,17 @@ export function renderCardMiniViz(s) {
     const showK1Text = xK1 != null && (xK1 - entryTextX) > 68 && (R - xK1) > 40;
     const showLiveBottom = xLive > 125 && xLive < 245;
     svg = `
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" aria-hidden="true">
         <rect x="${xStop}" y="${yBar}" width="${Math.max(2, xEntry - xStop)}" height="${bh}" rx="3" fill="rgba(239,68,68,0.20)" stroke="rgba(239,68,68,0.42)" stroke-width="1"/>
         <rect x="${xEntry}" y="${yBar}" width="${Math.max(2, xTarget - xEntry)}" height="${bh}" rx="3" fill="rgba(34,197,94,0.15)" stroke="rgba(34,197,94,0.38)" stroke-width="1"/>
         <rect x="${fillX}" y="${yBar}" width="${fillW}" height="${bh}" rx="2" fill="${fillCol}"/>
         ${xK1 ? `<line x1="${xK1}" y1="${yBar - 4}" x2="${xK1}" y2="${yBar + bh + 4}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2,2"/>${showK1Text ? `<text x="${xK1}" y="12" fill="#f59e0b" font-size="8.5" text-anchor="middle">K1</text>` : ""}` : ""}
         <line x1="${xEntry}" y1="${yBar - 5}" x2="${xEntry}" y2="${yBar + bh + 5}" stroke="#e5e7eb" stroke-width="1.6"/>
         <circle cx="${xLive}" cy="${yBar + bh / 2}" r="4.5" fill="${dotCol}" stroke="#101114" stroke-width="1.5"/>
-        <text x="${xStop}" y="52" fill="#f87171" font-size="9" text-anchor="start">SL ${s.stop_price} (-1R)</text>
-        <text x="${entryTextX}" y="12" fill="#d1d5db" font-size="9" text-anchor="${entryAnchor}">Entry ${s.trigger_price}</text>
-        ${showLiveBottom ? `<text x="${xLive}" y="52" fill="${dotCol}" font-size="9" text-anchor="middle">Live ${s.last_price}</text>` : ""}
-        <text x="${xTarget}" y="52" fill="#4ade80" font-size="9" text-anchor="end">Tgt ${s.target_price} (+${mr.return_on_bp_pct || 0}%)</text>
+        <text x="${xStop}" y="52" fill="#f87171" font-size="9" text-anchor="start">SL ${esc(s.stop_price)} (-1R)</text>
+        <text x="${entryTextX}" y="12" fill="#d1d5db" font-size="9" text-anchor="${entryAnchor}">Entry ${esc(s.trigger_price)}</text>
+        ${showLiveBottom ? `<text x="${xLive}" y="52" fill="${dotCol}" font-size="9" text-anchor="middle">Live ${esc(s.last_price)}</text>` : ""}
+        <text x="${xTarget}" y="52" fill="#4ade80" font-size="9" text-anchor="end">Tgt ${esc(s.target_price)} (+${esc(mr.return_on_bp_pct ?? 0)}%)</text>
       </svg>`;
   }
   return `
@@ -81,22 +85,28 @@ export function renderJournalCurve(curve) {
     return;
   }
   const W = 580, H = 240, padL = 66, padR = 18, padT = 18, padB = 28;
-  const eqs = curve.map(p => p.equity);
-  const yMin = Math.min(...eqs) * 0.995, yMax = Math.max(...eqs) * 1.005;
+  const eqs = curve.map(p => Number(p.equity)).filter(Number.isFinite);
+  if (eqs.length < 2) {
+    host.innerHTML = `<div class="muted" style="padding:56px 20px;text-align:center;">Not enough valid equity points to plot.</div>`;
+    return;
+  }
+  const rawMin = Math.min(...eqs), rawMax = Math.max(...eqs);
+  const pad = Math.max(10, Math.abs(rawMax - rawMin) * 0.08, Math.abs(rawMax) * 0.005);
+  const yMin = rawMin - pad, yMax = rawMax + pad;
   const xOf = (i) => padL + (i / Math.max(1, curve.length - 1)) * (W - padL - padR);
-  const yOf = (v) => padT + ((yMax - v) / Math.max(1, yMax - yMin)) * (H - padT - padB);
-  const pts = curve.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.equity).toFixed(1)}`).join(" ");
+  const yOf = (v) => padT + ((yMax - v) / Math.max(1e-6, yMax - yMin)) * (H - padT - padB);
+  const pts = curve.map((p, i) => `${xOf(i).toFixed(1)},${yOf(Number(p.equity) || 0).toFixed(1)}`).join(" ");
   const up = eqs[eqs.length - 1] >= eqs[0];
   const col = up ? "#22c55e" : "#ef4444";
   const fillCol = up ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)";
   const baseY = H - padB;
   const areaPts = `${xOf(0).toFixed(1)},${baseY} ${pts} ${xOf(curve.length - 1).toFixed(1)},${baseY}`;
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Realized portfolio equity curve">`;
   for (let k = 0; k <= 4; k++) {
     const v = yMin + (yMax - yMin) * (k / 4), y = yOf(v);
     svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#23262d" stroke-width="1"/>`;
-    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10" font-family="monospace">$${Math.round(v).toLocaleString()}</text>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10" font-family="monospace">${esc(fmtUsd(Math.round(v)))}</text>`;
   }
   svg += `<polygon points="${areaPts}" fill="${fillCol}"/>`;
   svg += `<polyline fill="none" stroke="${col}" stroke-width="2.2" points="${pts}"/>`;
@@ -109,7 +119,7 @@ export function renderJournalCurve(curve) {
 
 export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {}) {
   if (onContext) onContext(c);
-  const lv = c.levels, mt = c.metrics, bars = c.bars || [];
+  const lv = c.levels || {}, mt = c.metrics || {}, bars = c.bars || [];
   const ov = c.overlays || { show_fib: false, show_bb: true, show_ema20: true, show_ema50: true, show_sma200: true, show_sma5: false, oscillator: null };
   const fib = c.fib || null;
   const isMr = c.sleeve === "mean_reversion";
@@ -129,44 +139,44 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     if (onApplyPreset) onApplyPreset(suggs.findIndex(x => x.fits_1r) >= 0 ? suggs.findIndex(x => x.fits_1r) : 0);
   }
 
-  document.getElementById("vizTitle").textContent = `${c.symbol} (${humanTf(c.timeframe)}) — ${humanSetup(c.setup_type)} (${c.direction.toUpperCase()}) · ${humanState(c.state)}`;
+  document.getElementById("vizTitle").textContent = `${c.symbol || ""} (${humanTf(c.timeframe)}) — ${humanSetup(c.setup_type)} (${String(c.direction || "").toUpperCase()}) · ${humanState(c.state)}`;
   document.getElementById("vizSubtitle").textContent = cleanCopy(String(c.wait_note || "").replace(/\boption_spread\b/g, "EU Option Spread").replace(/\bcme_micro_future\b/g, "CME Micro").replace(/\bcme_emini_future\b/g, "CME E-Mini").replace(/\boption_5leg\b/g, "TimeFlies 5-Leg"));
   document.getElementById("vizTicket").textContent = cleanCopy(c.execution_summary || "");
 
-  const fmtPx = (v) => (v != null && Number(v) > 0) ? String(v) : "—";
-  const fmtStop = (v, pct) => (v != null && Number(v) > 0) ? `${v}${pct ? ` (${pct}%)` : ""}` : "—";
+  const fmtPx = (v) => (v != null && Number(v) > 0) ? esc(v) : "—";
+  const fmtStop = (v, pct) => (v != null && Number(v) > 0) ? `${esc(v)}${pct ? ` (${esc(pct)}%)` : ""}` : "—";
   const fmtRrPair = (lr, tr) => {
-    const a = (lr != null && Number(lr) > 0) ? `${lr}x` : "—";
-    const b = (tr != null && Number(tr) > 0) ? `${tr}x` : "—";
+    const a = (lr != null && Number(lr) > 0) ? `${esc(lr)}x` : "—";
+    const b = (tr != null && Number(tr) > 0) ? `${esc(tr)}x` : "—";
     return (a === "—" && b === "—") ? "Defined-Risk Spread" : `${a} / ${b}`;
   };
 
   if (isMr) {
     document.getElementById("vizMetrics").innerHTML = `
-      <div class="viz-stat"><span>Live / Micro</span><b class="mono">${lv.live} (${mrm.micro || "Micro"})</b></div>
-      <div class="viz-stat"><span>RSI(2) (&lt;10 Entry)</span><b class="mono" style="color:${Number(mrm.rsi2) < 10 ? "var(--green)" : "var(--amber)"}">${mrm.rsi2 ?? "—"}</b></div>
-      <div class="viz-stat"><span>IBS (&lt;0.25 Entry)</span><b class="mono" style="color:${Number(mrm.ibs) < 0.25 ? "var(--green)" : "var(--amber)"}">${mrm.ibs ?? "—"}</b></div>
-      <div class="viz-stat"><span>SMA200 Regime</span><b class="mono" style="color:${mrm.above_trend ? "var(--green)" : "var(--red)"}">${mrm.above_trend ? "ABOVE" : "BELOW"} (${mrm.trend_ma ?? "—"})</b></div>
-      <div class="viz-stat"><span>SMA5 / Prev High Exit</span><b class="mono" style="color:var(--green)">${mrm.sma5 ?? "—"} / ${mrm.prev_high ?? "—"}</b></div>
+      <div class="viz-stat"><span>Live / Micro</span><b class="mono">${esc(lv.live)} (${esc(mrm.micro || "Micro")})</b></div>
+      <div class="viz-stat"><span>RSI(2) (&lt;10 Entry)</span><b class="mono" style="color:${Number(mrm.rsi2) < 10 ? "var(--green)" : "var(--amber)"}">${esc(mrm.rsi2 ?? "—")}</b></div>
+      <div class="viz-stat"><span>IBS (&lt;0.25 Entry)</span><b class="mono" style="color:${Number(mrm.ibs) < 0.25 ? "var(--green)" : "var(--amber)"}">${esc(mrm.ibs ?? "—")}</b></div>
+      <div class="viz-stat"><span>SMA200 Regime</span><b class="mono" style="color:${mrm.above_trend ? "var(--green)" : "var(--red)"}">${mrm.above_trend ? "ABOVE" : "BELOW"} (${esc(mrm.trend_ma ?? "—")})</b></div>
+      <div class="viz-stat"><span>SMA5 / Prev High Exit</span><b class="mono" style="color:var(--green)">${esc(mrm.sma5 ?? "—")} / ${esc(mrm.prev_high ?? "—")}</b></div>
       <div class="viz-stat"><span>Hard Stop (-3&times;ATR)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
     `;
   } else if (fib) {
     document.getElementById("vizMetrics").innerHTML = `
-      <div class="viz-stat"><span>Live Price</span><b class="mono">${lv.live}</b></div>
-      <div class="viz-stat"><span>Golden Pocket (50–61.8%)</span><b class="mono" style="color:var(--amber)">${fib.golden_pocket_low} – ${fib.golden_pocket_high}</b></div>
+      <div class="viz-stat"><span>Live Price</span><b class="mono">${esc(lv.live)}</b></div>
+      <div class="viz-stat"><span>Golden Pocket (50–61.8%)</span><b class="mono" style="color:var(--amber)">${esc(fib.golden_pocket_low)} – ${esc(fib.golden_pocket_high)}</b></div>
       <div class="viz-stat"><span>Fib Hard Stop (69.44%)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
-      <div class="viz-stat"><span>Fib Anchor (0% / 100%)</span><b class="mono">${fib.anchor_low} / ${fib.anchor_high}</b></div>
+      <div class="viz-stat"><span>Fib Anchor (0% / 100%)</span><b class="mono">${esc(fib.anchor_low)} / ${esc(fib.anchor_high)}</b></div>
       <div class="viz-stat"><span>Primary Target (MA200)</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
       <div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>
     `;
   } else {
     const trigLbl = c.is_open_position ? "Entry Fill" : "Entry Trigger";
-    const trigSub = (!c.is_open_position && mt.distance_pct != null) ? ` (${mt.distance_pct >= 0 ? "+" : ""}${mt.distance_pct}%)` : "";
+    const trigSub = (!c.is_open_position && mt.distance_pct != null) ? ` (${mt.distance_pct >= 0 ? "+" : ""}${esc(mt.distance_pct)}%)` : "";
     document.getElementById("vizMetrics").innerHTML = `
-      <div class="viz-stat"><span>Live Price</span><b class="mono">${lv.live}</b></div>
+      <div class="viz-stat"><span>Live Price</span><b class="mono">${esc(lv.live)}</b></div>
       <div class="viz-stat"><span>${trigLbl}</span><b class="mono" style="color:var(--amber)">${fmtPx(lv.trigger)}${trigSub}</b></div>
       <div class="viz-stat"><span>Hard Stop (SL)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
-      <div class="viz-stat"><span>K1 Cake Handoff</span><b class="mono" style="color:var(--text)">${fmtPx(lv.k1)}</b></div>
+      <div class="viz-stat"><span>K1 Milestone</span><b class="mono" style="color:var(--text)">${fmtPx(lv.k1)}</b></div>
       <div class="viz-stat"><span>Primary Target</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
       <div class="viz-stat"><span>${c.is_open_position ? "Live R/R" : "Live / Trigger R/R"}</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>
     `;
@@ -179,11 +189,12 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   if (ov.show_ema50) legItems.push(`<span><i class="swatch" style="background:#a1a1aa"></i>EMA50</span>`);
   if (ov.show_sma200) legItems.push(`<span><i class="swatch" style="background:#f3f4f6"></i>SMA200</span>`);
   if (ov.show_bb) legItems.push(`<span><i class="swatch" style="background:#a855f7"></i>BB(20,2)</span>`);
-  if (ov.oscillator) legItems.push(`<span><i class="swatch" style="background:#38bdf8"></i>${ov.oscillator.toUpperCase()}</span>`);
-  legItems.push(`<span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover candles to inspect OHLC</span>`);
+  if (ov.oscillator) legItems.push(`<span><i class="swatch" style="background:#38bdf8"></i>${esc(String(ov.oscillator).toUpperCase())}</span>`);
+  legItems.push(`<span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover or focus candles to inspect OHLC</span>`);
   document.getElementById("vizLegend").innerHTML = legItems.join("");
 
-  if (!bars.length) {
+  const validBars = bars.filter(b => b && Number.isFinite(Number(b.o)) && Number.isFinite(Number(b.h)) && Number.isFinite(Number(b.l)) && Number.isFinite(Number(b.c)));
+  if (!validBars.length) {
     document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:20px;">No historical bars available.</div>`;
     return;
   }
@@ -193,25 +204,22 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   const padL = 16, padR = 88, padT = 16, padB = 28;
   const plotW = W - padL - padR, plotH = 370 - padT - padB;
   const vals = [];
-  bars.forEach(b => {
-    vals.push(b.h, b.l);
-    if (ov.show_sma200 && b.sma200) vals.push(b.sma200);
-    if (ov.show_bb && b.bbu) vals.push(b.bbu);
-    if (ov.show_bb && b.bbl) vals.push(b.bbl);
+  const pushFinite = (v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) vals.push(n); };
+  validBars.forEach(b => {
+    pushFinite(b.h); pushFinite(b.l);
+    if (ov.show_sma200) pushFinite(b.sma200);
+    if (ov.show_bb) { pushFinite(b.bbu); pushFinite(b.bbl); }
   });
-  [lv.live, lv.trigger, lv.stop, lv.k1, lv.target].forEach(v => { if (v > 0) vals.push(v); });
-  if (ov.show_fib && fib) {
-    if (fib.anchor_high > 0) vals.push(fib.anchor_high);
-    if (fib.anchor_low > 0) vals.push(fib.anchor_low);
-  }
+  [lv.live, lv.trigger, lv.stop, lv.k1, lv.target].forEach(pushFinite);
+  if (ov.show_fib && fib) { pushFinite(fib.anchor_high); pushFinite(fib.anchor_low); }
   const rawMin = Math.min(...vals), rawMax = Math.max(...vals);
-  const pad = Math.max(0.5, (rawMax - rawMin) * 0.06);
+  const pad = Math.max((rawMax - rawMin) * 0.06, Math.abs(rawMax) * 0.005, 1e-4);
   const yMin = rawMin - pad, yMax = rawMax + pad;
-  const yOf = (v) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
-  const stepX = plotW / Math.max(1, bars.length);
+  const yOf = (v) => padT + ((yMax - v) / Math.max(1e-6, yMax - yMin)) * plotH;
+  const stepX = plotW / Math.max(1, validBars.length);
   const xOf = (i) => padL + (i + 0.5) * stepX;
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(c.symbol || "Price")} candlestick chart">`;
   for (let g = 0; g <= 5; g++) {
     const val = yMin + (yMax - yMin) * (g / 5);
     const y = yOf(val);
@@ -239,12 +247,12 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       const col = fl.role === "golden" ? "#f59e0b" : (fl.role === "anchor" ? "#71717a" : "#525866");
       const dash = fl.role === "golden" ? "4,3" : "2,4";
       svg += `<line x1="${padL}" y1="${fy}" x2="${W - padR}" y2="${fy}" stroke="${col}" stroke-width="1.1" stroke-dasharray="${dash}"/>`;
-      svg += `<text x="${padL + 6}" y="${fy - 3}" fill="${col}" font-size="9.5" font-family="monospace">${fl.label} (${fl.price})</text>`;
+      svg += `<text x="${padL + 6}" y="${fy - 3}" fill="${col}" font-size="9.5" font-family="monospace">${esc(fl.label)} (${esc(fl.price)})</text>`;
     });
   }
 
   const poly = (key, color, width, dash = "") => {
-    const pts = bars.map((b, i) => b[key] != null ? `${xOf(i).toFixed(1)},${yOf(b[key]).toFixed(1)}` : null).filter(Boolean);
+    const pts = validBars.map((b, i) => b[key] != null && Number.isFinite(Number(b[key])) ? `${xOf(i).toFixed(1)},${yOf(Number(b[key])).toFixed(1)}` : null).filter(Boolean);
     if (pts.length < 2) return "";
     return `<polyline fill="none" stroke="${color}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ""} points="${pts.join(" ")}"/>`;
   };
@@ -258,19 +266,19 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   if (ov.show_sma200) svg += poly("sma200", "#f3f4f6", 1.8);
 
   const cw = Math.max(2, Math.min(9, stepX * 0.68));
-  bars.forEach((b, i) => {
+  validBars.forEach((b, i) => {
     const x = xOf(i), up = b.c >= b.o, col = up ? "#22c55e" : "#ef4444";
     const yTop = yOf(Math.max(b.o, b.c)), yBot = yOf(Math.min(b.o, b.c));
     svg += `<line x1="${x}" y1="${yOf(b.h)}" x2="${x}" y2="${yOf(b.l)}" stroke="${col}" stroke-width="1.1"/>`;
-    svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(1.5, yBot - yTop).toFixed(1)}" fill="${col}" data-idx="${i}" class="candle-hit"/>`;
+    svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(1.5, yBot - yTop).toFixed(1)}" fill="${col}" data-idx="${i}" class="candle-hit" tabindex="0"/>`;
   });
 
   if (c.is_open_position && c.entry_date) {
-    let entIdx = bars.findIndex(b => b.d >= c.entry_date);
-    if (entIdx < 0) entIdx = bars.length - 1;
+    let entIdx = validBars.findIndex(b => b.d >= c.entry_date);
+    if (entIdx < 0) entIdx = validBars.length - 1;
     const ex = xOf(entIdx);
     svg += `<line x1="${ex}" y1="${padT}" x2="${ex}" y2="${padT + plotH}" stroke="#38bdf8" stroke-width="1.3" stroke-dasharray="3,3"/>`;
-    svg += `<text x="${Math.min(W - padR - 96, ex + 4)}" y="${padT + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">ENTRY ${c.entry_date}</text>`;
+    svg += `<text x="${Math.min(W - padR - 96, ex + 4)}" y="${padT + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">ENTRY ${esc(c.entry_date)}</text>`;
   }
 
   const levelDefs = [];
@@ -310,18 +318,18 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       svg += `<line x1="${W - padR}" y1="${d.rawY.toFixed(1)}" x2="${W - padR + 4}" y2="${d.pillY.toFixed(1)}" stroke="${d.color}" stroke-width="1.1"/>`;
     }
     svg += `<rect x="${W - padR + 3}" y="${(d.pillY - 8).toFixed(1)}" width="83" height="16" rx="3" fill="${d.color}"/>`;
-    svg += `<text x="${W - padR + 7}" y="${(d.pillY + 3.5).toFixed(1)}" fill="#0c0d0f" font-size="9.5" font-weight="700" font-family="monospace">${d.label} ${d.val}</text>`;
+    svg += `<text x="${W - padR + 7}" y="${(d.pillY + 3.5).toFixed(1)}" fill="#0c0d0f" font-size="9.5" font-weight="700" font-family="monospace">${esc(d.label)} ${esc(d.val)}</text>`;
   });
 
-  const tickCount = 6;
+  const tickCount = Math.min(6, validBars.length);
   const dateY = 370 - 8;
   for (let t = 0; t < tickCount; t++) {
-    const idx = Math.min(bars.length - 1, Math.round((t / (tickCount - 1)) * (bars.length - 1)));
-    svg += `<text x="${xOf(idx)}" y="${dateY}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${bars[idx].d}</text>`;
+    const idx = tickCount === 1 ? 0 : Math.min(validBars.length - 1, Math.round((t / (tickCount - 1)) * (validBars.length - 1)));
+    svg += `<text x="${xOf(idx)}" y="${dateY}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${esc(validBars[idx].d)}</text>`;
   }
 
   if (hasOsc) {
-    const oscKey = ov.oscillator;
+    const oscKey = String(ov.oscillator);
     const oTop = 374, oBot = H - 10, oH = oBot - oTop;
     const yOsc = (v) => oTop + ((100 - Math.max(0, Math.min(100, v))) / 100) * oH;
     const lowThr = oscKey === "rsi2" ? 10 : 30;
@@ -332,8 +340,8 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     svg += `<line x1="${padL}" y1="${yOsc(hiThr)}" x2="${W - padR}" y2="${yOsc(hiThr)}" stroke="#ef4444" stroke-width="1" stroke-dasharray="3,3"/>`;
     svg += `<text x="${W - padR + 6}" y="${yOsc(hiThr) + 3}" fill="#ef4444" font-size="9.5" font-family="monospace">${hiThr}</text>`;
     svg += `<text x="${W - padR + 6}" y="${yOsc(lowThr) + 3}" fill="#22c55e" font-size="9.5" font-family="monospace">${lowThr}</text>`;
-    svg += `<text x="${padL + 6}" y="${oTop + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">${oscKey.toUpperCase()} (${oscKey === "rsi2" ? "<10 Entry / >70 Exit" : "Divergence Monitor"})</text>`;
-    const oscPts = bars.map((b, i) => b[oscKey] != null ? `${xOf(i).toFixed(1)},${yOsc(b[oscKey]).toFixed(1)}` : null).filter(Boolean);
+    svg += `<text x="${padL + 6}" y="${oTop + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">${esc(oscKey.toUpperCase())} (${oscKey === "rsi2" ? "&lt;10 Entry / &gt;70 Exit" : "Divergence Monitor"})</text>`;
+    const oscPts = validBars.map((b, i) => b[oscKey] != null && Number.isFinite(Number(b[oscKey])) ? `${xOf(i).toFixed(1)},${yOsc(Number(b[oscKey])).toFixed(1)}` : null).filter(Boolean);
     if (oscPts.length >= 2) {
       svg += `<polyline fill="none" stroke="#38bdf8" stroke-width="1.4" points="${oscPts.join(" ")}"/>`;
     }
@@ -342,70 +350,80 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   svg += `</svg>`;
   const host = document.getElementById("vizSvgHost");
   host.innerHTML = svg;
+  const inspectCandle = (el) => {
+    const b = validBars[Number(el.dataset.idx)];
+    if (!b) return;
+    const extra = isMr
+      ? ` | SMA5:${b.sma5 ?? "—"} RSI(2):${b.rsi2 ?? "—"}`
+      : (ov.oscillator === "rsi14" ? ` | RSI(14):${b.rsi14 ?? "—"}` : ` | EMA20:${b.ema20 ?? "—"}`);
+    const info = document.getElementById("vizHoverInfo");
+    if (info) info.textContent = `${b.d} | O:${b.o} H:${b.h} L:${b.l} C:${b.c}${extra} SMA200:${b.sma200 ?? "—"}`;
+  };
   host.querySelectorAll(".candle-hit").forEach(el => {
-    el.addEventListener("mouseenter", () => {
-      const b = bars[Number(el.dataset.idx)];
-      const extra = isMr
-        ? ` | SMA5:${b.sma5 ?? "—"} RSI(2):${b.rsi2 ?? "—"}`
-        : (ov.oscillator === "rsi14" ? ` | RSI(14):${b.rsi14 ?? "—"}` : ` | EMA20:${b.ema20 ?? "—"}`);
-      document.getElementById("vizHoverInfo").textContent =
-        `${b.d} | O:${b.o} H:${b.h} L:${b.l} C:${b.c}${extra} SMA200:${b.sma200 ?? "—"}`;
-    });
+    el.addEventListener("mouseenter", () => inspectCandle(el));
+    el.addEventListener("focus", () => inspectCandle(el));
   });
 }
 
 export function renderTimefliesChart(c) {
-  const vm = c.vol_metrics, pts = c.points || [], be = c.breakevens || {};
+  const vm = c.vol_metrics || {}, pts = c.points || [], be = c.breakevens || {};
   const vrpColor = vm.vrp_pass ? "var(--green)" : "var(--red)";
   const isOpen = Boolean(c.is_open_position);
   const entrySpot = c.entry_spot ?? c.spot;
   const curMove = Number(c.current_move_pct ?? 0);
-  const hasEstPnl = c.est_live_pnl_usd != null;
+  const hasEstPnl = c.est_live_pnl_usd != null && Number.isFinite(Number(c.est_live_pnl_usd));
   const estPnl = hasEstPnl ? Number(c.est_live_pnl_usd) : null;
-  const estBpPct = c.est_live_bp_pct != null ? Number(c.est_live_bp_pct) : null;
+  const estBpPct = c.est_live_bp_pct != null && Number.isFinite(Number(c.est_live_bp_pct)) ? Number(c.est_live_bp_pct) : null;
   const pnlCol = estPnl == null ? "var(--text)" : (estPnl >= 0 ? "var(--green)" : "var(--red)");
   const exitBanner = c.exit_due_today ? " · ⚠ 2-DTE EXIT DUE TODAY" : "";
 
   document.getElementById("vizTitle").textContent = isOpen
-    ? `${c.symbol} Open TimeFlies Position (${c.lots}x lot) · Entered ${c.entry_date || ""}${exitBanner}`
-    : `${c.symbol} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) · ${humanState(c.state)}`;
+    ? `${c.symbol || ""} Open TimeFlies Position (${c.lots}x lot) · Entered ${c.entry_date || ""}${exitBanner}`
+    : `${c.symbol || ""} TimeFlies 2-DTE Payoff Curve (${c.lots}x lot) · ${humanState(c.state)}`;
   document.getElementById("vizSubtitle").textContent = isOpen
     ? `Entry ${entrySpot} -> Live ${c.spot} (${curMove >= 0 ? "+" : ""}${curMove}%) · Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}${c.exit_due_today ? " (CLOSE BEFORE US CLOSE)" : ""}`
     : `Front ${c.front_expiry} / Back ${c.back_expiry} · Hard 2-DTE Exit: ${c.hard_exit_date}`;
-  document.getElementById("vizTicket").textContent = `Combo A: ${c.combo_a}   ||   Combo B: ${c.combo_b}`;
+  document.getElementById("vizTicket").textContent = `Combo A: ${c.combo_a || "—"}   ||   Combo B: ${c.combo_b || "—"}`;
 
   const openPnlCard = isOpen && hasEstPnl
-    ? `<div class="viz-stat" style="border-color:${pnlCol}"><span>Est. Live PnL (Verify in Broker)</span><b class="mono" style="color:${pnlCol}">${estPnl >= 0 ? "+" : ""}${fmtUsd(estPnl)}${estBpPct != null ? ` (${estBpPct >= 0 ? "+" : ""}${estBpPct}% BP)` : ""}</b></div>`
-    : `<div class="viz-stat" style="border-color:${vrpColor}"><span>VRP Hard Guard (IV - RV)</span><b class="mono" style="color:${vrpColor}">${vm.vrp_pts >= 0 ? "+" : ""}${vm.vrp_pts} pts (${vm.vrp_pass ? "PASS" : "NO ENTRY"})</b></div>`;
+    ? `<div class="viz-stat" style="border-color:${pnlCol}"><span>Est. Live PnL (Verify in Broker)</span><b class="mono" style="color:${pnlCol}">${estPnl >= 0 ? "+" : ""}${fmtUsd(estPnl)}${estBpPct != null ? ` (${estBpPct >= 0 ? "+" : ""}${esc(estBpPct)}% BP)` : ""}</b></div>`
+    : `<div class="viz-stat" style="border-color:${vrpColor}"><span>VRP Hard Guard (IV - RV)</span><b class="mono" style="color:${vrpColor}">${vm.vrp_pts != null && Number(vm.vrp_pts) >= 0 ? "+" : ""}${esc(vm.vrp_pts ?? "—")} pts (${vm.vrp_pass ? "PASS" : "NO ENTRY"})</b></div>`;
 
   document.getElementById("vizMetrics").innerHTML = `
-    <div class="viz-stat"><span>${isOpen ? "Entry → Live Spot" : "Current Spot"}</span><b class="mono">${isOpen ? `${entrySpot} → ${c.spot} (${curMove >= 0 ? "+" : ""}${curMove}%)` : c.spot}</b></div>
+    <div class="viz-stat"><span>${isOpen ? "Entry → Live Spot" : "Current Spot"}</span><b class="mono">${isOpen ? `${esc(entrySpot)} → ${esc(c.spot)} (${curMove >= 0 ? "+" : ""}${esc(curMove)}%)` : esc(c.spot)}</b></div>
     <div class="viz-stat"><span>Deployed BP</span><b class="mono">${fmtUsd(c.deployed_bp_usd)}</b></div>
     <div class="viz-stat"><span>TP / SL (+10% / -18%)</span><b class="mono nowrap"><span style="color:var(--green)">+${fmtUsd(c.tp_usd)}</span> / <span style="color:var(--red)">${fmtUsd(c.sl_usd)}</span></b></div>
-    <div class="viz-stat"><span>2-DTE Breakevens</span><b class="mono">${be.downside ?? "—"} (${be.downside_pct ?? "—"}%) to ${be.upside ?? "—"} (${be.upside_pct != null && be.upside_pct >= 0 ? "+" : ""}${be.upside_pct ?? "—"}%)</b></div>
+    <div class="viz-stat"><span>2-DTE Breakevens</span><b class="mono">${esc(be.downside ?? "—")} (${esc(be.downside_pct ?? "—")}%) to ${esc(be.upside ?? "—")} (${be.upside_pct != null && be.upside_pct >= 0 ? "+" : ""}${esc(be.upside_pct ?? "—")}%)</b></div>
     <div class="viz-stat"><span>Hard 2-DTE Exit</span><b class="mono" style="color:${c.exit_due_today ? "var(--amber)" : "var(--text)"}">${esc(c.hard_exit_date)}${c.exit_due_today ? " · EXIT TODAY" : ""}</b></div>
     ${openPnlCard}
   `;
   const g = c.greeks || {};
   document.getElementById("vizLegend").innerHTML = `
-    <span>Delta: <b>${g.delta}</b></span>
-    <span>Theta: <b style="color:var(--green)">+$${g.theta_per_day_usd}/day</b></span>
-    <span>Vega: <b>+$${g.vega_per_1pct_iv_usd}/1%IV</b></span>
-    ${isOpen ? `<span style="color:#38bdf8;font-weight:700;">● Blue marker = YOU ARE HERE (${c.spot}, ${curMove >= 0 ? "+" : ""}${curMove}%)</span>` : ""}
-    <span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover curve points for 2-DTE PnL</span>
+    <span>Delta: <b>${esc(g.delta ?? "—")}</b></span>
+    <span>Theta: <b style="color:var(--green)">+$${esc(g.theta_per_day_usd ?? "—")}/day</b></span>
+    <span>Vega: <b>+$${esc(g.vega_per_1pct_iv_usd ?? "—")}/1%IV</b></span>
+    ${isOpen ? `<span style="color:#38bdf8;font-weight:700;">● Blue marker = YOU ARE HERE (${esc(c.spot)}, ${curMove >= 0 ? "+" : ""}${esc(curMove)}%)</span>` : ""}
+    <span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover or focus points for 2-DTE PnL</span>
   `;
+
+  if (!pts.length) {
+    document.getElementById("vizSvgHost").innerHTML = `<div class="muted" style="padding:20px;">No 2-DTE payoff points available.</div>`;
+    return;
+  }
 
   const W = 880, H = 330, padL = 62, padR = 24, padT = 24, padB = 34;
   const plotW = W - padL - padR, plotH = H - padT - padB;
-  const pnls = pts.map(p => p.pnl).concat([0, c.tp_usd, c.sl_usd]).concat(estPnl != null ? [estPnl] : []);
-  const yMin = Math.min(...pnls) * 1.15, yMax = Math.max(...pnls) * 1.18;
-  const rawX = pts.map(p => p.move_pct).concat(isOpen ? [curMove] : []);
+  const pnls = pts.map(p => Number(p.pnl)).concat([0, Number(c.tp_usd) || 0, Number(c.sl_usd) || 0]).concat(estPnl != null ? [estPnl] : []).filter(Number.isFinite);
+  const rawYMin = Math.min(...pnls), rawYMax = Math.max(...pnls);
+  const yPad = Math.max(15, (rawYMax - rawYMin) * 0.14);
+  const yMin = rawYMin - yPad, yMax = rawYMax + yPad;
+  const rawX = pts.map(p => Number(p.move_pct)).concat(isOpen ? [curMove] : []).filter(Number.isFinite);
   const xMin = Math.min(...rawX), xMax = Math.max(...rawX);
   const xOf = (mv) => padL + ((mv - xMin) / Math.max(0.01, xMax - xMin)) * plotW;
   const yOf = (v) => padT + ((yMax - v) / Math.max(1, yMax - yMin)) * plotH;
   const y0 = yOf(0);
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(c.symbol || "TimeFlies")} 2-DTE payoff curve">`;
   for (let k = 0; k <= 5; k++) {
     const v = yMin + (yMax - yMin) * (k / 5), y = yOf(v);
     svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#23262d" stroke-width="1"/>`;
@@ -445,8 +463,8 @@ export function renderTimefliesChart(c) {
 
   pts.forEach((p, i) => {
     const cx = xOf(p.move_pct), cy = yOf(p.pnl), col = p.pnl >= 0 ? "#22c55e" : "#ef4444";
-    svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${col}" stroke="#101114" stroke-width="1.5" data-idx="${i}" class="tf-dot" style="cursor:pointer;"/>`;
-    svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${p.move_pct > 0 ? "+" : ""}${p.move_pct}%</text>`;
+    svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${col}" stroke="#101114" stroke-width="1.5" data-idx="${i}" class="tf-dot" tabindex="0" style="cursor:pointer;"/>`;
+    svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${p.move_pct > 0 ? "+" : ""}${esc(p.move_pct)}%</text>`;
   });
 
   if (isOpen) {
@@ -471,17 +489,23 @@ export function renderTimefliesChart(c) {
     svg += `<line x1="${xNow.toFixed(1)}" y1="${padT}" x2="${xNow.toFixed(1)}" y2="${H - padB}" stroke="${markerCol}" stroke-width="2" stroke-dasharray="4,2"/>`;
     svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="10" fill="${markerCol}" opacity="0.22"/>`;
     svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="5.5" fill="${markerCol}" stroke="#101114" stroke-width="2"/>`;
-    svg += `<text x="${(xNow + labelDx).toFixed(1)}" y="${Math.max(padT + 14, yNow - 10).toFixed(1)}" text-anchor="${anchorSide}" fill="${markerCol}" font-size="11" font-weight="700" font-family="monospace">YOU ARE HERE: ${c.spot} (${curMove >= 0 ? "+" : ""}${curMove}%)${pnlLbl}</text>`;
+    svg += `<text x="${(xNow + labelDx).toFixed(1)}" y="${Math.max(padT + 14, yNow - 10).toFixed(1)}" text-anchor="${anchorSide}" fill="${markerCol}" font-size="11" font-weight="700" font-family="monospace">YOU ARE HERE: ${esc(c.spot)} (${curMove >= 0 ? "+" : ""}${esc(curMove)}%)${esc(pnlLbl)}</text>`;
   }
 
   svg += `</svg>`;
   const host = document.getElementById("vizSvgHost");
   host.innerHTML = svg;
-  host.querySelectorAll(".tf-dot").forEach(el => {
-    el.addEventListener("mouseenter", () => {
-      const p = pts[Number(el.dataset.idx)];
-      document.getElementById("vizHoverInfo").textContent =
+  const inspectDot = (el) => {
+    const p = pts[Number(el.dataset.idx)];
+    if (!p) return;
+    const info = document.getElementById("vizHoverInfo");
+    if (info) {
+      info.textContent =
         `Move ${p.move_pct > 0 ? "+" : ""}${p.move_pct}% (Spot ${p.spot}) | Assumed IV ${p.iv}% | Est PnL ${p.pnl >= 0 ? "+" : ""}$${p.pnl} (${p.roc >= 0 ? "+" : ""}${p.roc}% ROC)`;
-    });
+    }
+  };
+  host.querySelectorAll(".tf-dot").forEach(el => {
+    el.addEventListener("mouseenter", () => inspectDot(el));
+    el.addEventListener("focus", () => inspectDot(el));
   });
 }

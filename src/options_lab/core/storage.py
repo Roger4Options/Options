@@ -42,15 +42,16 @@ def file_lock(path: Path, timeout_sec: float = 10.0) -> Iterator[None]:
         locked = False
         deadline = time.monotonic() + timeout_sec
         try:
+            if sys.platform == "win32":
+                # Ensure lock file has at least 1 byte ONCE (outside retry loop) without growing unboundedly
+                if os.fstat(fh.fileno()).st_size == 0:
+                    fh.write(b"\0")
+                    fh.flush()
             while True:
                 try:
                     if sys.platform == "win32":
                         import msvcrt
 
-                        fh.seek(0)
-                        if fh.tell() == 0:
-                            fh.write(b"\0")
-                            fh.flush()
                         fh.seek(0)
                         msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
                     else:
@@ -98,6 +99,6 @@ def atomic_write_text(path: Path, text: str, *, prefix: str = ".tmp_") -> None:
 
 
 def atomic_write_json(path: Path, payload: Any, *, prefix: str = ".json_") -> None:
-    """Atomically serialize JSON to `path` with trailing newline."""
-    raw = json.dumps(payload, indent=2) + "\n"
+    """Atomically serialize strict RFC-8259 JSON (no NaN/Infinity) to `path` with trailing newline."""
+    raw = json.dumps(payload, indent=2, allow_nan=False) + "\n"
     atomic_write_text(path, raw, prefix=prefix)

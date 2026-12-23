@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,14 +29,33 @@ from options_lab.app.journal import (
     compute_signal_max_return,
     compute_signal_simulated_pnl,
 )
-from options_lab.app.market_feed import LiveQuote, count_us_trading_days, fetch_live_quotes, is_timeflies_entry_window
+from options_lab.app.market_feed import (
+    LiveQuote,
+    count_us_trading_days,
+    fetch_live_quotes,
+    is_timeflies_entry_window,
+    to_ny_time,
+)
 from options_lab.app.notifier import AlertNotifier
 from options_lab.app.sync import _resolve_directional_risk_budget
 from options_lab.core.data import get_stale_fallbacks
 from options_lab.core.profiles import list_profiles
 from options_lab.portfolio.positions import load_positions, summarize_open_positions
 
+logger = logging.getLogger(__name__)
 _EmitFn = Callable[[str, str, str, str, str, str], bool]
+_LIVE_QUOTE_FIELDS = frozenset({"symbol", "price", "day_high", "day_low", "prev_close", "change_pct", "market_state", "as_of"})
+
+
+def _safe_json_dict(raw: str | None, label: str = "meta") -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError) as exc:
+        logger.warning("Ignoring corrupt JSON in %s: %s", label, exc)
+        return {}
 
 
 def _live_rr(direction: str, px: float, stop: float, target: float) -> float:
@@ -267,8 +287,9 @@ def _evaluate_open_positions(
     now_t: dt.datetime,
     emit_fn: _EmitFn,
 ) -> None:
-    """Monitor open positions across TimeFlies, Mean-Reversion, and JDB sleeves for exits."""
-    today_iso = now_t.date().isoformat()
+    """Monitor open positions across TimeFlies, Mean-Reversion, and JDB sleeves for exits (US Eastern date)."""
+    today_et = to_ny_time(now_t).date()
+    today_iso = today_et.isoformat()
     for pos in positions:
         if pos.status != "open":
             continue
@@ -303,7 +324,7 @@ def _evaluate_open_positions(
                 ):
                     db.set_meta(mkey, today_iso)
             try:
-                tdays = count_us_trading_days(dt.date.fromisoformat(pos.entry_date[:10]), now_t.date())
+                tdays = count_us_trading_days(dt.date.fromisoformat(pos.entry_date[:10]), today_et)
             except ValueError:
                 tdays = 0
             if tdays >= 7:
@@ -353,9 +374,9 @@ def _evaluate_open_positions(
                         f"Live {q.price:.2f} reached target {pos.target_price:.2f} — harvest profits (keep K3 runner if applicable).",
                     ):
                         db.set_meta(mkey, today_iso)
-            mk_live = _estimate_open_unrealized(pos, q, today=now_t.date())
+            mk_live = _estimate_open_unrealized(pos, q, today=today_et)
             qtp = _evaluate_quick_tp_50(
-                pos, mk_live.get("unrealized_pnl_usd"), mk_live.get("unrealized_bp_pct"), today=now_t.date()
+                pos, mk_live.get("unrealized_pnl_usd"), mk_live.get("unrealized_bp_pct"), today=today_et
             )
             if qtp.get("triggered"):
                 mkey = f"pos_alert:{pos.id}:QUICK_TP_50"
@@ -390,7 +411,7 @@ def evaluate_fast_tick(
     updated = 0
 
     meta = db.get_all_meta()
-    cap = json.loads(meta.get("capital_summary_json", "{}") or "{}")
+    cap = _safe_json_dict(meta.get("capital_summary_json"), "capital_summary_json")
     positions = load_positions(positions_path)
     eff_dir_max_risk = _resolve_directional_risk_budget(cap)
     pos_summary = summarize_open_positions(
@@ -424,62 +445,64 @@ def evaluate_fast_tick(
                 return False
         return True
 
-    for s in db.list_signals(profile_name):
-        st = s["state"]
-        notified = str(s["notified_state"])
-        if st in ("FILLED", "DISMISSED") or (st == "INVALIDATED" and notified == "INVALIDATED"):
-            continue
-        sym = s["symbol"]
-        q = live_quotes.get(sym)
-        if q is None:
-            continue
+    with db.transaction():
+        for s in db.list_signals(profile_name):
+            st = s["state"]
+            notified = str(s["notified_state"])
+            if st in ("FILLED", "DISMISSED") or (st == "INVALIDATED" and notified == "INVALIDATED"):
+                continue
+            sym = s["symbol"]
+            q = live_quotes.get(sym)
+            if q is None:
+                continue
 
-        trig = float(s["trigger_price"])
-        stop = float(s["stop_price"])
-        target = float(s["target_price"])
-        px, hi, lo = q.price, q.day_high, q.day_low
-        payload = s.get("payload", {})
-        dist_pct = round(((trig / px) - 1.0) * 100.0, 2) if (px > 0 and trig > 0) else 0.0
+            trig = float(s["trigger_price"])
+            stop = float(s["stop_price"])
+            target = float(s["target_price"])
+            px, hi, lo = q.price, q.day_high, q.day_low
+            payload = s.get("payload", {})
+            dist_pct = round(((trig / px) - 1.0) * 100.0, 2) if (px > 0 and trig > 0) else 0.0
 
-        if st == "INVALIDATED":
-            new_state = "INVALIDATED"
-        elif s["sleeve"] == "timeflies":
-            new_state, dist_pct = _evaluate_timeflies_signal(payload, live_quotes, now_t, tf_open_cnt)
-        elif s["sleeve"] == "mean_reversion":
-            new_state, pending_jdb_risk = _evaluate_mr_signal(
-                sym, payload, lo, stop, mr_open_syms, rem_jdb_risk, pending_jdb_risk
+            if st == "INVALIDATED":
+                new_state = "INVALIDATED"
+            elif s["sleeve"] == "timeflies":
+                new_state, dist_pct = _evaluate_timeflies_signal(payload, live_quotes, now_t, tf_open_cnt)
+            elif s["sleeve"] == "mean_reversion":
+                new_state, pending_jdb_risk = _evaluate_mr_signal(
+                    sym, payload, lo, stop, mr_open_syms, rem_jdb_risk, pending_jdb_risk
+                )
+            else:
+                new_state, pending_jdb_risk = _evaluate_jdb_signal(
+                    s, payload, px, hi, lo, trig, stop, target, dist_pct,
+                    approach_threshold_pct, open_jdb_syms, sat_cats, rem_jdb_risk, pending_jdb_risk,
+                )
+
+            next_notified = _dispatch_signal_transition_alert(
+                db, s, sym, new_state, notified, px, hi, lo, trig, stop, target, dist_pct, payload, _emit
             )
-        else:
-            new_state, pending_jdb_risk = _evaluate_jdb_signal(
-                s, payload, px, hi, lo, trig, stop, target, dist_pct,
-                approach_threshold_pct, open_jdb_syms, sat_cats, rem_jdb_risk, pending_jdb_risk,
+            db.update_signal_live_state(s["signal_key"], px, hi, lo, dist_pct, new_state, notified_state=next_notified)
+            updated += 1
+
+        _evaluate_open_positions(db, positions, live_quotes, now_t, _emit)
+
+        poll_iso = dt.datetime.now().isoformat(timespec="seconds")
+        db.set_meta("last_fast_poll_at", poll_iso)
+        db.set_meta("last_quotes_count", str(len(live_quotes)))
+        if live_quotes:
+            db.set_meta(
+                "last_live_quotes_json",
+                json.dumps(
+                    {
+                        k: {
+                            "symbol": v.symbol, "price": v.price, "day_high": v.day_high,
+                            "day_low": v.day_low, "prev_close": v.prev_close,
+                            "change_pct": v.change_pct, "market_state": v.market_state, "as_of": v.as_of,
+                        }
+                        for k, v in live_quotes.items()
+                    },
+                    allow_nan=False,
+                ),
             )
-
-        next_notified = _dispatch_signal_transition_alert(
-            db, s, sym, new_state, notified, px, hi, lo, trig, stop, target, dist_pct, payload, _emit
-        )
-        db.update_signal_live_state(s["signal_key"], px, hi, lo, dist_pct, new_state, notified_state=next_notified)
-        updated += 1
-
-    _evaluate_open_positions(db, positions, live_quotes, now_t, _emit)
-
-    poll_iso = dt.datetime.now().isoformat(timespec="seconds")
-    db.set_meta("last_fast_poll_at", poll_iso)
-    db.set_meta("last_quotes_count", str(len(live_quotes)))
-    if live_quotes:
-        db.set_meta(
-            "last_live_quotes_json",
-            json.dumps(
-                {
-                    k: {
-                        "symbol": v.symbol, "price": v.price, "day_high": v.day_high,
-                        "day_low": v.day_low, "prev_close": v.prev_close,
-                        "change_pct": v.change_pct, "market_state": v.market_state, "as_of": v.as_of,
-                    }
-                    for k, v in live_quotes.items()
-                }
-            ),
-        )
     return {
         "polled_at": poll_iso,
         "quotes_fetched": len(live_quotes),
@@ -513,7 +536,7 @@ def build_dashboard_snapshot(
     meta = db.get_all_meta()
     active_profile = meta.get("active_profile") or "small_20k"
     profiles_list = list_profiles(profiles_path)
-    cap = json.loads(meta.get("capital_summary_json", "{}") or "{}")
+    cap = _safe_json_dict(meta.get("capital_summary_json"), "capital_summary_json")
     if active_profile and not any(p["name"] == active_profile for p in profiles_list):
         profiles_list.insert(
             0,
@@ -526,7 +549,7 @@ def build_dashboard_snapshot(
                 "description": "Custom ad-hoc CLI setup",
             },
         )
-    macro = json.loads(meta.get("macro_summary_json", "{}") or "{}")
+    macro = _safe_json_dict(meta.get("macro_summary_json"), "macro_summary_json")
     signals = db.list_signals(active_profile)
 
     macro_path = macro_events_path or (profiles_path.parent / "macro_events.json")
@@ -556,8 +579,14 @@ def build_dashboard_snapshot(
         jdb_max_per_category=2,
     )
 
-    raw_q = json.loads(meta.get("last_live_quotes_json", "{}") or "{}")
-    live_quotes = {k: LiveQuote(**v) for k, v in raw_q.items() if isinstance(v, dict) and "price" in v}
+    raw_q = _safe_json_dict(meta.get("last_live_quotes_json"), "last_live_quotes_json")
+    live_quotes: dict[str, LiveQuote] = {}
+    for k, v in raw_q.items():
+        if isinstance(v, dict) and _LIVE_QUOTE_FIELDS.issubset(v.keys()):
+            try:
+                live_quotes[k] = LiveQuote(**{fk: v[fk] for fk in _LIVE_QUOTE_FIELDS})
+            except (TypeError, ValueError):
+                continue
     journal = compute_portfolio_analytics(
         positions, live_quotes, initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
     )

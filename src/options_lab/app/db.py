@@ -23,49 +23,64 @@ class SignalDB:
         self._init_schema()
 
     @contextlib.contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
         active = getattr(self._local, "conn", None)
         if active is not None:
             yield active
             return
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+        # Use autocommit + explicit BEGIN IMMEDIATE for write ops so multi-process contention
+        # respects busy_timeout instead of immediately failing on DEFERRED SHARED->RESERVED upgrade.
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA busy_timeout=15000;")
+        started = False
         try:
+            if write:
+                conn.execute("BEGIN IMMEDIATE;")
+                started = True
             yield conn
-            conn.commit()
+            if started:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.rollback()
+            if started:
+                try:
+                    conn.execute("ROLLBACK;")
+                except sqlite3.Error:
+                    pass
             raise
         finally:
             conn.close()
 
     @contextlib.contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        """Execute multiple SignalDB calls inside a single atomic SQLite transaction."""
+        """Execute multiple SignalDB calls inside a single atomic BEGIN IMMEDIATE SQLite transaction."""
         with self._lock:
             existing = getattr(self._local, "conn", None)
             if existing is not None:
                 yield existing
                 return
-            conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+            conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("PRAGMA busy_timeout=15000;")
+            conn.execute("BEGIN IMMEDIATE;")
             self._local.conn = conn
             try:
                 yield conn
-                conn.commit()
+                conn.execute("COMMIT;")
             except Exception:
-                conn.rollback()
+                try:
+                    conn.execute("ROLLBACK;")
+                except sqlite3.Error:
+                    pass
                 raise
             finally:
                 self._local.conn = None
                 conn.close()
 
     def _init_schema(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connect(write=False) as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
             conn.executescript(
@@ -120,7 +135,7 @@ class SignalDB:
             )
 
     def get_meta(self, key: str, default: str = "") -> str:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connect(write=False) as conn:
             row = conn.execute("SELECT value FROM app_meta WHERE key = ?", (key,)).fetchone()
             return str(row["value"]) if row else default
 
@@ -133,7 +148,7 @@ class SignalDB:
             )
 
     def get_all_meta(self) -> dict[str, str]:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connect(write=False) as conn:
             rows = conn.execute("SELECT key, value FROM app_meta").fetchall()
             return {str(r["key"]): str(r["value"]) for r in rows}
 
@@ -182,6 +197,8 @@ class SignalDB:
                     target_price = excluded.target_price,
                     k1_price = excluded.k1_price,
                     last_price = CASE WHEN excluded.last_price > 0 THEN excluded.last_price ELSE armed_signals.last_price END,
+                    day_high = CASE WHEN armed_signals.day_high <= 0 THEN excluded.day_high ELSE armed_signals.day_high END,
+                    day_low = CASE WHEN armed_signals.day_low <= 0 THEN excluded.day_low ELSE armed_signals.day_low END,
                     distance_pct = excluded.distance_pct,
                     state = ?,
                     execution_summary = excluded.execution_summary,
@@ -212,7 +229,7 @@ class SignalDB:
                     notified,
                     str(sig.get("execution_summary", "")),
                     str(sig.get("wait_note", "")),
-                    json.dumps(sig.get("payload", {})),
+                    json.dumps(sig.get("payload", {}), allow_nan=False),
                     created_at,
                     now,
                     keep_state,

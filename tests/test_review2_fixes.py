@@ -494,6 +494,7 @@ class TestReview2Fixes(unittest.TestCase):
             # M11 & S6: /DU 07:00 covers 22:15 CET MR EOD sync; spaces in path use \" inside single-quoted /TR
             spaced_repo = (tdir / "My Repo" / "Options Lab").resolve()
             spaced_repo.mkdir(parents=True, exist_ok=True)
+            (spaced_repo / "run.py").write_text("# repo checkout marker\n", encoding="utf-8")
             ps1 = render_windows_tasks_ps1(
                 build_windows_scheduler_spec(spaced_repo, profile="barbell_20k")
             )

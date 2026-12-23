@@ -85,7 +85,19 @@ def run_vix_curl_b1_backtest(
     thr = cfg.vix_spike_threshold if vix_threshold is None else vix_threshold
     bars, vixes = _align_spy_and_vix(spy_bars, vix_bars)
     if len(bars) < 30:
-        return {"variant": f"B1 (VIX>={thr:.0f})", "trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0}
+        return {
+            "variant": f"B1 (VIX>={thr:.0f})",
+            "trades": 0,
+            "win_rate_pct": 0.0,
+            "profit_factor": 0.0,
+            "cagr_pct": 0.0,
+            "total_return_pct": 0.0,
+            "max_dd_pct": 0.0,
+            "sharpe": 0.0,
+            "avg_hold_days": 0.0,
+            "total_costs_usd": 0.0,
+            "final_equity_usd": round(cfg.account_size, 2),
+        }
 
     eq = cfg.account_size
     pk = eq
@@ -200,7 +212,19 @@ def run_vix_curl_b2_backtest(
     thr = cfg.vix_spike_threshold if vix_threshold is None else vix_threshold
     bars, vixes = _align_spy_and_vix(spy_bars, vix_bars)
     if len(bars) < 30:
-        return {"variant": f"B2 (VIX>={thr:.0f})", "trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0}
+        return {
+            "variant": f"B2 (VIX>={thr:.0f})",
+            "trades": 0,
+            "win_rate_pct": 0.0,
+            "profit_factor": 0.0,
+            "cagr_pct": 0.0,
+            "total_return_pct": 0.0,
+            "max_dd_pct": 0.0,
+            "sharpe": 0.0,
+            "avg_hold_days": 0.0,
+            "total_costs_usd": 0.0,
+            "final_equity_usd": round(cfg.account_size, 2),
+        }
 
     spec = CME_FUTURES_SPECS["SPY"]
     pt_val = float(spec["micro_pt_val"]) * float(spec["price_mult"])

@@ -1,8 +1,8 @@
 // Modal & Drawer controllers: Fill Trade, Close Position, Settings/Custom Strategy, and Bell Drawer.
 
-import { fmtUsd, humanSetup } from "./formatters.js";
+import { fmtUsd, humanSetup, safeDecode } from "./formatters.js";
 
-export function createModalsModule({ api, showToast, openDialog, closeDialog, getState, renderAll }) {
+export function createModalsModule({ api, showToast, openDialog, closeDialog, getState, renderAll, onMutation }) {
   let fillSignalKey = null;
   let closePosIdPending = null;
 
@@ -41,27 +41,35 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
 
   function openFillModal(encKey) {
     const appState = getState();
-    const key = decodeURIComponent(encKey);
+    const key = safeDecode(encKey);
     const sig = ((appState && appState.signals) || []).find(s => s.signal_key === key);
     if (!sig) return;
     fillSignalKey = key;
     const pl = sig.payload || {};
+    const execSummary = String(sig.execution_summary || "");
     document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${humanSetup(sig.setup_type)})`;
-    document.getElementById("fillTicketPreview").textContent = sig.execution_summary;
+    document.getElementById("fillTicketPreview").textContent = execSummary;
+    const instSel = document.getElementById("fInstrument");
     const instVal = pl.recommended_instrument || (sig.sleeve === "timeflies" ? "option_5leg" : "option_spread");
-    document.getElementById("fInstrument").value = instVal;
+    if ([...instSel.options].some(o => o.value === instVal)) {
+      instSel.value = instVal;
+    } else {
+      instSel.value = sig.sleeve === "timeflies" ? "option_5leg" : "option_spread";
+    }
     const rawRecQty = pl.recommended_qty != null ? Number(pl.recommended_qty) : (pl.recommended_lots != null ? Number(pl.recommended_lots) : 1);
     document.getElementById("fQty").value = Number.isFinite(rawRecQty) ? rawRecQty : 1;
     if (rawRecQty <= 0) {
-      document.getElementById("fillTicketPreview").textContent = `⚠ WARNING: Recommended size is 0 (1 share/contract exceeds your 1R risk budget). ${sig.execution_summary}`;
+      document.getElementById("fillTicketPreview").textContent = `⚠ WARNING: Recommended size is 0 (1 share/contract exceeds your 1R risk budget). Adjust quantity >= 1 only if overriding intentionally. ${execSummary}`;
     }
-    document.getElementById("fBp").value = Math.round(pl.recommended_bp_usd || pl.deployed_bp_usd || pl.default_risk_usd || 500);
-    document.getElementById("fRisk").value = Math.round(pl.recommended_risk_usd || pl.risk_usd || pl.default_risk_usd || 500);
+    const recBp = pl.recommended_bp_usd ?? pl.deployed_bp_usd ?? pl.default_risk_usd ?? 500;
+    const recRisk = pl.recommended_risk_usd ?? pl.risk_usd ?? pl.default_risk_usd ?? 500;
+    document.getElementById("fBp").value = Math.round(Number(recBp) || 0);
+    document.getElementById("fRisk").value = Math.round(Number(recRisk) || 0);
     document.getElementById("fComboABp").value = "";
     document.getElementById("fComboBBp").value = "";
-    document.getElementById("fEntry").value = sig.last_price || sig.trigger_price || 0;
-    document.getElementById("fStop").value = sig.stop_price || 0;
-    document.getElementById("fNotes").value = sig.execution_summary.slice(0, 180);
+    document.getElementById("fEntry").value = sig.last_price ?? sig.trigger_price ?? 0;
+    document.getElementById("fStop").value = sig.stop_price ?? 0;
+    document.getElementById("fNotes").value = execSummary.slice(0, 180);
     syncFillComboVisibility();
     recalcComboBp();
     openDialog(document.getElementById("fillModal"));
@@ -87,9 +95,10 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
   function openSettingsModal() {
     const appState = getState();
     const cap = (appState && appState.capital) || {};
-    if (cap.total_account_usd) document.getElementById("cAccount").value = Math.round(cap.total_account_usd);
-    if (cap.timeflies_cash_sleeve_usd) document.getElementById("cTfCap").value = Math.round(cap.timeflies_cash_sleeve_usd);
-    if (cap.timeflies_target_bp_usd) document.getElementById("cTfBp").value = Math.round(cap.timeflies_target_bp_usd);
+    if (cap.total_account_usd != null) document.getElementById("cAccount").value = Math.round(Number(cap.total_account_usd) || 0);
+    const tfSleeveVal = cap.timeflies_cash_sleeve_usd ?? cap.timeflies_sleeve_usd;
+    if (tfSleeveVal != null) document.getElementById("cTfCap").value = Math.round(Number(tfSleeveVal) || 0);
+    if (cap.timeflies_target_bp_usd != null) document.getElementById("cTfBp").value = Math.round(Number(cap.timeflies_target_bp_usd) || 0);
     if (cap.jdb_risk_pct != null && Number(cap.jdb_risk_pct) > 0) {
       document.getElementById("cJdbRisk").value = Number(cap.jdb_risk_pct).toFixed(1);
     } else if (cap.jdb_1r_usd && cap.jdb_sleeve_usd) {
@@ -134,24 +143,39 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     document.getElementById("btnConfirmFill").onclick = async (e) => {
       const btn = e.currentTarget;
       if (btn.disabled) return;
+      const qtyVal = parseInt(document.getElementById("fQty").value, 10);
+      if (!Number.isFinite(qtyVal) || qtyVal < 1) {
+        showToast("Quantity must be at least 1 to log a filled trade (recommended size was 0).", "error");
+        return;
+      }
+      const bpVal = parseFloat(document.getElementById("fBp").value);
+      const riskVal = parseFloat(document.getElementById("fRisk").value);
+      const entryVal = parseFloat(document.getElementById("fEntry").value);
+      const stopVal = parseFloat(document.getElementById("fStop").value);
+      if (!Number.isFinite(bpVal) || bpVal < 0 || !Number.isFinite(riskVal) || riskVal < 0) {
+        showToast("Buying Power and Risk must be valid non-negative numbers.", "error");
+        return;
+      }
       const origTxt = btn.textContent;
       btn.disabled = true;
       btn.textContent = "Saving...";
       try {
+        if (onMutation) onMutation();
         const comboA = parseFloat(document.getElementById("fComboABp").value) || 0;
         const comboB = parseFloat(document.getElementById("fComboBBp").value) || 0;
         const res = await api("/api/signals/fill", "POST", {
           signal_key: fillSignalKey,
           instrument: document.getElementById("fInstrument").value,
-          qty: parseInt(document.getElementById("fQty").value, 10) || 1,
-          buying_power_usd: parseFloat(document.getElementById("fBp").value) || 0,
+          qty: qtyVal,
+          buying_power_usd: bpVal,
           combo_a_bp_usd: comboA > 0 ? comboA : undefined,
           combo_b_bp_usd: comboB > 0 ? comboB : undefined,
-          risk_usd: parseFloat(document.getElementById("fRisk").value) || 0,
-          entry_price: parseFloat(document.getElementById("fEntry").value) || 0,
-          stop_price: parseFloat(document.getElementById("fStop").value) || 0,
+          risk_usd: riskVal,
+          entry_price: Number.isFinite(entryVal) ? entryVal : 0,
+          stop_price: Number.isFinite(stopVal) ? stopVal : 0,
           notes: document.getElementById("fNotes").value,
         });
+        if (onMutation) onMutation();
         closeDialog(document.getElementById("fillModal"));
         renderAll(res.state, true);
         showToast("Trade logged in Portfolio.", "success");
@@ -179,7 +203,9 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       btn.disabled = true;
       btn.textContent = "Closing...";
       try {
+        if (onMutation) onMutation();
         const res = await api("/api/positions/close", "POST", { id: closePosIdPending, pnl });
+        if (onMutation) onMutation();
         const closedId = closePosIdPending;
         closePosIdPending = null;
         closeDialog(document.getElementById("closePosModal"));
@@ -201,23 +227,33 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
 
     document.getElementById("btnApplyCustom").onclick = async (e) => {
       const btn = e.currentTarget;
+      const acctVal = parseFloat(document.getElementById("cAccount").value);
+      const tfCapVal = parseFloat(document.getElementById("cTfCap").value);
+      const tfBpVal = parseFloat(document.getElementById("cTfBp").value);
+      const riskPctVal = parseFloat(document.getElementById("cJdbRisk").value);
+      if (!Number.isFinite(acctVal) || acctVal < 500) {
+        showToast("Account size must be at least $500.", "error");
+        return;
+      }
       btn.disabled = true;
       btn.textContent = "Syncing...";
       try {
+        if (onMutation) onMutation();
         const stVal = document.getElementById("cStrategy").value;
         const res = await api("/api/custom-sync", "POST", {
           strategy: stVal,
           enable_mean_reversion: stVal === "mean_reversion" ? true : document.getElementById("cEnableMr").checked,
-          account: parseFloat(document.getElementById("cAccount").value) || 20000,
-          timeflies_capital: parseFloat(document.getElementById("cTfCap").value) || 3000,
-          timeflies_bp: parseFloat(document.getElementById("cTfBp").value) || 1000,
-          jdb_risk: (parseFloat(document.getElementById("cJdbRisk").value) || 2.0) / 100.0,
+          account: acctVal,
+          timeflies_capital: Number.isFinite(tfCapVal) && tfCapVal >= 0 ? tfCapVal : 0,
+          timeflies_bp: Number.isFinite(tfBpVal) && tfBpVal >= 0 ? tfBpVal : 0,
+          jdb_risk: (Number.isFinite(riskPctVal) && riskPctVal > 0 ? riskPctVal : 2.0) / 100.0,
           jdb_instrument: document.getElementById("cJdbInst").value,
           watchlist: document.getElementById("cWatchlist").value,
           refresh_cache: document.getElementById("chkRefresh").checked,
-        });
+        }, { timeoutMs: 120000 });
+        if (onMutation) onMutation();
         closeSettingsModal();
-        renderAll(res.state);
+        renderAll(res.state, true);
         showToast("Custom strategy & watchlist synced.", "success");
       } catch (err) {
         showToast(err.message, "error");
@@ -232,9 +268,13 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       btn.disabled = true;
       btn.textContent = "Syncing...";
       try {
+        if (onMutation) onMutation();
         const profile = document.getElementById("profileSelect").value;
         const refresh_cache = document.getElementById("chkRefresh").checked;
-        renderAll((await api("/api/sync", "POST", { profile, refresh_cache })).state);
+        await api("/api/sync", "POST", { profile, refresh_cache }, { timeoutMs: 120000 });
+        const polled = await api("/api/poll", "POST");
+        if (onMutation) onMutation();
+        renderAll(polled.state, true);
         closeSettingsModal();
         showToast(`Synced setups for ${profile}.`, "success");
       } catch (err) {
@@ -242,21 +282,6 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       } finally {
         btn.disabled = false;
         btn.textContent = "Sync Setups";
-      }
-    };
-
-    document.getElementById("profileSelect").onchange = async (e) => {
-      const profile = e.target.value;
-      document.getElementById("btnSync").disabled = true;
-      try {
-        await api("/api/sync", "POST", { profile, refresh_cache: false });
-        renderAll((await api("/api/poll", "POST")).state);
-        closeSettingsModal();
-        showToast(`Switched active profile to ${profile}.`, "success");
-      } catch (err) {
-        showToast(err.message, "error");
-      } finally {
-        document.getElementById("btnSync").disabled = false;
       }
     };
   }

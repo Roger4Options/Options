@@ -44,8 +44,10 @@ export function openDialog(backdropEl) {
   }
   backdropEl.classList.add("open");
   backdropEl.setAttribute("aria-hidden", "false");
-  const focusables = backdropEl.querySelectorAll(FOCUSABLE_SELECTOR);
-  if (focusables.length > 0 && focusables[0] instanceof HTMLElement) {
+  const focusables = [...backdropEl.querySelectorAll(FOCUSABLE_SELECTOR)].filter(
+    (el) => el instanceof HTMLElement && el.offsetParent !== null
+  );
+  if (focusables.length > 0) {
     focusables[0].focus();
   }
 }
@@ -72,7 +74,10 @@ export function handleDialogFocusTrap(e) {
   if (!focusables.length) return;
   const first = focusables[0];
   const last = focusables[focusables.length - 1];
-  if (e.shiftKey && document.activeElement === first) {
+  if (!topModal.contains(document.activeElement)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  } else if (e.shiftKey && document.activeElement === first) {
     e.preventDefault();
     last.focus();
   } else if (!e.shiftKey && document.activeElement === last) {

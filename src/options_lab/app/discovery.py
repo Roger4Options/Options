@@ -116,7 +116,7 @@ def currency_to_usd_rate(display_ccy: str) -> float:
 
 def validate_symbol(symbol: str) -> str:
     s = str(symbol or "").strip().upper()
-    if not _SAFE_SYMBOL_RE.match(s):
+    if not _SAFE_SYMBOL_RE.match(s) or s in (".", "..") or s.startswith(".") or ".." in s:
         raise ValueError(f"Invalid ticker symbol: '{symbol}'")
     return s
 
@@ -178,6 +178,8 @@ def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         items = raw.get("tickers", raw) if isinstance(raw, dict) else raw
+        if not isinstance(items, list):
+            return []
         out: list[dict[str, Any]] = []
         for row in items:
             if isinstance(row, dict) and row.get("symbol"):

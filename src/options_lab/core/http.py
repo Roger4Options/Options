@@ -90,6 +90,12 @@ def _read_capped(resp: Any, max_bytes: int) -> bytes:
     return bytes(data)
 
 
+def _redact_url_for_log(url: str) -> str:
+    """Strip query strings and fragments before logging URLs so API keys/tokens never leak to logs."""
+    p = urllib.parse.urlparse(url)
+    return f"{p.scheme}://{p.netloc}{p.path}" if p.scheme and p.netloc else "<url>"
+
+
 def safe_http_get_bytes(
     url: str,
     *,
@@ -102,7 +108,8 @@ def safe_http_get_bytes(
 ) -> bytes:
     """Perform a bounded, SSRF-checked HTTPS GET with retries on transient 429/5xx errors."""
     if enforce_public_https:
-        validate_public_https_url(url, resolve_dns=True)
+        if not validate_public_https_url(url, resolve_dns=True):
+            raise ValueError("URL must not be empty.")
         opener = urllib.request.build_opener(_SafeHTTPSRedirectHandler(resolve_dns=True))
     else:
         opener = urllib.request.build_opener()
@@ -125,7 +132,7 @@ def safe_http_get_bytes(
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
                 if retry_after and retry_after.isdigit():
                     wait = min(10.0, float(retry_after))
-                logger.warning("HTTP %s for %s; retrying in %.1fs", exc.code, url, wait)
+                logger.warning("HTTP %s for %s; retrying in %.1fs", exc.code, _redact_url_for_log(url), wait)
                 time.sleep(wait)
                 continue
             raise
@@ -133,7 +140,7 @@ def safe_http_get_bytes(
             last_exc = exc
             if attempt + 1 < attempts:
                 wait = backoff_sec * (2**attempt)
-                logger.warning("Network error for %s (%s); retrying in %.1fs", url, exc.reason, wait)
+                logger.warning("Network error for %s (%s); retrying in %.1fs", _redact_url_for_log(url), exc.reason, wait)
                 time.sleep(wait)
                 continue
             raise
@@ -190,9 +197,10 @@ def safe_http_post_json(
     max_bytes: int = 262_144,
 ) -> bytes:
     """Perform an SSRF-checked HTTPS JSON POST with bounded response reading."""
-    validate_public_https_url(url, resolve_dns=True)
+    if not validate_public_https_url(url, resolve_dns=True):
+        raise ValueError("URL must not be empty.")
     opener = urllib.request.build_opener(_SafeHTTPSRedirectHandler(resolve_dns=True))
-    body = json.dumps(payload).encode("utf-8")
+    body = json.dumps(payload, allow_nan=False).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,

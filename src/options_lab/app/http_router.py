@@ -80,7 +80,7 @@ def _get_signal_chart(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
         h._send_json({"ok": True, "chart": ctrl.get_signal_chart(key)})
     except KeyError as exc:
         h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
-    except Exception as exc:
+    except ValueError as exc:
         h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
 
@@ -93,7 +93,7 @@ def _get_position_chart(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
         h._send_json({"ok": True, "chart": ctrl.get_position_chart(pid)})
     except KeyError as exc:
         h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.NOT_FOUND)
-    except Exception as exc:
+    except ValueError as exc:
         h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
 
@@ -109,7 +109,7 @@ def _get_discovery_chart(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
         return
     try:
         h._send_json({"ok": True, "chart": ctrl.discovery_chart(sym)})
-    except Exception as exc:
+    except ValueError as exc:
         h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
 
@@ -294,7 +294,8 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(raw)
 
         def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
-            self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8", status=status)
+            raw = json.dumps(payload, allow_nan=False).encode("utf-8")
+            self._send_bytes(raw, "application/json; charset=utf-8", status=status)
 
         def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
             """Parse JSON request body strictly (reject malformed JSON or >1 MB payloads)."""

@@ -4,6 +4,7 @@ import {
   fmtUsd,
   humanInstMode,
   isBlockedSignal,
+  safeDecode,
   tip,
 } from "./js/formatters.js";
 import { api, createLatestGuard } from "./js/api.js";
@@ -44,8 +45,13 @@ let vizChartContext = null;
 let selectedActionKey = null;
 let currentActionQueue = [];
 let lastArmedCount = 0;
+let lastProfilesSig = "";
+let dismissBusy = false;
+let ackBusy = false;
+let spreadAuditBusy = false;
 const refreshGuard = createLatestGuard();
 const chartGuard = createLatestGuard();
+const invalidateRefresh = () => { refreshGuard.next(); };
 
 const TAB_STORAGE_KEY = "options_lab_active_tab";
 const EXPLORE_SUB_KEY = "options_lab_explore_sub";
@@ -76,6 +82,7 @@ function switchExploreSub(sub) {
     const on = btn.dataset.sub === activeExploreSub;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-selected", on ? "true" : "false");
+    btn.setAttribute("tabindex", on ? "0" : "-1");
   });
   document.querySelectorAll(".explore-subpanel").forEach(p => {
     p.classList.toggle("active", p.id === `explore-${activeExploreSub}`);
@@ -104,6 +111,7 @@ function switchTab(tabName, exploreSub = null) {
     const on = btn.dataset.tab === tabName;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-selected", on ? "true" : "false");
+    btn.setAttribute("tabindex", on ? "0" : "-1");
   });
   document.querySelectorAll(".tab-panel").forEach(panel => {
     panel.classList.toggle("active", panel.id === `panel-${tabName}`);
@@ -134,14 +142,26 @@ document.getElementById("exploreModeSwitch").addEventListener("click", (e) => {
   const btn = e.target.closest(".seg-btn");
   if (btn && btn.dataset.sub) switchExploreSub(btn.dataset.sub);
 });
+document.getElementById("exploreModeSwitch").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const btns = [...document.querySelectorAll("#exploreModeSwitch .seg-btn")];
+  const idx = btns.indexOf(document.activeElement);
+  if (idx < 0) return;
+  e.preventDefault();
+  const next = btns[(idx + (e.key === "ArrowRight" ? 1 : btns.length - 1)) % btns.length];
+  if (next) {
+    next.focus();
+    switchExploreSub(next.dataset.sub);
+  }
+});
 
 if ("Notification" in window && Notification.permission === "granted") {
   document.getElementById("btnNotif").textContent = "Browser Alerts ON";
 }
 
-function selectActionSignal(encKey) {
-  selectedActionKey = decodeURIComponent(encKey);
-  renderActionDesk(currentActionQueue, lastArmedCount, false);
+function selectActionSignal(encKey, restoreFocus = false) {
+  selectedActionKey = safeDecode(encKey);
+  renderActionDesk(currentActionQueue, lastArmedCount, false, restoreFocus);
 }
 
 async function copyInspectorTicket(btn) {
@@ -149,7 +169,7 @@ async function copyInspectorTicket(btn) {
   if (!sig || !sig.execution_summary) return;
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(sig.execution_summary);
+      await navigator.clipboard.writeText(cleanCopy(sig.execution_summary));
       const orig = btn.textContent;
       btn.textContent = "Copied \u2713";
       setTimeout(() => { btn.textContent = orig; }, 1400);
@@ -161,7 +181,7 @@ async function copyInspectorTicket(btn) {
   }
 }
 
-function renderActionDesk(queue, armedCount, scrollSelected = false) {
+function renderActionDesk(queue, armedCount, scrollSelected = false, restoreFocus = false) {
   currentActionQueue = queue || [];
   lastArmedCount = armedCount || 0;
   selectedActionKey = renderActionDeskView({
@@ -169,6 +189,7 @@ function renderActionDesk(queue, armedCount, scrollSelected = false) {
     armedCount: lastArmedCount,
     selectedKey: selectedActionKey,
     scrollSelected,
+    restoreFocus,
   });
 }
 
@@ -195,12 +216,14 @@ function renderExecutiveHeader(state, { cap, macro, pos, queue, entries, openPos
   if (hbText) hbText.textContent = hasPoll ? "· Live" : "· Idle";
 
   const sel = document.getElementById("profileSelect");
-  if (sel && (!sel.options.length || sel.value !== state.active_profile)) {
+  const profSig = JSON.stringify({ active: state.active_profile, profiles: state.profiles || [] });
+  if (sel && (!sel.options.length || profSig !== lastProfilesSig)) {
+    lastProfilesSig = profSig;
     sel.innerHTML = (state.profiles || []).map(p => {
       const tag = p.strategy_mode === "barbell"
         ? "BARBELL"
         : (p.strategy_mode === "timeflies_only" ? "TIMEFLIES" : (p.strategy_mode === "mean_reversion_only" ? "2-DAY DIPS" : "JDB ONLY"));
-      const instPart = (p.strategy_mode === "timeflies_only" || p.strategy_mode === "mean_reversion_only") ? "" : ` · ${p.jdb_instrument.toUpperCase()}`;
+      const instPart = (p.strategy_mode === "timeflies_only" || p.strategy_mode === "mean_reversion_only") ? "" : ` · ${String(p.jdb_instrument || "").toUpperCase()}`;
       return `<option value="${esc(p.name)}" ${p.name === state.active_profile ? "selected" : ""}>${esc(p.name)} [${tag} · ${fmtUsd(p.account)}${esc(instPart)}]</option>`;
     }).join("");
   }
@@ -232,14 +255,14 @@ function renderExecutiveHeader(state, { cap, macro, pos, queue, entries, openPos
     </div>
     <div class="kpi" style="--accent: ${totUnrl == null ? "var(--border-strong)" : (totUnrl >= 0 ? "var(--green)" : "var(--red)")};">
       <div class="label">Open Return on BP ${tip("bp", "tip-down")}</div>
-      <div class="value" style="color:${unrlCol};">${unrlPrimary} <span style="font-size:13px;font-weight:600;color:${unrlCol};opacity:0.88;">${totUnrl != null ? `(${totUnrl >= 0 ? "+" : ""}${fmtUsd(totUnrl)})` : ""}</span></div>
+      <div class="value" style="color:${unrlCol};">${esc(unrlPrimary)} <span style="font-size:13px;font-weight:600;color:${unrlCol};opacity:0.88;">${totUnrl != null ? `(${totUnrl >= 0 ? "+" : ""}${fmtUsd(totUnrl)})` : ""}</span></div>
       <div class="sub">${openPos.length} open · ${jrn.has_estimated_marks ? "Includes option est." : "Live mark-to-market"}</div>
     </div>
     <div class="kpi" style="--accent: ${jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--border-strong)")};">
       <div class="label">Available Risk Budget ${tip("r1", "tip-down tip-left")}</div>
       <div class="value">${fmtUsd(jdbRem)}</div>
       <div class="mini-bar"><div class="mini-bar-fill" style="width:${jdbUsedPct}%;background:${jdbBarCol};"></div></div>
-      <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${pos.jdb_capacity_status === "OVER_CAP" ? "At Cap" : (pos.jdb_capacity_status || "OK")})</div>
+      <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${esc(pos.jdb_capacity_status === "OVER_CAP" ? "At Cap" : (pos.jdb_capacity_status || "OK"))})</div>
     </div>
   `;
 
@@ -260,7 +283,7 @@ function renderExecutiveHeader(state, { cap, macro, pos, queue, entries, openPos
   document.getElementById("macroBanner").innerHTML = `
     <div class="macro-chips">
       <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${esc(cleanCopy(macro.jdb_macro_verdict || "—"))}</span></div>
-      <div class="macro-chip"><span class="k">Breadth ${tip("breadth", "tip-down")}</span><span class="v tabular">${macro.breadth_above_ema20_pct ?? "—"}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${macro.semis_below_ema20 || "—"}</span></div>
+      <div class="macro-chip"><span class="k">Breadth ${tip("breadth", "tip-down")}</span><span class="v tabular">${esc(macro.breadth_above_ema20_pct ?? "—")}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${esc(macro.semis_below_ema20 || "—")}</span></div>
       <div class="macro-chip"><span class="k">TimeFlies Vol / VRP ${tip("vrp", "tip-down")}</span><span class="v">${esc(cleanCopy(String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")))}</span></div>
       ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">2-Day Dips</span><span class="v">${esc(macro.mr_verdict)}</span></div>` : ""}
     </div>
@@ -354,7 +377,7 @@ function renderAll(state, force = false) {
 
 // ── ENTRY & OPEN-POSITION CHART MODAL + BROKER SPREAD AUDITOR ────────────────
 async function openVizModal(encKey) {
-  const key = decodeURIComponent(encKey);
+  const key = safeDecode(encKey);
   const req = chartGuard.next();
   vizSignalKey = key;
   vizChartContext = null;
@@ -435,35 +458,51 @@ function applySpreadPreset(idx) {
 }
 
 document.getElementById("btnRunSpreadAudit").onclick = async () => {
-  if (!vizChartContext) return;
+  if (!vizChartContext || spreadAuditBusy) return;
+  const fields = {
+    long_strike: parseFloat(document.getElementById("saKLong").value),
+    short_strike: parseFloat(document.getElementById("saKShort").value),
+    long_bid: parseFloat(document.getElementById("saLBid").value),
+    long_ask: parseFloat(document.getElementById("saLAsk").value),
+    short_bid: parseFloat(document.getElementById("saSBid").value),
+    short_ask: parseFloat(document.getElementById("saSAsk").value),
+  };
+  if (Object.values(fields).some(v => !Number.isFinite(v))) {
+    document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">Please enter valid numbers for all strikes and Bid/Ask quotes.</span>`;
+    return;
+  }
+  spreadAuditBusy = true;
   const risk1r = (appState && appState.capital && appState.capital.jdb_1r_usd) ? appState.capital.jdb_1r_usd : 500;
   try {
     const res = await api("/api/tools/spread-check", "POST", {
       direction: vizChartContext.direction,
-      long_strike: parseFloat(document.getElementById("saKLong").value),
-      short_strike: parseFloat(document.getElementById("saKShort").value),
-      long_bid: parseFloat(document.getElementById("saLBid").value),
-      long_ask: parseFloat(document.getElementById("saLAsk").value),
-      short_bid: parseFloat(document.getElementById("saSBid").value),
-      short_ask: parseFloat(document.getElementById("saSAsk").value),
+      ...fields,
       risk_usd: risk1r,
     });
-    const a = res.audit;
-    const col = a.verdict.startsWith("PASS") ? "var(--green)" : "var(--red)";
+    const a = res.audit || {};
+    const col = String(a.verdict || "").startsWith("PASS") ? "var(--green)" : "var(--red)";
     document.getElementById("spreadAuditResult").innerHTML =
       `<b style="color:${col}">[${esc(a.verdict)}]</b> Mid Debit $${esc(a.mid_debit)} (Worst $${esc(a.worst_debit)}) · R/R <b>${esc(a.rr_mid)}x</b> (Worst ${esc(a.rr_worst)}x) · Half-Spread ${esc(a.max_half_spread_pct)}% · BE ${esc(a.breakeven_mid)} · <b>${esc(a.contracts_1r)}x</b> for 1R ($${esc(a.total_risk_usd)})`;
   } catch (err) {
     document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`;
+  } finally {
+    spreadAuditBusy = false;
   }
 };
 
 async function dismissSig(encKey) {
+  if (dismissBusy) return;
+  dismissBusy = true;
   try {
-    const res = await api("/api/signals/dismiss", "POST", { signal_key: decodeURIComponent(encKey) });
-    renderAll(res.state);
+    invalidateRefresh();
+    const res = await api("/api/signals/dismiss", "POST", { signal_key: safeDecode(encKey) });
+    invalidateRefresh();
+    renderAll(res.state, true);
     showToast("Signal dismissed.", "info");
   } catch (err) {
     showToast(err.message || "Failed to dismiss signal.", "error");
+  } finally {
+    dismissBusy = false;
   }
 }
 
@@ -475,12 +514,17 @@ const modalsMod = createModalsModule({
   closeDialog,
   getState: () => appState,
   renderAll,
+  onMutation: invalidateRefresh,
 });
 modalsMod.bindEvents();
 const { closeAllModals, openFillModal, closePos } = modalsMod;
 
-document.getElementById("btnCloseViz").onclick = () => closeDialog(document.getElementById("vizModal"));
+document.getElementById("btnCloseViz").onclick = () => {
+  chartGuard.next();
+  closeDialog(document.getElementById("vizModal"));
+};
 document.getElementById("btnVizFill").onclick = () => {
+  chartGuard.next();
   closeDialog(document.getElementById("vizModal"));
   if (vizSignalKey) openFillModal(encodeURIComponent(vizSignalKey));
 };
@@ -488,6 +532,7 @@ document.getElementById("btnVizFill").onclick = () => {
 document.addEventListener("keydown", (e) => {
   handleDialogFocusTrap(e);
   if (e.key === "Escape") {
+    chartGuard.next();
     closeAllModals();
     return;
   }
@@ -502,7 +547,8 @@ document.addEventListener("keydown", (e) => {
       : Math.max(0, curIdx - 1);
     if (nextIdx !== curIdx || !selectedActionKey) {
       selectedActionKey = currentActionQueue[nextIdx].signal_key;
-      renderActionDesk(currentActionQueue, lastArmedCount, true);
+      const focusInQueue = Boolean(document.activeElement && document.activeElement.closest("#actionQueueList"));
+      renderActionDesk(currentActionQueue, lastArmedCount, true, focusInQueue);
     }
   }
 });
@@ -512,7 +558,10 @@ document.getElementById("btnPoll").onclick = async (e) => {
   const orig = btn.innerHTML;
   btn.disabled = true; btn.textContent = "Polling...";
   try {
-    renderAll((await api("/api/poll", "POST")).state);
+    invalidateRefresh();
+    const res = await api("/api/poll", "POST");
+    invalidateRefresh();
+    renderAll(res.state, true);
     setOfflineBanner("");
   } catch (err) { showToast(err.message, "error"); }
   finally { btn.disabled = false; btn.innerHTML = orig; }
@@ -523,18 +572,26 @@ document.getElementById("btnFeedDigest").onclick = async (e) => {
   const orig = btn.textContent;
   btn.disabled = true; btn.textContent = "Sending...";
   try {
+    invalidateRefresh();
     const res = await api("/api/actions/send-digest", "POST", { digest_type: "auto", force: true });
-    renderAll(res.state);
+    invalidateRefresh();
+    renderAll(res.state, true);
     showToast(`${res.result.digest.title} sent.`, "success", 6000);
   } catch (err) { showToast(err.message, "error"); }
   finally { btn.disabled = false; btn.textContent = orig; }
 };
 
 document.getElementById("btnAckAll").onclick = async () => {
+  if (ackBusy) return;
+  ackBusy = true;
   try {
-    renderAll((await api("/api/alerts/ack", "POST", {})).state);
+    invalidateRefresh();
+    const res = await api("/api/alerts/ack", "POST", {});
+    invalidateRefresh();
+    renderAll(res.state, true);
     showToast("All alerts marked read.", "info");
   } catch (err) { showToast(err.message, "error"); }
+  finally { ackBusy = false; }
 };
 
 document.getElementById("btnNotif").onclick = async () => {
@@ -548,8 +605,11 @@ document.getElementById("btnNotif").onclick = async () => {
 
 document.getElementById("filterTabs").onclick = (e) => {
   if (!e.target.classList.contains("tab")) return;
-  document.querySelectorAll("#filterTabs .tab").forEach(t => t.classList.remove("active"));
-  e.target.classList.add("active");
+  document.querySelectorAll("#filterTabs .tab").forEach(t => {
+    const on = t === e.target;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-pressed", on ? "true" : "false");
+  });
   activeFilter = e.target.dataset.filter;
   renderRadarTable();
 };
@@ -570,11 +630,12 @@ const discoveryMod = createDiscoveryModule({
     vizSignalKey = null;
     vizChartContext = null;
   },
+  onMutation: invalidateRefresh,
 });
 discoveryMod.bindEvents();
 const { manageCustomTicker, openDiscoveryChart, inspectGlobalSymbol } = discoveryMod;
 
-const jdbFeedMod = createJdbFeedModule({ api, showToast, renderAll });
+const jdbFeedMod = createJdbFeedModule({ api, showToast, renderAll, onMutation: invalidateRefresh });
 jdbFeedMod.bindEvents();
 const { renderJdbFeed, deleteJdbPostItem } = jdbFeedMod;
 
@@ -585,27 +646,27 @@ function dispatchDataAction(el, e) {
   if (el.tagName === "A") e.preventDefault();
   switch (action) {
     case "switch-tab": switchTab(el.dataset.tab || "today", el.dataset.sub || null); break;
-    case "select-signal": if (el.dataset.key) selectActionSignal(el.dataset.key); break;
+    case "select-signal": if (el.dataset.key) selectActionSignal(el.dataset.key, e.type === "keydown"); break;
     case "open-viz": if (el.dataset.key) openVizModal(el.dataset.key); break;
-    case "open-pos-viz": if (el.dataset.id) openPositionVizModal(decodeURIComponent(el.dataset.id)); break;
+    case "open-pos-viz": if (el.dataset.id) openPositionVizModal(safeDecode(el.dataset.id)); break;
     case "open-fill": if (el.dataset.key) openFillModal(el.dataset.key); break;
     case "dismiss-sig": if (el.dataset.key) dismissSig(el.dataset.key); break;
-    case "close-pos": if (el.dataset.id) closePos(decodeURIComponent(el.dataset.id)); break;
+    case "close-pos": if (el.dataset.id) closePos(safeDecode(el.dataset.id)); break;
     case "copy-ticket": copyInspectorTicket(el); break;
     case "apply-spread-preset": applySpreadPreset(Number(el.dataset.idx || 0)); break;
-    case "inspect-symbol": if (el.dataset.sym) inspectGlobalSymbol(decodeURIComponent(el.dataset.sym)); break;
-    case "open-disc-chart": if (el.dataset.sym) openDiscoveryChart(decodeURIComponent(el.dataset.sym)); break;
+    case "inspect-symbol": if (el.dataset.sym) inspectGlobalSymbol(safeDecode(el.dataset.sym)); break;
+    case "open-disc-chart": if (el.dataset.sym) openDiscoveryChart(safeDecode(el.dataset.sym)); break;
     case "manage-custom":
       if (el.dataset.sym) {
         manageCustomTicker(
           el.dataset.op || "add",
-          decodeURIComponent(el.dataset.sym),
-          decodeURIComponent(el.dataset.cat || "Custom_Discovery"),
-          decodeURIComponent(el.dataset.note || ""),
+          safeDecode(el.dataset.sym),
+          safeDecode(el.dataset.cat || "Custom_Discovery"),
+          safeDecode(el.dataset.note || ""),
         );
       }
       break;
-    case "delete-jdb-post": if (el.dataset.id) deleteJdbPostItem(decodeURIComponent(el.dataset.id)); break;
+    case "delete-jdb-post": if (el.dataset.id) deleteJdbPostItem(safeDecode(el.dataset.id)); break;
     default: break;
   }
 }

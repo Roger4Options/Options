@@ -7,7 +7,10 @@ import dataclasses
 import datetime as dt
 import io
 import logging
+import math
+import re
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import Literal
 
@@ -152,7 +155,7 @@ def load_csv_bars(path: Path) -> list[Bar]:
                 h = float(row[cols["high"]])
                 low = float(row[cols["low"]])
                 c = float(row[cols["close"]])
-                if min(o, h, low, c) <= 0:
+                if not all(math.isfinite(v) and v > 0.0 for v in (o, h, low, c)):
                     continue
                 bars.append(Bar(d, o, h, low, c))
             except (ValueError, KeyError):
@@ -177,12 +180,35 @@ def _slice_bars_to_years(bars: list[Bar], years: int) -> list[Bar]:
     return sliced if sliced else bars
 
 
+def _safe_cache_stem(ticker: str) -> str:
+    """Convert a ticker symbol to a traversal-proof cache filename stem."""
+    raw = str(ticker or "").strip()
+    if not raw or raw in (".", "..") or ".." in raw:
+        raise ValueError(f"Unsafe ticker symbol for cache path: '{ticker}'")
+    stem = raw.replace("^", "IDX_")
+    stem = re.sub(r"[^A-Za-z0-9._-]", "_", stem).strip(".")
+    if not stem or ".." in stem:
+        raise ValueError(f"Unsafe ticker symbol for cache path: '{ticker}'")
+    return stem
+
+
+def _cache_file_path(cache_dir: Path, filename: str) -> Path:
+    base = cache_dir.resolve()
+    cand = (cache_dir / filename).resolve()
+    if not cand.is_relative_to(base):
+        raise ValueError(f"Cache path escaped cache_dir: '{filename}'")
+    return cand
+
+
 def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
-    """Fetch daily OHLC from Yahoo Finance chart JSON endpoint via stdlib urllib."""
+    """Fetch daily OHLC from Yahoo Finance chart JSON endpoint via hardened core.http."""
+    enc_ticker = urllib.parse.quote(str(ticker or "").strip(), safe="")
+    if not enc_ticker or str(ticker or "").strip() in (".", ".."):
+        raise ValueError(f"Invalid ticker symbol: '{ticker}'")
     end_ts = int(dt.datetime.now(dt.UTC).timestamp())
     start_ts = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=years * 366)).timestamp())
     url = (
-        f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{enc_ticker}"
         f"?period1={start_ts}&period2={end_ts}&interval=1d&events=div%2Csplits"
     )
     payload = safe_http_get_json(url, timeout=20.0, max_bytes=8 * 1024 * 1024, retries=2)
@@ -193,11 +219,15 @@ def fetch_yahoo_bars(ticker: str, years: int = 15) -> list[Bar]:
     bars: list[Bar] = []
     for i, ts in enumerate(timestamps):
         o, h, low, c = quote["open"][i], quote["high"][i], quote["low"][i], quote["close"][i]
-        if None in (o, h, low, c) or min(o, h, low, c) <= 0:
+        if None in (o, h, low, c):
             continue
-        scale = (adj[i] / c) if (adj and adj[i] is not None and adj[i] > 0) else 1.0
+        vals = (float(o), float(h), float(low), float(c))
+        if not all(math.isfinite(v) and v > 0.0 for v in vals):
+            continue
+        adj_v = float(adj[i]) if (adj and adj[i] is not None) else None
+        scale = (adj_v / vals[3]) if (adj_v is not None and math.isfinite(adj_v) and adj_v > 0.0) else 1.0
         d = dt.datetime.fromtimestamp(ts, tz=dt.UTC).date()
-        bars.append(Bar(d, o * scale, h * scale, low * scale, c * scale))
+        bars.append(Bar(d, vals[0] * scale, vals[1] * scale, vals[2] * scale, vals[3] * scale))
     return sorted(bars, key=lambda b: b.date)
 
 
@@ -258,18 +288,26 @@ def load_or_fetch_yahoo_bars(
     instead of storing duplicate 12y/15y CSV copies for the same ticker.
     """
     cache_path: Path | None = None
+    safe_name = _safe_cache_stem(ticker) if cache_dir is not None else ""
+
+    def _safe_load_cached(p: Path) -> list[Bar]:
+        try:
+            return load_csv_bars(p)
+        except (OSError, ValueError, KeyError) as exc:
+            logger.warning("Ignoring corrupt/empty cache file %s: %s", p.name, exc)
+            return []
+
     if cache_dir is not None:
-        safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
-        exact_path = cache_dir / f"{safe_name}_{years}y_1d.csv"
-        unified_30y = cache_dir / f"{safe_name}_30y_1d.csv"
+        exact_path = _cache_file_path(cache_dir, f"{safe_name}_{years}y_1d.csv")
+        unified_30y = _cache_file_path(cache_dir, f"{safe_name}_30y_1d.csv")
         cache_path = exact_path
         if not refresh_cache:
             if _is_cache_fresh(exact_path, max_cache_age_hours):
-                cached = load_csv_bars(exact_path)
+                cached = _safe_load_cached(exact_path)
                 if cached:
                     return cached
             if years < 30 and _is_cache_fresh(unified_30y, max_cache_age_hours):
-                cached = load_csv_bars(unified_30y)
+                cached = _safe_load_cached(unified_30y)
                 if cached:
                     return _slice_bars_to_years(cached, years)
             if cache_dir.exists():
@@ -279,7 +317,7 @@ def load_or_fetch_yahoo_bars(
                     except (ValueError, IndexError):
                         continue
                     if cand_years >= years and _is_cache_fresh(cand, max_cache_age_hours):
-                        cached = load_csv_bars(cand)
+                        cached = _safe_load_cached(cand)
                         if cached:
                             return _slice_bars_to_years(cached, years)
     fetch_years = max(years, 30) if (cache_dir is not None and (refresh_cache or max_cache_age_hours is not None)) else years
@@ -290,10 +328,12 @@ def load_or_fetch_yahoo_bars(
     except Exception as exc:
         # Graceful fallback to stale cache if Yahoo is momentarily unreachable — log explicitly!
         if cache_dir is not None:
-            safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
-            for fallback in (cache_dir / f"{safe_name}_{years}y_1d.csv", cache_dir / f"{safe_name}_30y_1d.csv"):
+            for fallback in (
+                _cache_file_path(cache_dir, f"{safe_name}_{years}y_1d.csv"),
+                _cache_file_path(cache_dir, f"{safe_name}_30y_1d.csv"),
+            ):
                 if fallback.exists():
-                    cached = load_csv_bars(fallback)
+                    cached = _safe_load_cached(fallback)
                     if cached:
                         age_h = round((dt.datetime.now().timestamp() - fallback.stat().st_mtime) / 3600.0, 1)
                         msg = f"Yahoo fetch failed for {ticker} ({exc}); using stale cache {fallback.name} ({age_h}h old)"
@@ -303,8 +343,7 @@ def load_or_fetch_yahoo_bars(
                         return _slice_bars_to_years(cached, years)
         raise
     if cache_dir is not None and bars:
-        safe_name = ticker.replace("^", "IDX_").replace("/", "_").replace(":", "_")
-        save_path = (cache_dir / f"{safe_name}_30y_1d.csv") if fetch_years >= 30 else cache_path
+        save_path = _cache_file_path(cache_dir, f"{safe_name}_30y_1d.csv") if fetch_years >= 30 else cache_path
         if save_path is not None:
             save_csv_bars(save_path, bars)
     return _slice_bars_to_years(bars, years) if fetch_years > years else bars
