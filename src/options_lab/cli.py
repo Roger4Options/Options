@@ -65,6 +65,7 @@ from options_lab.app.scheduler import (
     send_weekly_digest,
 )
 from options_lab.app.web import SignalAppController, run_headless_watcher, run_web_app
+from options_lab.core.paths import resolve_workspace_root
 from options_lab.core.profiles import (
     DEFAULT_BARBELL_MAX_ACCOUNT_USD,
 )
@@ -86,23 +87,6 @@ from options_lab.strategies.jdb import options_check as jdb_opt_mod
 from options_lab.strategies.mean_reversion import advisor as mr_mod
 from options_lab.strategies.timeflies import advisor as tf_advisor_mod
 from options_lab.strategies.vix_curl import advisor as vix_curl_mod
-
-
-def resolve_workspace_root() -> Path:
-    """Resolve workspace root cleanly on Windows, macOS, and Linux (wheel or git checkout)."""
-    env_home = os.environ.get("OPTIONS_LAB_HOME", "").strip()
-    if env_home:
-        p = Path(env_home).expanduser().resolve()
-        if p.exists():
-            return p
-    cwd = Path.cwd().resolve()
-    if (cwd / "config" / "profiles.json").exists():
-        return cwd
-    pkg_repo = Path(__file__).resolve().parents[2]
-    if (pkg_repo / "config" / "profiles.json").exists() or (pkg_repo / "run.py").exists():
-        return pkg_repo
-    return cwd
-
 
 ROOT = resolve_workspace_root()
 PROFILES_PATH = ROOT / "config" / "profiles.json"

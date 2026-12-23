@@ -34,6 +34,35 @@ class TestCrossPlatformSDLC(unittest.TestCase):
         self.assertEqual(poetry["scripts"]["options-lab"], "options_lab.cli:main")
         # Pure stdlib runtime guarantee: only 'python' in main dependencies
         self.assertEqual(list(poetry["dependencies"].keys()), ["python"])
+        # Package metadata & PEP 561 / __main__ hygiene
+        import options_lab
+        from options_lab.core.paths import resolve_workspace_root as core_resolve_root
+
+        self.assertEqual(options_lab.__version__, poetry["version"])
+        self.assertTrue((ROOT / "src" / "options_lab" / "py.typed").exists())
+        self.assertTrue((ROOT / "src" / "options_lab" / "__main__.py").exists())
+        self.assertEqual(core_resolve_root(), resolve_workspace_root())
+
+        # Modular Phase B splits remain importable directly and via backward-compatible facades
+        from options_lab.app import http_router, journal, valuation, web
+        from options_lab.strategies.jdb import advisor as jdb_advisor
+        from options_lab.strategies.jdb import report as jdb_report
+
+        self.assertIs(web._make_handler, http_router._make_handler)
+        self.assertIs(journal.compute_signal_max_return, valuation.compute_signal_max_return)
+        self.assertIs(jdb_advisor.render_markdown_report, jdb_report.render_markdown_report)
+
+        # No hardcoded parents[4] root assumptions left in strategy advisors
+        for rel in (
+            "src/options_lab/strategies/ddo/advisor.py",
+            "src/options_lab/strategies/mean_reversion/advisor.py",
+            "src/options_lab/strategies/vix_curl/advisor.py",
+        ):
+            self.assertNotIn("parents[4]", (ROOT / rel).read_text(encoding="utf-8"))
+
+        # Standardized docs/ddo filenames matching the other 4 strategies
+        self.assertTrue((ROOT / "docs" / "ddo" / "strategy_report.md").exists())
+        self.assertTrue((ROOT / "docs" / "ddo" / "backtest_results_and_interpretation.md").exists())
 
     def test_installable_cli_resolves_root_and_runs_help(self) -> None:
         resolved = resolve_workspace_root()

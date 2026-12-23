@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 JDB (@JDB_trading) Live Option-Chain Cake-vs-Cherry Intrinsic-Value R/R Validator.
 
@@ -15,8 +14,8 @@ Implements JDB's exact "mental math" pre-trade check (Nov 16, 2023 thread):
   - Verifies JDB's hard gate: Combined R/R >= 5.0x (and checks bid-ask half-spread & IV skew).
 
 Usage:
-  python src/jdb_options_check.py --sample-live
-  python src/jdb_options_check.py --json data/live_quotes_2026_12_11.json
+  python run.py options-check --sample-live
+  python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --fill ask
 """
 
 from __future__ import annotations

@@ -51,9 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           node --check src/options_lab/app/static/app.js
-          node --check src/options_lab/app/static/js/formatters.js
-          node --check src/options_lab/app/static/js/api.js
-          node --check src/options_lab/app/static/js/a11y.js
+          for f in src/options_lab/app/static/js/*.js; do node --check "$f"; done
           node --test tests/js/formatters.test.mjs
 
       - name: Run full zero-dependency unit, integration & E2E test suite

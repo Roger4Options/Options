@@ -19,6 +19,7 @@ from options_lab.core.calendar import snap_occ_friday_expiry as _snap_friday_exp
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
 from options_lab.core.indicators import compute_atr
 from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.paths import resolve_workspace_root
 from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.strategies.vix_curl.backtest import (
     VixCurlConfig,
@@ -219,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json-out", type=Path, default=Path("out/vix_curl_action_plan.json"))
     args = p.parse_args(argv)
 
-    root = Path(__file__).resolve().parents[4]
+    root = resolve_workspace_root()
     cache_dir = root / "data" / "cache"
     spy_bars = load_or_fetch_yahoo_bars("SPY", years=15, cache_dir=cache_dir, refresh_cache=args.refresh_cache)
     vix_bars = load_or_fetch_yahoo_bars("^VIX", years=15, cache_dir=cache_dir, refresh_cache=args.refresh_cache)

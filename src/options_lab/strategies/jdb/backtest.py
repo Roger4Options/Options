@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 JDB (@JDB_trading) Quantitative Strategy Scanner & Backtesting Engine.
 
@@ -13,9 +12,8 @@ Zero-dependency Python 3.12 implementation formalizing:
                  3-strike OTM options)" staged hand-off simulator.
 
 Usage:
-  python src/jdb_backtest.py --demo
-  python src/jdb_backtest.py --csv data/NVDA_daily.csv --timeframe W
-  python src/jdb_backtest.py --ticker SOXX --timeframe W --years 15
+  python -m options_lab.strategies.jdb.backtest --demo
+  python -m options_lab.strategies.jdb.backtest --ticker SOXX --timeframe W --years 15
 """
 
 from __future__ import annotations

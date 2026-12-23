@@ -21,6 +21,8 @@ Thumbs.db
 
 # Market data cache, machine-readable outputs, secrets & personal live trade ledger
 data/cache/
+data/.*.lock
+data/*.lock
 data/positions.json
 data/custom_tickers.json
 data/jdb_posts.json

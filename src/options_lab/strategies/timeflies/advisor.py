@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Simon Black ("Plenitude Trading") — TimeFlies Live Weekly Options Advisor.
 
@@ -16,8 +15,8 @@ for the upcoming weekly TimeFlies cycle:
      so you can inspect the "Perfect Curve" tent right in the Markdown action plan.
 
 Usage:
-  python src/timeflies_advisor.py --account 20000 --md-out docs/timeflies_live_action_plan.md
-  python src/timeflies_advisor.py --account 20000 --refresh-cache --md-out docs/timeflies_live_action_plan.md
+  python run.py timeflies --account 20000 --refresh-cache
+  options-lab timeflies --account 20000 --md-out reports/timeflies_live_action_plan.md
 """
 
 from __future__ import annotations

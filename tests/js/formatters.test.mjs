@@ -14,6 +14,16 @@ import {
   tip,
 } from "../../src/options_lab/app/static/js/formatters.js";
 import { createLatestGuard } from "../../src/options_lab/app/static/js/api.js";
+import { shortSimPct, shortVehicleFlag } from "../../src/options_lab/app/static/js/action_desk.js";
+import { renderCardMiniViz } from "../../src/options_lab/app/static/js/charts.js";
+import { createDiscoveryModule } from "../../src/options_lab/app/static/js/discovery.js";
+import {
+  humanChange,
+  humanSentiment,
+  humanVerdict,
+  sentimentBadgeCls,
+  verdictBadgeCls,
+} from "../../src/options_lab/app/static/js/jdb_feed.js";
 
 test("esc neutralizes HTML and attribute XSS payloads", () => {
   const payload = `<img src=x onerror="alert('xss')"> & 'quotes'`;
@@ -63,4 +73,29 @@ test("createLatestGuard aborts superseded requests and marks only latest current
   assert.equal(guard.isCurrent(r1.id), false);
   assert.equal(guard.isCurrent(r2.id), true);
   assert.equal(r2.signal.aborted, false);
+});
+
+test("modularized ES modules (charts, action_desk, discovery, jdb_feed) load and format cleanly", () => {
+  assert.equal(shortVehicleFlag("EU Option Spread (3x)"), "3x");
+  assert.equal(shortVehicleFlag("JDB Original"), "JDB");
+  assert.equal(shortSimPct({ available: true, sim_pnl_usd: 120, sim_bp_pct: 12.5 }), "+12.5%");
+  assert.equal(shortSimPct({ available: false }), null);
+
+  const mini = renderCardMiniViz({
+    signal_key: "k1",
+    trigger_price: 100,
+    last_price: 105,
+    stop_price: 90,
+    target_price: 150,
+    max_return: { return_on_bp_pct: 120 },
+    simulated_pnl: { available: true, sim_pnl_usd: 50, label: "+10%", viz: { kind: "jdb_payoff_track", entry_pos_pct: 18, live_pos_pct: 30 } },
+  });
+  assert.ok(mini.includes("<svg") && mini.includes("Entry 100"));
+
+  assert.equal(typeof createDiscoveryModule, "function");
+  assert.equal(humanSentiment("BULLISH"), "Bullish");
+  assert.equal(sentimentBadgeCls("BEARISH"), "b-invalid");
+  assert.equal(humanChange("DIRECTION_FLIP"), "Direction Flip");
+  assert.equal(humanVerdict("ALIGNED"), "Aligned \u2713");
+  assert.equal(verdictBadgeCls("CONFLICT"), "b-invalid");
 });

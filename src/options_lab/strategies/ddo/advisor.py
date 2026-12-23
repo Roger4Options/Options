@@ -25,6 +25,7 @@ from options_lab.core.calendar import is_us_market_holiday
 from options_lab.core.calendar import snap_occ_friday_expiry as _snap_to_trading_friday
 from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_realized_vol
+from options_lab.core.paths import resolve_workspace_root
 from options_lab.strategies.ddo.backtest import (
     DDOBacktestConfig,
     StrategyId,
@@ -264,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json-out", type=Path, default=Path("out/ddo_weekly_action_plan.json"))
     args = p.parse_args(argv)
 
-    root = Path(__file__).resolve().parents[4]
+    root = resolve_workspace_root()
     cache_dir = root / "data" / "cache"
     bars, vol_map, prof = load_symbol_and_vol_series(args.symbol, 12, cache_dir, args.refresh_cache)
     acfg = DDOAdvisorConfig(

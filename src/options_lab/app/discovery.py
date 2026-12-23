@@ -137,6 +137,21 @@ def infer_exchange_and_currency(symbol: str) -> dict[str, Any]:
 def list_universe_packs(root_dir: Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for key, (rel_path, label) in UNIVERSE_PACKS.items():
+        if key == "global_all":
+            # Dynamically composed from the 3 canonical packs (single source of truth; no duplicate static JSON)
+            union_syms: set[str] = set()
+            any_exists = False
+            for sub_id in ("jdb_50", "eu_uk_leaders", "us_growth_leaders"):
+                sp = root_dir / UNIVERSE_PACKS[sub_id][0]
+                if sp.exists():
+                    any_exists = True
+                    try:
+                        syms, _ = load_watchlist_metadata(sp)
+                        union_syms.update(s.upper() for s in syms)
+                    except Exception:
+                        pass
+            out.append({"id": key, "label": label, "path": "dynamic(jdb_50+eu_uk+us_growth)", "count": len(union_syms), "exists": any_exists})
+            continue
         p = root_dir / rel_path
         cnt = 0
         if p.exists():

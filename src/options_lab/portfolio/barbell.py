@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Unified Barbell Portfolio Advisor — Simon Black TimeFlies + JDB (@JDB_trading) EU Spreads.
 
@@ -15,8 +14,8 @@ Produces:
   6. Single Combined Weekly Execution Checklist
 
 Usage:
-  python src/barbell_advisor.py --account 20000 --timeflies-capital 3000 --md-out docs/barbell_live_action_plan.md
-  python src/barbell_advisor.py --account 20000 --timeflies-capital 3000 --jdb-risk 0.03 --refresh-cache --md-out docs/barbell_live_action_plan.md
+  python run.py plan --profile small_20k --refresh-cache
+  options-lab plan --profile small_20k --refresh-cache
 """
 
 from __future__ import annotations

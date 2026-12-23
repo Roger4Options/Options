@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 JDB (@JDB_trading) Multi-Ticker Portfolio Backtester & Live Watchlist Scanner.
 
@@ -11,10 +10,8 @@ Synchronizes higher-timeframe bars across JDB's ~50-ticker watchlist with:
   - Per-component & per-ticker attribution + latest-bar armed/active setups scanner (--scan-latest)
 
 Usage:
-  python src/jdb_portfolio.py --demo --compare
-  python src/jdb_portfolio.py --watchlist data/jdb_watchlist.json --timeframe W --years 15 --compare
-  python src/jdb_portfolio.py --watchlist data/jdb_watchlist.json --components C2 --timeframe W --compare
-  python src/jdb_portfolio.py --watchlist data/jdb_watchlist.json --observed-only --scan-latest
+  python -m options_lab.strategies.jdb.portfolio --demo --compare
+  python -m options_lab.strategies.jdb.portfolio --watchlist config/watchlists/jdb_50.json --timeframe W --years 15 --compare
 """
 
 from __future__ import annotations

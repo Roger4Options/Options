@@ -16,6 +16,7 @@ from typing import Any
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
 from options_lab.core.indicators import compute_rsi
 from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.paths import resolve_workspace_root
 from options_lab.strategies.mean_reversion.backtest import (
     DEFAULT_MR_SYMBOLS,
     RSI2IBSConfig,
@@ -220,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json-out", type=Path, default=Path("out/rsi2_ibs_action_plan.json"))
     args = p.parse_args(argv)
 
-    root = Path(__file__).resolve().parents[4]
+    root = resolve_workspace_root()
     cache_dir = root / "data" / "cache"
     syms = [s.strip().upper() for s in args.symbols.split(",") if s.strip().upper() in CME_FUTURES_SPECS]
     bars_map: dict[str, list[Bar]] = {}

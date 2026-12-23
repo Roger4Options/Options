@@ -52,6 +52,7 @@ from options_lab.core.metrics import (
     compute_profit_factor,
     summarize_trade_stats,
 )
+from options_lab.core.paths import resolve_workspace_root
 from options_lab.core.pricing import (
     black_scholes_price,
     bs_price_and_greeks,
@@ -110,6 +111,7 @@ __all__ = [
     "norm_pdf",
     "previous_us_trading_day",
     "resample_bars",
+    "resolve_workspace_root",
     "round_exchange_strike",
     "round_to_step",
     "safe_http_get_bytes",

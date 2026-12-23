@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Simon Black ("Plenitude Trading") — TimeFlies Option Strategy Backtester & Live Ticket Builder.
 
@@ -12,9 +11,8 @@ Zero-dependency Python 3.12 implementation of the 5-leg delta-neutral weekly inc
     optional downside calendar defense (--enable-adjustment), and Live Trade Ticket Builder (--propose-now).
 
 Usage:
-  python src/timeflies_backtest.py --demo
-  python src/timeflies_backtest.py --symbol ^RUT --years 12 --stress --propose-now
-  python src/timeflies_backtest.py --symbol XSP --account 20000 --years 12 --max-vix 25 --propose-now
+  python -m options_lab.strategies.timeflies.backtest --demo
+  python -m options_lab.strategies.timeflies.backtest --symbol XSP --account 20000 --years 12 --max-vix 25 --propose-now
 """
 
 from __future__ import annotations
