@@ -636,9 +636,168 @@ class JDBBacktester:
         trade.exit_date = last_bar.date
         return trade.total_pnl
 
+    def _eval_c1_signals(
+        self, t: int, ma200: float, c2: Component2State, neg_div: bool, pos_div: bool
+    ) -> list[Signal]:
+        """Evaluate Component 1: Dominant MA breakdown (arms C2) and breakout."""
+        bar = self.bars[t]
+        out: list[Signal] = []
+        bull_dom = detect_dominant_ma(self.closes, self.mas, t - 1, "above", self.cfg)
+        if bull_dom is not None:
+            ma_name, streak, _ = bull_dom
+            ma_val = self.mas[ma_name][t]
+            if ma_val is not None and bar.close < ma_val:
+                c2.armed = True
+                c2.arm_bar = t
+                c2.peak_high = max(self.highs[max(0, t - 26) : t + 1])
+                c2.trough_low = bar.low
+                c2.trough_bar = t
+                c2.reason = f"post_{ma_name}_break"
+                c2.dominant_ma = ma_name
+
+                entry = bar.close
+                stop = max(bar.high, ma_val) * (1.0 + self.cfg.stop_buffer_pct)
+                if ma200 < entry < stop:
+                    rr = self._effective_rr_with_cake_cherry(entry, stop, ma200, "short", t, low_iv_regime=False)
+                    if rr >= self.cfg.min_rr:
+                        tags = [f"streak={streak}"] + (["C4_neg_RSI_div"] if neg_div else [])
+                        out.append(
+                            Signal(
+                                t, bar.date, "C1_MA_BREAK_SHORT", "short", entry, stop, ma200,
+                                ma_name, rr, tags, low_iv_regime=False,
+                                notes=f"Broke dominant {ma_name} after {streak} bars", ticker=self.ticker,
+                            )
+                        )
+
+        bear_dom = detect_dominant_ma(self.closes, self.mas, t - 1, "below", self.cfg)
+        if bear_dom is not None:
+            ma_name, streak, _ = bear_dom
+            ma_val = self.mas[ma_name][t]
+            if ma_val is not None and bar.close > ma_val:
+                entry = bar.close
+                stop = min(bar.low, ma_val) * (1.0 - self.cfg.stop_buffer_pct)
+                if stop < entry < ma200:
+                    rr = self._effective_rr_with_cake_cherry(entry, stop, ma200, "long", t, low_iv_regime=False)
+                    if rr >= self.cfg.min_rr:
+                        tags = [f"streak={streak}"] + (["C4_pos_RSI_div"] if pos_div else [])
+                        out.append(
+                            Signal(
+                                t, bar.date, "C1_MA_BREAK_LONG", "long", entry, stop, ma200,
+                                ma_name, rr, tags, low_iv_regime=False,
+                                notes=f"Broke above dominant {ma_name} after {streak} bear bars", ticker=self.ticker,
+                            )
+                        )
+        return out
+
+    def _eval_c2_signals(self, t: int, ma200: float, c2: Component2State, neg_div: bool) -> list[Signal]:
+        """Evaluate Component 2: Pointed-roof / post-break 50%-61.8% Fib retracement short."""
+        bar = self.bars[t]
+        blowoff = self._detect_pointed_roof_blowoff(t)
+        if blowoff is not None:
+            _, pk_high = blowoff
+            if not c2.armed or pk_high > c2.peak_high:
+                c2.armed = True
+                c2.arm_bar = t
+                c2.peak_high = pk_high
+                c2.trough_low = bar.low
+                c2.trough_bar = t
+                c2.reason = "pointed_roof_blowoff"
+                c2.dominant_ma = "EMA20"
+
+        if not c2.armed:
+            return []
+        if bar.low < c2.trough_low:
+            c2.trough_low = bar.low
+            c2.trough_bar = t
+            return []
+        if not (t > c2.trough_bar and c2.peak_high > c2.trough_low):
+            return []
+
+        fib_range = c2.peak_high - c2.trough_low
+        entry_50 = c2.trough_low + self.cfg.retracement_entry_fib * fib_range
+        stop_70 = c2.trough_low + self.cfg.retracement_stop_fib * fib_range
+
+        if bar.low <= ma200 or (t - c2.arm_bar) > self.cfg.max_arm_bars:
+            c2.armed = False
+            return []
+        if bar.open >= stop_70 or bar.open > (c2.trough_low + 0.618 * fib_range):
+            c2.armed = False
+            return []
+        if not (bar.high >= entry_50 and ma200 < entry_50):
+            return []
+
+        out: list[Signal] = []
+        fill_e = max(entry_50, bar.open)
+        if fill_e < stop_70 and (stop_70 - fill_e) / fill_e >= self.cfg.min_stop_dist_pct:
+            rr = self._effective_rr_with_cake_cherry(fill_e, stop_70, ma200, "short", t, low_iv_regime=True)
+            if rr >= self.cfg.min_rr:
+                tags = [c2.reason, "low_IV_retracement"]
+                if neg_div:
+                    tags.append("C4_neg_RSI_div")
+                if bar.high >= stop_70:
+                    tags.append("same_bar_stop_hit")
+                out.append(
+                    Signal(
+                        t, bar.date, "C2_FIB50_SHORT", "short", fill_e, stop_70, ma200,
+                        c2.dominant_ma, rr, tags, low_iv_regime=True,
+                        notes=f"50% Fib short ({c2.reason}), SL@69.44%, target MA200", ticker=self.ticker,
+                    )
+                )
+        c2.armed = False
+        return out
+
+    def _eval_c3_signals(self, t: int, ma200: float, neg_div: bool, pos_div: bool) -> list[Signal]:
+        """Evaluate Component 3 (+ C4 confluence): Bollinger pullback longs and flat-upper-band shorts."""
+        if t < self.cfg.flat_slope_lookback + self.cfg.bb_period:
+            return []
+        bb_u, bb_m, bb_l = self.bb_upper[t], self.bb_mid[t], self.bb_lower[t]
+        bb_u_prev = self.bb_upper[t - self.cfg.flat_slope_lookback]
+        bb_m_prev = self.bb_mid[t - self.cfg.flat_slope_lookback]
+        if bb_u is None or bb_m is None or bb_l is None or bb_u_prev is None or bb_m_prev is None:
+            return []
+
+        bar = self.bars[t]
+        out: list[Signal] = []
+        slope_u = (bb_u - bb_u_prev) / (self.cfg.flat_slope_lookback * bb_u_prev)
+        mid_rising = bb_m > bb_m_prev
+
+        if bar.close > ma200 and mid_rising and bar.low <= bb_l and bar.close > bb_l:
+            entry = bar.close
+            stop = min(bar.low, bb_l) * (1.0 - self.cfg.stop_buffer_pct)
+            target = entry + 2.5 * (bb_u - bb_l)
+            if stop < entry:
+                rr = self._effective_rr_with_cake_cherry(entry, stop, target, "long", t, low_iv_regime=False)
+                if rr >= self.cfg.min_rr:
+                    tags = ["C3_lower_BB_bull_pullback"] + (["C4_pos_RSI_div"] if pos_div else [])
+                    out.append(
+                        Signal(
+                            t, bar.date, "C3_BB_BULL_LONG", "long", entry, stop, target,
+                            "EMA20", rr, tags, low_iv_regime=False,
+                            notes="Bull continuation bounce off lower Bollinger Band", ticker=self.ticker,
+                        )
+                    )
+
+        is_flat_upper = abs(slope_u) <= self.cfg.flat_slope_max
+        wick_upper = bar.high >= bb_u * 0.99 and bar.close < bb_u
+        div_ok = neg_div if self.cfg.require_div_for_speculative_top else True
+        if bar.close > ma200 and is_flat_upper and wick_upper and div_ok:
+            entry = bar.close
+            stop = max(bar.high, bb_u) * (1.0 + self.cfg.stop_buffer_pct)
+            if ma200 < entry < stop:
+                rr = self._effective_rr_with_cake_cherry(entry, stop, ma200, "short", t, low_iv_regime=True)
+                if rr >= self.cfg.min_rr:
+                    tags = ["C3_flat_upper_BB_wick", "low_IV_top"] + (["C4_neg_RSI_div"] if neg_div else [])
+                    out.append(
+                        Signal(
+                            t, bar.date, "C3_C4_TOP_SHORT", "short", entry, stop, ma200,
+                            "EMA20", rr, tags, low_iv_regime=True,
+                            notes="Flattening upper Bollinger rejection + negative RSI divergence", ticker=self.ticker,
+                        )
+                    )
+        return out
+
     def evaluate_bar_signals(self, t: int, c2: Component2State) -> list[Signal]:
         """Strictly causal signal evaluation for bar `t`, updating `c2` state in-place."""
-        bar = self.bars[t]
         self._update_pivots(t)
         ma200 = self.mas["SMA200"][t]
         if ma200 is None or t < 205:
@@ -648,168 +807,12 @@ class JDBBacktester:
         pos_div = self._has_positive_rsi_divergence(t) if self.cfg.enable_comp4_confluence else False
         new_signals: list[Signal] = []
 
-        # Component 1: Dominant MA Breakout
         if self.cfg.enable_comp1:
-            bull_dom = detect_dominant_ma(self.closes, self.mas, t - 1, "above", self.cfg)
-            if bull_dom is not None:
-                ma_name, streak, _ = bull_dom
-                ma_val = self.mas[ma_name][t]
-                if ma_val is not None and bar.close < ma_val:
-                    c2.armed = True
-                    c2.arm_bar = t
-                    recent_start = max(0, t - 26)
-                    c2.peak_high = max(self.highs[recent_start : t + 1])
-                    c2.trough_low = bar.low
-                    c2.trough_bar = t
-                    c2.reason = f"post_{ma_name}_break"
-                    c2.dominant_ma = ma_name
-
-                    entry = bar.close
-                    stop = max(bar.high, ma_val) * (1.0 + self.cfg.stop_buffer_pct)
-                    target = ma200
-                    if target < entry and stop > entry:
-                        rr = self._effective_rr_with_cake_cherry(entry, stop, target, "short", t, low_iv_regime=False)
-                        if rr >= self.cfg.min_rr:
-                            tags = [f"streak={streak}"]
-                            if neg_div:
-                                tags.append("C4_neg_RSI_div")
-                            new_signals.append(
-                                Signal(
-                                    t, bar.date, "C1_MA_BREAK_SHORT", "short", entry, stop, target,
-                                    ma_name, rr, tags, low_iv_regime=False,
-                                    notes=f"Broke dominant {ma_name} after {streak} bars",
-                                    ticker=self.ticker,
-                                )
-                            )
-
-            bear_dom = detect_dominant_ma(self.closes, self.mas, t - 1, "below", self.cfg)
-            if bear_dom is not None:
-                ma_name, streak, _ = bear_dom
-                ma_val = self.mas[ma_name][t]
-                if ma_val is not None and bar.close > ma_val:
-                    entry = bar.close
-                    stop = min(bar.low, ma_val) * (1.0 - self.cfg.stop_buffer_pct)
-                    target = ma200
-                    if target > entry and stop < entry:
-                        rr = self._effective_rr_with_cake_cherry(entry, stop, target, "long", t, low_iv_regime=False)
-                        if rr >= self.cfg.min_rr:
-                            tags = [f"streak={streak}"]
-                            if pos_div:
-                                tags.append("C4_pos_RSI_div")
-                            new_signals.append(
-                                Signal(
-                                    t, bar.date, "C1_MA_BREAK_LONG", "long", entry, stop, target,
-                                    ma_name, rr, tags, low_iv_regime=False,
-                                    notes=f"Broke above dominant {ma_name} after {streak} bear bars",
-                                    ticker=self.ticker,
-                                )
-                            )
-
-        # Component 2: 50%-61.8% Retracement Short
+            new_signals.extend(self._eval_c1_signals(t, ma200, c2, neg_div, pos_div))
         if self.cfg.enable_comp2:
-            blowoff = self._detect_pointed_roof_blowoff(t)
-            if blowoff is not None:
-                _, pk_high = blowoff
-                if not c2.armed or pk_high > c2.peak_high:
-                    c2.armed = True
-                    c2.arm_bar = t
-                    c2.peak_high = pk_high
-                    c2.trough_low = bar.low
-                    c2.trough_bar = t
-                    c2.reason = "pointed_roof_blowoff"
-                    c2.dominant_ma = "EMA20"
-
-            if c2.armed:
-                if bar.low < c2.trough_low:
-                    c2.trough_low = bar.low
-                    c2.trough_bar = t
-                elif t > c2.trough_bar and (c2.peak_high > c2.trough_low):
-                    fib_range = c2.peak_high - c2.trough_low
-                    entry_50 = c2.trough_low + self.cfg.retracement_entry_fib * fib_range
-                    stop_70 = c2.trough_low + self.cfg.retracement_stop_fib * fib_range
-                    target_200 = ma200
-
-                    if bar.low <= target_200 or (t - c2.arm_bar) > self.cfg.max_arm_bars:
-                        c2.armed = False
-                    elif bar.open >= stop_70 or bar.open > (c2.trough_low + 0.618 * fib_range):
-                        # Open already gapped past 61.8%/70% invalidation zone -> disarm cleanly
-                        c2.armed = False
-                    elif bar.high >= entry_50 and target_200 < entry_50:
-                        fill_e = max(entry_50, bar.open)
-                        # M2 fix (no look-ahead): do NOT skip bars where bar.high >= stop_70!
-                        # A resting limit order at entry_50 gets filled and then stopped out on the same bar (-1R).
-                        if fill_e < stop_70 and (stop_70 - fill_e) / fill_e >= self.cfg.min_stop_dist_pct:
-                            rr = self._effective_rr_with_cake_cherry(
-                                fill_e, stop_70, target_200, "short", t, low_iv_regime=True
-                            )
-                            if rr >= self.cfg.min_rr:
-                                tags = [c2.reason, "low_IV_retracement"]
-                                if neg_div:
-                                    tags.append("C4_neg_RSI_div")
-                                if bar.high >= stop_70:
-                                    tags.append("same_bar_stop_hit")
-                                new_signals.append(
-                                    Signal(
-                                        t, bar.date, "C2_FIB50_SHORT", "short", fill_e, stop_70, target_200,
-                                        c2.dominant_ma, rr, tags, low_iv_regime=True,
-                                        notes=f"50% Fib short ({c2.reason}), SL@69.44%, target MA200",
-                                        ticker=self.ticker,
-                                    )
-                                )
-                        c2.armed = False
-
-        # Component 3 (+ Component 4 Confluence): Bollinger Bands
-        if self.cfg.enable_comp3 and t >= self.cfg.flat_slope_lookback + self.cfg.bb_period:
-            bb_u, bb_m, bb_l = self.bb_upper[t], self.bb_mid[t], self.bb_lower[t]
-            bb_u_prev = self.bb_upper[t - self.cfg.flat_slope_lookback]
-            bb_m_prev = self.bb_mid[t - self.cfg.flat_slope_lookback]
-            if None not in (bb_u, bb_m, bb_l, bb_u_prev, bb_m_prev):
-                assert bb_u is not None and bb_m is not None and bb_l is not None
-                assert bb_u_prev is not None and bb_m_prev is not None
-                slope_u = (bb_u - bb_u_prev) / (self.cfg.flat_slope_lookback * bb_u_prev)
-                mid_rising = bb_m > bb_m_prev
-
-                if bar.close > ma200 and mid_rising and bar.low <= bb_l and bar.close > bb_l:
-                    entry = bar.close
-                    stop = min(bar.low, bb_l) * (1.0 - self.cfg.stop_buffer_pct)
-                    target = entry + 2.5 * (bb_u - bb_l)
-                    if stop < entry:
-                        rr = self._effective_rr_with_cake_cherry(entry, stop, target, "long", t, low_iv_regime=False)
-                        if rr >= self.cfg.min_rr:
-                            tags = ["C3_lower_BB_bull_pullback"]
-                            if pos_div:
-                                tags.append("C4_pos_RSI_div")
-                            new_signals.append(
-                                Signal(
-                                    t, bar.date, "C3_BB_BULL_LONG", "long", entry, stop, target,
-                                    "EMA20", rr, tags, low_iv_regime=False,
-                                    notes="Bull continuation bounce off lower Bollinger Band",
-                                    ticker=self.ticker,
-                                )
-                            )
-
-                is_flat_upper = abs(slope_u) <= self.cfg.flat_slope_max
-                wick_upper = bar.high >= bb_u * 0.99 and bar.close < bb_u
-                div_ok = neg_div if self.cfg.require_div_for_speculative_top else True
-                if bar.close > ma200 and is_flat_upper and wick_upper and div_ok:
-                    entry = bar.close
-                    stop = max(bar.high, bb_u) * (1.0 + self.cfg.stop_buffer_pct)
-                    target = ma200
-                    if target < entry and stop > entry:
-                        rr = self._effective_rr_with_cake_cherry(entry, stop, target, "short", t, low_iv_regime=True)
-                        if rr >= self.cfg.min_rr:
-                            tags = ["C3_flat_upper_BB_wick", "low_IV_top"]
-                            if neg_div:
-                                tags.append("C4_neg_RSI_div")
-                            new_signals.append(
-                                Signal(
-                                    t, bar.date, "C3_C4_TOP_SHORT", "short", entry, stop, target,
-                                    "EMA20", rr, tags, low_iv_regime=True,
-                                    notes="Flattening upper Bollinger rejection + negative RSI divergence",
-                                    ticker=self.ticker,
-                                )
-                            )
-
+            new_signals.extend(self._eval_c2_signals(t, ma200, c2, neg_div))
+        if self.cfg.enable_comp3:
+            new_signals.extend(self._eval_c3_signals(t, ma200, neg_div, pos_div))
         return new_signals
 
     def run(self) -> dict[str, Any]:

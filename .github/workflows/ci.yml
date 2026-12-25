@@ -70,8 +70,12 @@ jobs:
           poetry run ruff check src tests run.py
           poetry run mypy src
 
-      - name: Run pytest suite
-        run: poetry run pytest -q
+      - name: Run pytest suite with coverage floor (>= 75%)
+        run: |
+          set -euo pipefail
+          poetry run python -m pip install --quiet coverage
+          poetry run coverage run --source=src/options_lab -m pytest -q
+          poetry run coverage report --fail-under=75
 
       - name: Build package, verify secret-leak guard & console script
         run: |

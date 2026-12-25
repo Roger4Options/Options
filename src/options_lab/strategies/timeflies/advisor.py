@@ -100,6 +100,95 @@ def next_weekly_fridays(as_of: dt.date, min_front_dte: int = 6) -> tuple[dt.date
     return front_exp, back_exp
 
 
+def _size_timeflies_lots(
+    bpr_per_lot_usd: float,
+    lot_cap: float,
+    acfg: TimeFliesAdvisorConfig,
+) -> tuple[int, bool, float, float, float, float, float]:
+    """Compute (display_lots, fits_guardrail, deployed_bp, alloc_usd, cash_buffer, sizing_basis, tp_per_lot)."""
+    max_sleeve_usd = acfg.account_size * acfg.max_utilization_pct
+    if acfg.target_buying_power_usd is not None:
+        target_bp = min(acfg.target_buying_power_usd, max_sleeve_usd)
+        if bpr_per_lot_usd <= target_bp * 1.25 and lot_cap <= max_sleeve_usd:
+            rec_lots = max(1, int(target_bp // bpr_per_lot_usd)) if bpr_per_lot_usd <= target_bp else 1
+            rec_lots = min(rec_lots, max(1, int(max_sleeve_usd // max(lot_cap, bpr_per_lot_usd))))
+            fits = True
+        else:
+            rec_lots = 0
+            fits = False
+        display_lots = max(1, rec_lots)
+        deployed_bp = display_lots * bpr_per_lot_usd
+        alloc_usd = max_sleeve_usd if fits else max(lot_cap, deployed_bp)
+        return (
+            display_lots,
+            fits,
+            deployed_bp,
+            alloc_usd,
+            max(0.0, alloc_usd - deployed_bp),
+            deployed_bp,
+            bpr_per_lot_usd * acfg.profit_target_pct,
+        )
+
+    rec_lots = int(max_sleeve_usd // lot_cap)
+    fits = rec_lots >= 1
+    display_lots = max(1, rec_lots)
+    deployed_bp = display_lots * bpr_per_lot_usd
+    alloc_usd = display_lots * lot_cap
+    return (
+        display_lots,
+        fits,
+        deployed_bp,
+        alloc_usd,
+        max(0.0, alloc_usd - deployed_bp),
+        alloc_usd,
+        lot_cap * acfg.profit_target_pct,
+    )
+
+
+def _build_timeflies_2dte_curve(
+    legs: list[OptionContractLeg],
+    eval_date: dt.date,
+    spot: float,
+    atm_iv_30d: float,
+    cfg: TimeFliesConfig,
+    total_debit_lot_usd: float,
+    rt_cost_lot: float,
+    roc_denom: float,
+) -> tuple[list[dict[str, Any]], float | None, float | None]:
+    """Compute the -4%..+4% 2-DTE payoff curve and approximate downside/upside breakevens."""
+    curve_rows: list[dict[str, Any]] = []
+    for move_pct in (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0):
+        m = move_pct / 100.0
+        s_test = spot * (1.0 + m)
+        iv_shock = atm_iv_30d * (1.0 - 2.5 * m) if m < 0 else max(0.08, atm_iv_30d * (1.0 - 1.0 * m))
+        val_lot, _ = _value_legs(legs, eval_date, s_test, iv_shock, cfg)
+        pnl_lot = val_lot - total_debit_lot_usd - rt_cost_lot
+        curve_rows.append(
+            {
+                "move_pct": move_pct,
+                "spot_at_2dte": round(s_test, 2),
+                "assumed_iv_pct": round(iv_shock * 100.0, 1),
+                "est_pnl_per_lot_usd": round(pnl_lot, 0),
+                "est_roc_pct": round((pnl_lot / roc_denom) * 100.0, 1) if roc_denom > 0 else 0.0,
+            }
+        )
+
+    down_be: float | None = None
+    up_be: float | None = None
+    for pct_step in [i * 0.0025 for i in range(1, 45)]:
+        s_dn = spot * (1.0 - pct_step)
+        v_dn, _ = _value_legs(legs, eval_date, s_dn, atm_iv_30d * (1.0 + 2.5 * pct_step), cfg)
+        if down_be is None and (v_dn - total_debit_lot_usd - rt_cost_lot) < 0:
+            down_be = round(s_dn, 2)
+        s_up = spot * (1.0 + pct_step)
+        v_up, _ = _value_legs(legs, eval_date, s_up, max(0.08, atm_iv_30d * (1.0 - 1.0 * pct_step)), cfg)
+        if up_be is None and (v_up - total_debit_lot_usd - rt_cost_lot) < 0:
+            up_be = round(s_up, 2)
+        if down_be is not None and up_be is not None:
+            break
+    return curve_rows, down_be, up_be
+
+
 def build_live_friday_ticket(
     symbol: str,
     as_of: dt.date,
@@ -133,8 +222,6 @@ def build_live_friday_ticket(
     w_in = max(step, round_to_step(spot * cfg.bwb_inner_width_pct, step))
     w_out = max(step * 2.0, round_to_step(w_in * cfg.bwb_outer_mult, step))
 
-    # If target_buying_power_usd is set (e.g., ~$1,000 BP inside a $3,000 cash sleeve),
-    # tighten wing excess to step size (e.g., 5-pt Put Diag & 10/15-pt Call BWB on RUT) so 1 lot fits ~$1k BP!
     if acfg.target_buying_power_usd is not None:
         max_excess_pts = max(step, round_to_step((acfg.target_buying_power_usd * 0.55) / 100.0, step))
         diag_w = min(diag_w, max_excess_pts)
@@ -166,84 +253,23 @@ def build_live_friday_ticket(
         tot_th += qty * th * 100.0
         tot_v += qty * vg * 100.0
 
-    # 2-Combo Breakdown for IBKR EU / TWS
     put_diag_debit_sh = legs[1].entry_price - legs[0].entry_price
     call_bwb_debit_sh = legs[2].entry_price - 2.0 * legs[3].entry_price + legs[4].entry_price
     total_debit_lot_usd = (put_diag_debit_sh + call_bwb_debit_sh) * 100.0
     bpr_per_lot_usd = compute_position_bpr_per_lot(total_debit_lot_usd, k_ps - k_pl, w_out - w_in)
-
-    # Capital Sleeve vs. Deployed Buying Power (BPR) Sizing
-    max_sleeve_usd = acfg.account_size * acfg.max_utilization_pct
     lot_cap = profile["allocated_capital_per_lot"]
-    if acfg.target_buying_power_usd is not None:
-        # Target deployed Buying Power (e.g. $1,000 BP inside $3,000 cash sleeve)
-        target_bp = min(acfg.target_buying_power_usd, max_sleeve_usd)
-        # Allow up to 1.25x target_bp for 1-lot index rounding (e.g. $1,100-$1,200 BP on 1x RUT inside $3k cash)
-        if bpr_per_lot_usd <= target_bp * 1.25 and lot_cap <= max_sleeve_usd:
-            recommended_lots = max(1, int(target_bp // bpr_per_lot_usd)) if bpr_per_lot_usd <= target_bp else 1
-            # Never exceed cash sleeve
-            recommended_lots = min(recommended_lots, max(1, int(max_sleeve_usd // max(lot_cap, bpr_per_lot_usd))))
-            fits_guardrail = True
-        else:
-            recommended_lots = 0
-            fits_guardrail = False
-        display_lots = max(1, recommended_lots)
-        deployed_bp_usd = display_lots * bpr_per_lot_usd
-        alloc_usd = max_sleeve_usd if fits_guardrail else max(lot_cap, deployed_bp_usd)
-        cash_buffer_usd = max(0.0, alloc_usd - deployed_bp_usd)
-        # Profit target & hard stop scale to deployed Buying Power (~$1,000) rather than full cash sleeve
-        sizing_basis_usd = deployed_bp_usd
-        tp_per_lot = bpr_per_lot_usd * acfg.profit_target_pct
-    else:
-        recommended_lots = int(max_sleeve_usd // lot_cap)
-        fits_guardrail = recommended_lots >= 1
-        display_lots = max(1, recommended_lots)
-        deployed_bp_usd = display_lots * bpr_per_lot_usd
-        alloc_usd = display_lots * lot_cap
-        cash_buffer_usd = max(0.0, alloc_usd - deployed_bp_usd)
-        sizing_basis_usd = alloc_usd
-        tp_per_lot = lot_cap * acfg.profit_target_pct
-
+    display_lots, fits_guardrail, deployed_bp_usd, alloc_usd, cash_buffer_usd, sizing_basis_usd, tp_per_lot = _size_timeflies_lots(
+        bpr_per_lot_usd, lot_cap, acfg
+    )
     util_pct = (alloc_usd / acfg.account_size) * 100.0 if acfg.account_size > 0 else 0.0
 
-    # Round-trip fee + baseline combo slip drag as % of profit target
-    rt_comm_lot = 12 * profile["commission_per_contract"]
-    rt_slip_lot = 2.0 * profile["combo_slip_per_side_usd"]
-    cost_drag_pct = ((rt_comm_lot + rt_slip_lot) / tp_per_lot * 100.0) if tp_per_lot > 0 else 100.0
-
-    # Build 2-DTE Payoff Curve Stress Table (-4% to +4% spot moves with realistic spot-vol response)
+    rt_cost_lot = 12 * profile["commission_per_contract"] + 2.0 * profile["combo_slip_per_side_usd"]
+    cost_drag_pct = (rt_cost_lot / tp_per_lot * 100.0) if tp_per_lot > 0 else 100.0
     eval_date = _previous_us_trading_day(front_exp - dt.timedelta(days=acfg.exit_dte))
-    curve_rows: list[dict[str, Any]] = []
     roc_denom = bpr_per_lot_usd if acfg.target_buying_power_usd is not None else lot_cap
-    for move_pct in (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0):
-        m = move_pct / 100.0
-        s_test = spot * (1.0 + m)
-        iv_shock = atm_iv_30d * (1.0 - 2.5 * m) if m < 0 else max(0.08, atm_iv_30d * (1.0 - 1.0 * m))
-        val_lot, _ = _value_legs(legs, eval_date, s_test, iv_shock, cfg)
-        pnl_lot = val_lot - total_debit_lot_usd - rt_comm_lot - rt_slip_lot
-        curve_rows.append(
-            {
-                "move_pct": move_pct,
-                "spot_at_2dte": round(s_test, 2),
-                "assumed_iv_pct": round(iv_shock * 100.0, 1),
-                "est_pnl_per_lot_usd": round(pnl_lot, 0),
-                "est_roc_pct": round((pnl_lot / roc_denom) * 100.0, 1) if roc_denom > 0 else 0.0,
-            }
-        )
-
-    # Approximate 2-DTE breakevens via finer scan
-    down_be = up_be = None
-    for pct_step in [i * 0.0025 for i in range(1, 45)]:
-        s_dn = spot * (1.0 - pct_step)
-        v_dn, _ = _value_legs(legs, eval_date, s_dn, atm_iv_30d * (1.0 + 2.5 * pct_step), cfg)
-        if down_be is None and (v_dn - total_debit_lot_usd - rt_comm_lot - rt_slip_lot) < 0:
-            down_be = round(s_dn, 2)
-        s_up = spot * (1.0 + pct_step)
-        v_up, _ = _value_legs(legs, eval_date, s_up, max(0.08, atm_iv_30d * (1.0 - 1.0 * pct_step)), cfg)
-        if up_be is None and (v_up - total_debit_lot_usd - rt_comm_lot - rt_slip_lot) < 0:
-            up_be = round(s_up, 2)
-        if down_be is not None and up_be is not None:
-            break
+    curve_rows, down_be, up_be = _build_timeflies_2dte_curve(
+        legs, eval_date, spot, atm_iv_30d, cfg, total_debit_lot_usd, rt_cost_lot, roc_denom
+    )
 
     return {
         "symbol": symbol,

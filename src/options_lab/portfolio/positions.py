@@ -112,9 +112,83 @@ def save_positions(path: Path, positions: list[Position]) -> None:
     atomic_write_json(path, payload, prefix=".positions_")
 
 
+@dataclasses.dataclass(frozen=True)
+class PositionSpec:
+    """Immutable specification for recording a new live position via `add_position_spec`."""
+
+    sleeve: SleeveName
+    symbol: str
+    category: str
+    instrument: str
+    direction: Literal["long", "short", "neutral"]
+    qty: int
+    buying_power_usd: float
+    risk_usd: float
+    notes: str = ""
+    entry_date: str | None = None
+    entry_price: float | None = None
+    stop_price: float | None = None
+    k1_price: float | None = None
+    target_price: float | None = None
+    exit_by_date: str | None = None
+
+
+def add_position_spec(path: Path, spec: PositionSpec) -> Position:
+    """Validate and atomically append a new open position described by a frozen `PositionSpec`."""
+    norm_sleeve = _normalize_sleeve(spec.sleeve)
+    if spec.direction not in ("long", "short", "neutral"):
+        raise ValueError(f"Invalid direction '{spec.direction}'.")
+    sym_clean = str(spec.symbol or "").strip().upper()
+    if not sym_clean:
+        raise ValueError("Position symbol cannot be empty.")
+    if int(spec.qty) <= 0:
+        raise ValueError(f"Position qty must be > 0, got {spec.qty}.")
+    bp_f = _require_finite(spec.buying_power_usd, "buying_power_usd")
+    risk_f = _require_finite(spec.risk_usd, "risk_usd")
+    if bp_f < 0 or risk_f < 0:
+        raise ValueError("Position buying_power_usd and risk_usd must be non-negative.")
+    ep_f = _require_finite(spec.entry_price, "entry_price") if spec.entry_price is not None else None
+    sp_f = _require_finite(spec.stop_price, "stop_price") if spec.stop_price is not None else None
+    k1_f = _require_finite(spec.k1_price, "k1_price") if spec.k1_price is not None else None
+    tp_f = _require_finite(spec.target_price, "target_price") if spec.target_price is not None else None
+    with _positions_file_lock(path):
+        positions = load_positions(path)
+        edate = spec.entry_date or dt.date.today().isoformat()
+        prefix = "TF" if norm_sleeve == "timeflies" else ("MR" if norm_sleeve == "mean_reversion" else "JDB")
+        existing_ids = {p.id for p in positions}
+        base_id = f"{prefix}-{edate}-{sym_clean}"
+        pid = base_id
+        suffix = 2
+        while pid in existing_ids:
+            pid = f"{base_id}-{suffix}"
+            suffix += 1
+        pos = Position(
+            id=pid,
+            sleeve=norm_sleeve,
+            status="open",
+            symbol=sym_clean,
+            category=spec.category,
+            instrument=spec.instrument,
+            direction=spec.direction,
+            qty=spec.qty,
+            entry_date=edate,
+            buying_power_usd=round(bp_f, 2),
+            risk_usd=round(risk_f, 2),
+            notes=spec.notes,
+            entry_price=round(ep_f, 2) if ep_f is not None else None,
+            stop_price=round(sp_f, 2) if sp_f is not None else None,
+            k1_price=round(k1_f, 2) if k1_f is not None else None,
+            target_price=round(tp_f, 2) if tp_f is not None else None,
+            exit_by_date=spec.exit_by_date,
+        )
+        positions.append(pos)
+        save_positions(path, positions)
+        return pos
+
+
 def add_position(
     path: Path,
-    sleeve: Literal["timeflies", "jdb", "mean_reversion"],
+    sleeve: SleeveName,
     symbol: str,
     category: str,
     instrument: str,
@@ -130,56 +204,27 @@ def add_position(
     target_price: float | None = None,
     exit_by_date: str | None = None,
 ) -> Position:
-    norm_sleeve = _normalize_sleeve(sleeve)
-    if direction not in ("long", "short", "neutral"):
-        raise ValueError(f"Invalid direction '{direction}'.")
-    sym_clean = str(symbol or "").strip().upper()
-    if not sym_clean:
-        raise ValueError("Position symbol cannot be empty.")
-    if int(qty) <= 0:
-        raise ValueError(f"Position qty must be > 0, got {qty}.")
-    bp_f = _require_finite(buying_power_usd, "buying_power_usd")
-    risk_f = _require_finite(risk_usd, "risk_usd")
-    if bp_f < 0 or risk_f < 0:
-        raise ValueError("Position buying_power_usd and risk_usd must be non-negative.")
-    ep_f = _require_finite(entry_price, "entry_price") if entry_price is not None else None
-    sp_f = _require_finite(stop_price, "stop_price") if stop_price is not None else None
-    k1_f = _require_finite(k1_price, "k1_price") if k1_price is not None else None
-    tp_f = _require_finite(target_price, "target_price") if target_price is not None else None
-    with _positions_file_lock(path):
-        positions = load_positions(path)
-        edate = entry_date or dt.date.today().isoformat()
-        prefix = "TF" if norm_sleeve == "timeflies" else ("MR" if norm_sleeve == "mean_reversion" else "JDB")
-        sym_u = sym_clean
-        existing_ids = {p.id for p in positions}
-        base_id = f"{prefix}-{edate}-{sym_u}"
-        pid = base_id
-        suffix = 2
-        while pid in existing_ids:
-            pid = f"{base_id}-{suffix}"
-            suffix += 1
-        pos = Position(
-            id=pid,
-            sleeve=norm_sleeve,
-            status="open",
-            symbol=sym_u,
+    """Backward-compatible wrapper around `add_position_spec`."""
+    return add_position_spec(
+        path,
+        PositionSpec(
+            sleeve=sleeve,
+            symbol=symbol,
             category=category,
             instrument=instrument,
             direction=direction,
             qty=qty,
-            entry_date=edate,
-            buying_power_usd=round(bp_f, 2),
-            risk_usd=round(risk_f, 2),
+            buying_power_usd=buying_power_usd,
+            risk_usd=risk_usd,
             notes=notes,
-            entry_price=round(ep_f, 2) if ep_f is not None else None,
-            stop_price=round(sp_f, 2) if sp_f is not None else None,
-            k1_price=round(k1_f, 2) if k1_f is not None else None,
-            target_price=round(tp_f, 2) if tp_f is not None else None,
+            entry_date=entry_date,
+            entry_price=entry_price,
+            stop_price=stop_price,
+            k1_price=k1_price,
+            target_price=target_price,
             exit_by_date=exit_by_date,
-        )
-        positions.append(pos)
-        save_positions(path, positions)
-        return pos
+        ),
+    )
 
 
 def close_position(

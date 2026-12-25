@@ -7,6 +7,7 @@ Monthly > Weekly Dominant MA priority, and upserting cycle-scoped armed signals 
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import logging
@@ -444,20 +445,27 @@ def _sync_jdb_signals(
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class _MrSyncContext:
+    prof_name: str
+    account: float
+    jdb_risk: float
+    cache_dir: Path
+    refresh_cache: bool
+    max_cache_age_hours: float | None
+
+
 def _sync_mr_sleeve(
     db: SignalDB,
-    prof_name: str,
-    account: float,
-    jdb_risk: float,
+    ctx: _MrSyncContext,
     positions: list[Any],
-    cache_dir: Path,
-    refresh_cache: bool,
-    max_cache_age_hours: float | None,
     valid_keys: set[str],
     cap_summary: dict[str, Any],
     macro_summary: dict[str, Any],
 ) -> None:
     """Sleeve 3: Connors RSI(2) + IBS Daily Mean-Reversion Overlay (CME Micros)."""
+    prof_name, account, jdb_risk = ctx.prof_name, ctx.account, ctx.jdb_risk
+    cache_dir, refresh_cache, max_cache_age_hours = ctx.cache_dir, ctx.refresh_cache, ctx.max_cache_age_hours
     cap_summary["enable_mean_reversion"] = True
     cap_summary.setdefault(
         "mr_max_open_risk_usd",
@@ -741,10 +749,15 @@ def sync_armed_setups(
     with db.transaction():
         _sync_jdb_signals(db, prof_name, jdb_section, inst_mode, jdb_1r_usd, valid_keys)
         if enable_mr:
-            _sync_mr_sleeve(
-                db, prof_name, account, jdb_risk, positions, cache_dir,
-                refresh_cache, max_cache_age_hours, valid_keys, cap_summary, macro_summary,
+            mr_ctx = _MrSyncContext(
+                prof_name=prof_name,
+                account=account,
+                jdb_risk=jdb_risk,
+                cache_dir=cache_dir,
+                refresh_cache=refresh_cache,
+                max_cache_age_hours=max_cache_age_hours,
             )
+            _sync_mr_sleeve(db, mr_ctx, positions, valid_keys, cap_summary, macro_summary)
         pruned = db.prune_stale_profile_signals(prof_name, valid_keys)
         now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         db.set_meta("active_profile", prof_name)

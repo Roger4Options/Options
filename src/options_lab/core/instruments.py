@@ -460,29 +460,20 @@ def build_jdb_original_proposal(
     }
 
 
-def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float) -> dict[str, Any]:
-    """
-    Evaluate all available JDB execution instruments for a setup
-    (CME Full E-Mini, CME Micro, EU Vertical Option Spread, Original JDB Cake+Cherry, Linear Shares)
-    and recommend the single most capital- & R/R-efficient vehicle.
-    """
-    fp = item.get("futures_proposal") or {}
-    sp = item.get("option_spread") or {}
-    orig = item.get("jdb_original_proposal") or {}
-
-    candidates: list[dict[str, Any]] = []
-
-    # 1. CME Full E-Mini (ES / NQ / RTY / YM / GC) — best fee/slippage efficiency when >=1x fits 1R
-    if fp.get("supported") and fp.get("fits_full_emini"):
+def _score_futures_candidates(fp: dict[str, Any], default_1r_usd: float) -> list[dict[str, Any]]:
+    """Build scored CME E-Mini and Micro futures candidate vehicles."""
+    out: list[dict[str, Any]] = []
+    if not fp.get("supported"):
+        return out
+    if fp.get("fits_full_emini"):
         full_cts = int(fp.get("full_contracts", 1))
         risk_u = float(fp.get("emini_risk_usd") or fp.get("actual_risk_usd") or default_1r_usd)
         bp_u = float(fp.get("emini_margin_usd") or fp.get("actual_margin_usd") or 1.0)
         rr = float(fp.get("rr", 0.0) or 0.0)
         max_prof = round(risk_u * rr, 2)
         roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
-        # High score: zero theta drag, 10x lower commissions than micros, exact linear >= 5x R/R
         score = (100.0 if rr >= 5.0 else 65.0) + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.05 + 18.0
-        candidates.append(
+        out.append(
             {
                 "instrument": "cme_emini_future",
                 "label": f"CME E-Mini {fp['full_symbol']} ({full_cts}x)",
@@ -498,9 +489,7 @@ def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float
                 "reason": f"Full E-Mini {fp['full_symbol']} saves 10x micro fees · {rr:.1f}x linear R/R · +{roi_bp:.0f}% on margin",
             }
         )
-
-    # 2. CME Micro Future (MES / MNQ / M2K / MYM / MGC) — zero theta/skew drag when 1..9x fits 1R
-    if fp.get("supported") and fp.get("fits_1r"):
+    if fp.get("fits_1r"):
         micros = int(fp.get("micro_contracts", 1))
         risk_u = float(fp.get("actual_risk_usd") or default_1r_usd)
         bp_u = float(fp.get("actual_margin_usd") or 1.0)
@@ -508,7 +497,7 @@ def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float
         max_prof = round(risk_u * rr, 2)
         roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
         score = (100.0 if rr >= 5.0 else 65.0) + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.05 + 12.0
-        candidates.append(
+        out.append(
             {
                 "instrument": "cme_micro_future",
                 "label": f"CME Micro {fp['micro_symbol']} ({micros}x)",
@@ -524,88 +513,105 @@ def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float
                 "reason": f"Zero theta/skew drag · {rr:.1f}x linear R/R · +{roi_bp:.0f}% on margin",
             }
         )
+    return out
 
-    # 3. EU Defined-Risk Vertical Option Spread (always EU-tradable, zero gap/margin-call risk)
-    if sp:
-        qty = max(1, int(sp.get("contracts_for_1R", 0) or 1))
-        fits_sp = bool(sp.get("contracts_for_1R", 0) >= 1)
-        risk_u = float(sp.get("total_max_risk_usd", default_1r_usd))
-        rr = float(sp.get("est_spread_rr", 0.0) or 0.0)
-        max_prof_1 = float(sp.get("max_profit_per_contract_usd") or 0.0)
-        max_prof = round(max_prof_1 * qty if max_prof_1 > 0 else (risk_u * rr), 2)
-        roi_bp = round((max_prof / risk_u) * 100.0, 1) if risk_u > 0 else 0.0
-        score = (
-            (92.0 if (fits_sp and rr >= 4.0) else (72.0 if fits_sp else 40.0))
-            + min(rr, 15.0) * 2.8
-            + min(roi_bp, 600.0) * 0.04
-            + (8.0 if fits_sp else 0.0)
-        )
-        spread_label = str(sp.get("strategy") or sp.get("spread_name") or "Option Spread")
-        candidates.append(
-            {
-                "instrument": "option_spread",
-                "label": f"EU {spread_label} ({qty}x)",
-                "qty": qty,
-                "bp_usd": round(risk_u, 2),
-                "risk_usd": round(risk_u, 2),
-                "max_profit_usd": max_prof,
-                "rr": round(rr, 2),
-                "roi_on_bp_pct": roi_bp,
-                "fits_1r": fits_sp,
-                "score": round(score, 2),
-                "summary": f"{sp.get('legs_label', '—')} (R/R {rr}x, {sp.get('sizing_note', '')})",
-                "reason": f"Defined-risk EU spread · {rr:.1f}x R/R · +{roi_bp:.0f}% on debit (no gap risk)",
-            }
-        )
 
-    # 4. Original JDB (2/3 Cake Shares + 1/3 K1/K2/K3 Ladder) or 100% Linear Shares
-    if orig:
-        if orig.get("passes_5x_staged"):
-            risk_u = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
-            bp_u = round(float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
-            rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
-            max_prof = round(risk_u * rr, 2)
-            roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
-            score = 96.0 + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.04
-            candidates.append(
-                {
-                    "instrument": "jdb_original",
-                    "label": f"JDB Original Cake+Cherry ({orig.get('cake_shares', 1)} sh)",
-                    "qty": max(1, int(orig.get("cake_shares", 1))),
-                    "bp_usd": bp_u,
-                    "risk_usd": risk_u,
-                    "max_profit_usd": max_prof,
-                    "rr": round(rr, 2),
-                    "roi_on_bp_pct": roi_bp,
-                    "fits_1r": True,
-                    "score": round(score, 2),
-                    "summary": orig.get("summary", "—"),
-                    "reason": f"Staged {rr:.1f}x R/R + uncapped K1/K2/K3 tail convexity ({orig.get('tail_rr_plus20pct', rr)}x tail)",
-                }
-            )
-        elif orig.get("recommended_vehicle") == "linear_only":
-            risk_u = float(orig.get("full_linear_risk_usd", default_1r_usd))
-            bp_u = float(orig.get("full_linear_notional_usd", default_1r_usd))
-            rr = float(orig.get("linear_rr", 0.0) or 0.0)
-            max_prof = round(risk_u * rr, 2)
-            roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
-            score = 82.0 + min(rr, 15.0) * 2.5 + min(roi_bp, 600.0) * 0.03
-            candidates.append(
-                {
-                    "instrument": "linear_shares",
-                    "label": f"100% Linear Shares ({orig.get('full_linear_shares', 1)} sh)",
-                    "qty": max(1, int(orig.get("full_linear_shares", 1))),
-                    "bp_usd": round(bp_u, 2),
-                    "risk_usd": round(risk_u, 2),
-                    "max_profit_usd": max_prof,
-                    "rr": round(rr, 2),
-                    "roi_on_bp_pct": roi_bp,
-                    "fits_1r": True,
-                    "score": round(score, 2),
-                    "summary": orig.get("summary", "—"),
-                    "reason": f"Pure linear {rr:.1f}x R/R (option ladder overpriced)",
-                }
-            )
+def _score_spread_candidate(sp: dict[str, Any], default_1r_usd: float) -> dict[str, Any] | None:
+    """Build a scored EU defined-risk vertical option spread candidate."""
+    if not sp:
+        return None
+    qty = max(1, int(sp.get("contracts_for_1R", 0) or 1))
+    fits_sp = bool(sp.get("contracts_for_1R", 0) >= 1)
+    risk_u = float(sp.get("total_max_risk_usd", default_1r_usd))
+    rr = float(sp.get("est_spread_rr", 0.0) or 0.0)
+    max_prof_1 = float(sp.get("max_profit_per_contract_usd") or 0.0)
+    max_prof = round(max_prof_1 * qty if max_prof_1 > 0 else (risk_u * rr), 2)
+    roi_bp = round((max_prof / risk_u) * 100.0, 1) if risk_u > 0 else 0.0
+    score = (
+        (92.0 if (fits_sp and rr >= 4.0) else (72.0 if fits_sp else 40.0))
+        + min(rr, 15.0) * 2.8
+        + min(roi_bp, 600.0) * 0.04
+        + (8.0 if fits_sp else 0.0)
+    )
+    spread_label = str(sp.get("strategy") or sp.get("spread_name") or "Option Spread")
+    return {
+        "instrument": "option_spread",
+        "label": f"EU {spread_label} ({qty}x)",
+        "qty": qty,
+        "bp_usd": round(risk_u, 2),
+        "risk_usd": round(risk_u, 2),
+        "max_profit_usd": max_prof,
+        "rr": round(rr, 2),
+        "roi_on_bp_pct": roi_bp,
+        "fits_1r": fits_sp,
+        "score": round(score, 2),
+        "summary": f"{sp.get('legs_label', '—')} (R/R {rr}x, {sp.get('sizing_note', '')})",
+        "reason": f"Defined-risk EU spread · {rr:.1f}x R/R · +{roi_bp:.0f}% on debit (no gap risk)",
+    }
+
+
+def _score_jdb_original_candidate(orig: dict[str, Any], default_1r_usd: float) -> dict[str, Any] | None:
+    """Build a scored Original JDB (Cake+Cherry) or 100% Linear Shares candidate."""
+    if not orig:
+        return None
+    if orig.get("passes_5x_staged"):
+        risk_u = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
+        bp_u = round(float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
+        rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
+        max_prof = round(risk_u * rr, 2)
+        roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
+        score = 96.0 + min(rr, 15.0) * 3.0 + min(roi_bp, 600.0) * 0.04
+        return {
+            "instrument": "jdb_original",
+            "label": f"JDB Original Cake+Cherry ({orig.get('cake_shares', 1)} sh)",
+            "qty": max(1, int(orig.get("cake_shares", 1))),
+            "bp_usd": bp_u,
+            "risk_usd": risk_u,
+            "max_profit_usd": max_prof,
+            "rr": round(rr, 2),
+            "roi_on_bp_pct": roi_bp,
+            "fits_1r": True,
+            "score": round(score, 2),
+            "summary": orig.get("summary", "—"),
+            "reason": f"Staged {rr:.1f}x R/R + uncapped K1/K2/K3 tail convexity ({orig.get('tail_rr_plus20pct', rr)}x tail)",
+        }
+    if orig.get("recommended_vehicle") == "linear_only":
+        risk_u = float(orig.get("full_linear_risk_usd", default_1r_usd))
+        bp_u = float(orig.get("full_linear_notional_usd", default_1r_usd))
+        rr = float(orig.get("linear_rr", 0.0) or 0.0)
+        max_prof = round(risk_u * rr, 2)
+        roi_bp = round((max_prof / bp_u) * 100.0, 1) if bp_u > 0 else 0.0
+        score = 82.0 + min(rr, 15.0) * 2.5 + min(roi_bp, 600.0) * 0.03
+        return {
+            "instrument": "linear_shares",
+            "label": f"100% Linear Shares ({orig.get('full_linear_shares', 1)} sh)",
+            "qty": max(1, int(orig.get("full_linear_shares", 1))),
+            "bp_usd": round(bp_u, 2),
+            "risk_usd": round(risk_u, 2),
+            "max_profit_usd": max_prof,
+            "rr": round(rr, 2),
+            "roi_on_bp_pct": roi_bp,
+            "fits_1r": True,
+            "score": round(score, 2),
+            "summary": orig.get("summary", "—"),
+            "reason": f"Pure linear {rr:.1f}x R/R (option ladder overpriced)",
+        }
+    return None
+
+
+def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float) -> dict[str, Any]:
+    """
+    Evaluate all available JDB execution instruments for a setup
+    (CME Full E-Mini, CME Micro, EU Vertical Option Spread, Original JDB Cake+Cherry, Linear Shares)
+    and recommend the single most capital- & R/R-efficient vehicle.
+    """
+    candidates = _score_futures_candidates(item.get("futures_proposal") or {}, default_1r_usd)
+    sp_cand = _score_spread_candidate(item.get("option_spread") or {}, default_1r_usd)
+    if sp_cand is not None:
+        candidates.append(sp_cand)
+    orig_cand = _score_jdb_original_candidate(item.get("jdb_original_proposal") or {}, default_1r_usd)
+    if orig_cand is not None:
+        candidates.append(orig_cand)
 
     if not candidates:
         return {

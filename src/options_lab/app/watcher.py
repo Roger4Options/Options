@@ -7,6 +7,7 @@ deduplicated alerts, and builds the complete Web UI state snapshot.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import logging
@@ -134,22 +135,35 @@ def _evaluate_mr_signal(
     return "ARMED", pending_jdb_risk
 
 
+@dataclasses.dataclass(frozen=True)
+class _SignalTickQuote:
+    px: float
+    hi: float
+    lo: float
+    trig: float
+    stop: float
+    target: float
+    dist_pct: float
+
+
+@dataclasses.dataclass(frozen=True)
+class _JdbTickContext:
+    approach_threshold_pct: float
+    open_jdb_syms: frozenset[str]
+    sat_cats: frozenset[str]
+    rem_jdb_risk: float
+
+
 def _evaluate_jdb_signal(
     s: SignalRecordDict,
     payload: dict[str, Any],
-    px: float,
-    hi: float,
-    lo: float,
-    trig: float,
-    stop: float,
-    target: float,
-    dist_pct: float,
-    approach_threshold_pct: float,
-    open_jdb_syms: set[str],
-    sat_cats: set[str],
-    rem_jdb_risk: float,
+    tq: _SignalTickQuote,
+    ctx: _JdbTickContext,
     pending_jdb_risk: float,
 ) -> tuple[str, float]:
+    px, hi, lo, trig, stop, target, dist_pct = tq.px, tq.hi, tq.lo, tq.trig, tq.stop, tq.target, tq.dist_pct
+    approach_threshold_pct = ctx.approach_threshold_pct
+    open_jdb_syms, sat_cats, rem_jdb_risk = ctx.open_jdb_syms, ctx.sat_cats, ctx.rem_jdb_risk
     direction = s["direction"]
     tier = s["tier"]
     status_tag = str(payload.get("status", ""))
@@ -224,19 +238,14 @@ def _evaluate_jdb_signal(
 def _dispatch_signal_transition_alert(
     db: SignalDB,
     s: SignalRecordDict,
-    sym: str,
     new_state: str,
     notified: str,
-    px: float,
-    hi: float,
-    lo: float,
-    trig: float,
-    stop: float,
-    target: float,
-    dist_pct: float,
+    tq: _SignalTickQuote,
     payload: dict[str, Any],
     emit_fn: _EmitFn,
 ) -> str:
+    sym = s["symbol"]
+    px, hi, lo, trig, stop, target, dist_pct = tq.px, tq.hi, tq.lo, tq.trig, tq.stop, tq.target, tq.dist_pct
     if new_state == "ENTRY_SIGNAL" and notified != "ENTRY_SIGNAL":
         close_caveat = " [Confirm at W/M candle close]" if payload.get("requires_candle_close") else ""
         earn_caveat = ""
@@ -464,23 +473,26 @@ def evaluate_fast_tick(
             payload = s.get("payload", {})
             dist_pct = round(((trig / px) - 1.0) * 100.0, 2) if (px > 0 and trig > 0) else 0.0
 
+            tq = _SignalTickQuote(px=px, hi=hi, lo=lo, trig=trig, stop=stop, target=target, dist_pct=dist_pct)
+            jdb_ctx = _JdbTickContext(
+                approach_threshold_pct=approach_threshold_pct,
+                open_jdb_syms=frozenset(open_jdb_syms),
+                sat_cats=frozenset(sat_cats),
+                rem_jdb_risk=rem_jdb_risk,
+            )
             if st == "INVALIDATED":
                 new_state = "INVALIDATED"
             elif s["sleeve"] == "timeflies":
                 new_state, dist_pct = _evaluate_timeflies_signal(payload, live_quotes, now_t, tf_open_cnt)
+                tq = dataclasses.replace(tq, dist_pct=dist_pct)
             elif s["sleeve"] == "mean_reversion":
                 new_state, pending_jdb_risk = _evaluate_mr_signal(
                     sym, payload, lo, stop, mr_open_syms, rem_jdb_risk, pending_jdb_risk
                 )
             else:
-                new_state, pending_jdb_risk = _evaluate_jdb_signal(
-                    s, payload, px, hi, lo, trig, stop, target, dist_pct,
-                    approach_threshold_pct, open_jdb_syms, sat_cats, rem_jdb_risk, pending_jdb_risk,
-                )
+                new_state, pending_jdb_risk = _evaluate_jdb_signal(s, payload, tq, jdb_ctx, pending_jdb_risk)
 
-            next_notified = _dispatch_signal_transition_alert(
-                db, s, sym, new_state, notified, px, hi, lo, trig, stop, target, dist_pct, payload, _emit
-            )
+            next_notified = _dispatch_signal_transition_alert(db, s, new_state, notified, tq, payload, _emit)
             db.update_signal_live_state(s["signal_key"], px, hi, lo, dist_pct, new_state, notified_state=next_notified)
             updated += 1
 

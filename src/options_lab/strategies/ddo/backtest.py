@@ -254,182 +254,125 @@ def build_ddo_structure(
     }
 
 
-def run_ddo_backtest(
-    bars: list[Bar],
-    vol_map: dict[dt.date, float],
-    profile: dict[str, Any],
-    cfg: DDOBacktestConfig,
-) -> dict[str, Any]:
-    """Run a strictly causal daily mark-to-market backtest for one DDO strategy over historical bars."""
-    if cfg.initial_capital <= 0:
-        raise ValueError("initial_capital must be > 0.")
-    if len(bars) <= 25:
-        return {
-            "strategy": cfg.strategy,
-            "symbol": cfg.symbol,
-            "period": f"{bars[0].date.isoformat()} -> {bars[-1].date.isoformat()} (0.0y)" if bars else "n/a",
-            "filters": {
-                "max_iv_cap_pct": round(cfg.max_iv_cap * 100.0, 1),
-                "require_positive_vrp": cfg.require_positive_vrp,
-                "require_above_ma200": cfg.require_above_ma200,
-            },
-            "trades": 0,
-            "win_rate_pct": 0.0,
-            "profit_factor": 0.0,
-            "total_return_pct": 0.0,
-            "cagr_pct": 0.0,
-            "max_dd_pct": 0.0,
-            "sharpe": 0.0,
-            "avg_hold_days": 0.0,
-            "avg_pnl_usd": 0.0,
-            "final_equity_usd": round(cfg.initial_capital, 2),
-            "total_costs_usd": 0.0,
-            "exit_breakdown": {},
-            "skipped": {"iv_cap": 0, "neg_vrp": 0, "below_ma200": 0, "bpr_too_large": 0},
-        }
-    closes = [b.close for b in bars]
-    rvol_20 = compute_realized_vol(closes, 252.0, window=20)
-    surf_cfg = TimeFliesConfig(risk_free_rate=cfg.risk_free_rate)
-    step = float(profile["strike_step"])
+def _empty_ddo_summary(bars: list[Bar], cfg: DDOBacktestConfig) -> dict[str, Any]:
+    return {
+        "strategy": cfg.strategy,
+        "symbol": cfg.symbol,
+        "period": f"{bars[0].date.isoformat()} -> {bars[-1].date.isoformat()} (0.0y)" if bars else "n/a",
+        "filters": {
+            "max_iv_cap_pct": round(cfg.max_iv_cap * 100.0, 1),
+            "require_positive_vrp": cfg.require_positive_vrp,
+            "require_above_ma200": cfg.require_above_ma200,
+        },
+        "trades": 0,
+        "win_rate_pct": 0.0,
+        "profit_factor": 0.0,
+        "total_return_pct": 0.0,
+        "cagr_pct": 0.0,
+        "max_dd_pct": 0.0,
+        "sharpe": 0.0,
+        "avg_hold_days": 0.0,
+        "avg_pnl_usd": 0.0,
+        "final_equity_usd": round(cfg.initial_capital, 2),
+        "total_costs_usd": 0.0,
+        "exit_breakdown": {},
+        "skipped": {"iv_cap": 0, "neg_vrp": 0, "below_ma200": 0, "bpr_too_large": 0},
+    }
 
-    # Precompute causal SMA200
-    sma200: list[float | None] = [None] * len(bars)
-    run_sum = 0.0
-    for i, c in enumerate(closes):
-        run_sum += c
-        if i >= 200:
-            run_sum -= closes[i - 200]
-        if i >= 199:
-            sma200[i] = run_sum / 200.0
 
-    equity = cfg.initial_capital
-    peak = equity
-    max_dd_pct = 0.0
-    open_trades: list[dict[str, Any]] = []
-    closed_trades: list[dict[str, Any]] = []
-    skipped_iv = 0
-    skipped_vrp = 0
-    skipped_trend = 0
-    skipped_bpr = 0
-    total_costs = 0.0
+def _manage_open_ddo_trades(
+    open_trades: list[dict[str, Any]],
+    bar: Bar,
+    iv: float,
+    surf_cfg: TimeFliesConfig,
+    closed_trades: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], float, float, float]:
+    """Mark and manage all open DDO tranches on `bar`; return (still_open, realized_delta, costs_delta, unrealized)."""
+    still_open: list[dict[str, Any]] = []
+    realized_delta = 0.0
+    costs_delta = 0.0
+    unrealized_day = 0.0
+    for tr in open_trades:
+        rem_dte = (tr["expiry"] - bar.date).days
+        cur_val, _ = _value_legs(tr["legs"], bar.date, bar.close, iv, surf_cfg)
+        gross_pnl_lot = cur_val - tr["entry_value_usd"]
+        net_pnl = gross_pnl_lot * tr["lots"] - tr["rt_cost_usd"]
 
-    for i in range(25, len(bars)):
-        b = bars[i]
-        iv = vol_map.get(b.date, rvol_20[i] * 1.15)
-        iv = max(0.08, min(1.20, iv))
+        exit_reason: str | None = None
+        if gross_pnl_lot >= tr["tp_per_lot_usd"]:
+            exit_reason = "TP"
+        elif gross_pnl_lot <= tr["sl_per_lot_usd"]:
+            exit_reason = "SL"
+        elif rem_dte <= tr["exit_dte"]:
+            exit_reason = f"TIME_{tr['exit_dte']}DTE"
 
-        # 1. Mark & manage all open trades first (tracking true daily MTM drawdown!)
-        still_open: list[dict[str, Any]] = []
-        unrealized_day = 0.0
-        for tr in open_trades:
-            rem_dte = (tr["expiry"] - b.date).days
-            cur_val, _ = _value_legs(tr["legs"], b.date, b.close, iv, surf_cfg)
-            gross_pnl_lot = cur_val - tr["entry_value_usd"]
-            net_pnl = gross_pnl_lot * tr["lots"] - tr["rt_cost_usd"]
-
-            exit_reason: str | None = None
-            if gross_pnl_lot >= tr["tp_per_lot_usd"]:
-                exit_reason = "TP"
-            elif gross_pnl_lot <= tr["sl_per_lot_usd"]:
-                exit_reason = "SL"
-            elif rem_dte <= tr["exit_dte"]:
-                exit_reason = f"TIME_{tr['exit_dte']}DTE"
-
-            if exit_reason is not None:
-                equity += net_pnl
-                total_costs += tr["rt_cost_usd"]
-                closed_trades.append(
-                    {
-                        "entry_date": tr["entry_date"].isoformat(),
-                        "exit_date": b.date.isoformat(),
-                        "hold_days": (b.date - tr["entry_date"]).days,
-                        "lots": tr["lots"],
-                        "bpr_usd": round(tr["bpr_per_lot_usd"] * tr["lots"], 2),
-                        "pnl_usd": round(net_pnl, 2),
-                        "roc_pct": round((net_pnl / (tr["bpr_per_lot_usd"] * tr["lots"])) * 100.0, 2),
-                        "exit_reason": exit_reason,
-                    }
-                )
-            else:
-                unrealized_day += gross_pnl_lot * tr["lots"]
-                still_open.append(tr)
-        open_trades = still_open
-        mtm_eq = equity + unrealized_day
-        peak = max(peak, mtm_eq)
-        dd = ((peak - mtm_eq) / peak * 100.0) if peak > 0 else 0.0
-        max_dd_pct = max(max_dd_pct, dd)
-
-        # 2. Entry check on Fridays (or Thursdays if Friday is a holiday -> weekday == 4, or last trading day of week)
-        is_week_end = (i + 1 < len(bars) and bars[i + 1].date.weekday() < b.date.weekday()) or (b.date.weekday() == 4)
-        if not is_week_end:
-            continue
-        if len(open_trades) >= cfg.max_concurrent_trades:
-            continue
-        if iv > cfg.max_iv_cap:
-            skipped_iv += 1
-            continue
-        vrp = iv - rvol_20[i]
-        if cfg.require_positive_vrp and vrp < 0.0:
-            skipped_vrp += 1
-            continue
-        s200_i = sma200[i]
-        if cfg.require_above_ma200 and s200_i is not None and b.close < float(s200_i):
-            skipped_trend += 1
-            continue
-
-        st = build_ddo_structure(cfg.strategy, b.date, b.close, iv, step, cfg.risk_free_rate)
-        # For credit structures, require positive net credit (CPS) or reasonable BPR
-        if cfg.strategy == "DDO_CPS" and st["net_credit_usd"] <= 0:
-            continue
-        max_bpr_this = equity * cfg.max_bpr_allocation_pct
-        lots = int(max_bpr_this // st["bpr_per_lot_usd"])
-        if lots < 1:
-            skipped_bpr += 1
-            continue
-
-        rt_cost = lots * st["leg_contracts_per_lot"] * 2.0 * (cfg.commission_per_contract + cfg.slip_per_leg_usd)
-        open_trades.append(
-            {
-                "entry_date": b.date,
-                "expiry": st["expiry"],
-                "exit_dte": st["exit_dte"],
-                "legs": st["legs"],
-                "lots": lots,
-                "entry_value_usd": st["entry_value_usd"],
-                "bpr_per_lot_usd": st["bpr_per_lot_usd"],
-                "tp_per_lot_usd": st["tp_per_lot_usd"],
-                "sl_per_lot_usd": st["sl_per_lot_usd"],
-                "rt_cost_usd": rt_cost,
-            }
-        )
-
-    # Mark and force-close any still-open trades at end of series so unrealized PnL is booked
-    if open_trades and bars:
-        last_b = bars[-1]
-        last_iv = max(0.08, vol_map.get(last_b.date, 0.18))
-        for tr in open_trades:
-            cur_val, _ = _value_legs(tr["legs"], last_b.date, last_b.close, last_iv, surf_cfg)
-            pnl_per_lot = cur_val - tr["entry_value_usd"]
-            net_pnl = pnl_per_lot * tr["lots"] - tr["rt_cost_usd"]
-            equity += net_pnl
-            total_costs += tr["rt_cost_usd"]
-            peak = max(peak, equity)
-            max_dd_pct = max(max_dd_pct, ((peak - equity) / peak) * 100.0 if peak > 0 else 0.0)
+        if exit_reason is not None:
+            realized_delta += net_pnl
+            costs_delta += tr["rt_cost_usd"]
             bpr_tot = tr["bpr_per_lot_usd"] * tr["lots"]
             closed_trades.append(
                 {
                     "entry_date": tr["entry_date"].isoformat(),
-                    "exit_date": last_b.date.isoformat(),
-                    "hold_days": (last_b.date - tr["entry_date"]).days,
-                    "exit_reason": "EOD_FORCE_CLOSE",
+                    "exit_date": bar.date.isoformat(),
+                    "hold_days": (bar.date - tr["entry_date"]).days,
                     "lots": tr["lots"],
                     "bpr_usd": round(bpr_tot, 2),
                     "pnl_usd": round(net_pnl, 2),
-                    "roc_pct": round((net_pnl / bpr_tot) * 100.0, 2) if bpr_tot > 0 else 0.0,
+                    "roc_pct": round((net_pnl / bpr_tot) * 100.0, 2),
+                    "exit_reason": exit_reason,
                 }
             )
-        open_trades.clear()
+        else:
+            unrealized_day += gross_pnl_lot * tr["lots"]
+            still_open.append(tr)
+    return still_open, realized_delta, costs_delta, unrealized_day
 
+
+def _force_close_ddo_trades(
+    open_trades: list[dict[str, Any]],
+    last_b: Bar,
+    last_iv: float,
+    surf_cfg: TimeFliesConfig,
+    equity: float,
+    peak: float,
+    max_dd_pct: float,
+    total_costs: float,
+    closed_trades: list[dict[str, Any]],
+) -> tuple[float, float, float, float]:
+    """Force-close remaining open trades at end of series so unrealized PnL is booked."""
+    for tr in open_trades:
+        cur_val, _ = _value_legs(tr["legs"], last_b.date, last_b.close, last_iv, surf_cfg)
+        net_pnl = (cur_val - tr["entry_value_usd"]) * tr["lots"] - tr["rt_cost_usd"]
+        equity += net_pnl
+        total_costs += tr["rt_cost_usd"]
+        peak = max(peak, equity)
+        max_dd_pct = max(max_dd_pct, ((peak - equity) / peak) * 100.0 if peak > 0 else 0.0)
+        bpr_tot = tr["bpr_per_lot_usd"] * tr["lots"]
+        closed_trades.append(
+            {
+                "entry_date": tr["entry_date"].isoformat(),
+                "exit_date": last_b.date.isoformat(),
+                "hold_days": (last_b.date - tr["entry_date"]).days,
+                "exit_reason": "EOD_FORCE_CLOSE",
+                "lots": tr["lots"],
+                "bpr_usd": round(bpr_tot, 2),
+                "pnl_usd": round(net_pnl, 2),
+                "roc_pct": round((net_pnl / bpr_tot) * 100.0, 2) if bpr_tot > 0 else 0.0,
+            }
+        )
+    open_trades.clear()
+    return equity, peak, max_dd_pct, total_costs
+
+
+def _summarize_ddo_backtest(
+    bars: list[Bar],
+    cfg: DDOBacktestConfig,
+    closed_trades: list[dict[str, Any]],
+    equity: float,
+    max_dd_pct: float,
+    total_costs: float,
+    skipped: dict[str, int],
+) -> dict[str, Any]:
     n = len(closed_trades)
     wins = [t["pnl_usd"] for t in closed_trades if t["pnl_usd"] > 0]
     losses = [t["pnl_usd"] for t in closed_trades if t["pnl_usd"] < 0]
@@ -441,10 +384,13 @@ def run_ddo_backtest(
     years_span = max(0.5, (bars[-1].date - bars[25].date).days / 365.25)
     cagr = round(((max(equity, 1.0) / cfg.initial_capital) ** (1.0 / years_span) - 1.0) * 100.0, 1) if equity > 0 else -100.0
     rocs = [t["roc_pct"] for t in closed_trades]
-    sharpe = round((statistics.mean(rocs) / statistics.stdev(rocs)) * math.sqrt(min(n / years_span, 52.0)), 2) if len(rocs) >= 5 and statistics.stdev(rocs) > 1e-6 else 0.0
+    sharpe = (
+        round((statistics.mean(rocs) / statistics.stdev(rocs)) * math.sqrt(min(n / years_span, 52.0)), 2)
+        if len(rocs) >= 5 and statistics.stdev(rocs) > 1e-6
+        else 0.0
+    )
     avg_hold = round(statistics.mean([t["hold_days"] for t in closed_trades]), 1) if n else 0.0
     avg_pnl = round(statistics.mean([t["pnl_usd"] for t in closed_trades]), 1) if n else 0.0
-
     exit_counts: dict[str, int] = {}
     for t in closed_trades:
         exit_counts[t["exit_reason"]] = exit_counts.get(t["exit_reason"], 0) + 1
@@ -470,5 +416,98 @@ def run_ddo_backtest(
         "final_equity_usd": round(equity, 2),
         "total_costs_usd": round(total_costs, 2),
         "exit_breakdown": exit_counts,
-        "skipped": {"iv_cap": skipped_iv, "neg_vrp": skipped_vrp, "below_ma200": skipped_trend, "bpr_too_large": skipped_bpr},
+        "skipped": skipped,
     }
+
+
+def run_ddo_backtest(
+    bars: list[Bar],
+    vol_map: dict[dt.date, float],
+    profile: dict[str, Any],
+    cfg: DDOBacktestConfig,
+) -> dict[str, Any]:
+    """Run a strictly causal daily mark-to-market backtest for one DDO strategy over historical bars."""
+    if cfg.initial_capital <= 0:
+        raise ValueError("initial_capital must be > 0.")
+    if len(bars) <= 25:
+        return _empty_ddo_summary(bars, cfg)
+
+    closes = [b.close for b in bars]
+    rvol_20 = compute_realized_vol(closes, 252.0, window=20)
+    surf_cfg = TimeFliesConfig(risk_free_rate=cfg.risk_free_rate)
+    step = float(profile["strike_step"])
+
+    sma200: list[float | None] = [None] * len(bars)
+    run_sum = 0.0
+    for i, c in enumerate(closes):
+        run_sum += c
+        if i >= 200:
+            run_sum -= closes[i - 200]
+        if i >= 199:
+            sma200[i] = run_sum / 200.0
+
+    equity = cfg.initial_capital
+    peak = equity
+    max_dd_pct = 0.0
+    open_trades: list[dict[str, Any]] = []
+    closed_trades: list[dict[str, Any]] = []
+    skipped = {"iv_cap": 0, "neg_vrp": 0, "below_ma200": 0, "bpr_too_large": 0}
+    total_costs = 0.0
+
+    for i in range(25, len(bars)):
+        b = bars[i]
+        iv = max(0.08, min(1.20, vol_map.get(b.date, rvol_20[i] * 1.15)))
+
+        open_trades, real_d, cost_d, unrl_day = _manage_open_ddo_trades(open_trades, b, iv, surf_cfg, closed_trades)
+        equity += real_d
+        total_costs += cost_d
+        mtm_eq = equity + unrl_day
+        peak = max(peak, mtm_eq)
+        max_dd_pct = max(max_dd_pct, ((peak - mtm_eq) / peak * 100.0) if peak > 0 else 0.0)
+
+        is_week_end = (i + 1 < len(bars) and bars[i + 1].date.weekday() < b.date.weekday()) or (b.date.weekday() == 4)
+        if not is_week_end or len(open_trades) >= cfg.max_concurrent_trades:
+            continue
+        if iv > cfg.max_iv_cap:
+            skipped["iv_cap"] += 1
+            continue
+        if cfg.require_positive_vrp and (iv - rvol_20[i]) < 0.0:
+            skipped["neg_vrp"] += 1
+            continue
+        s200_i = sma200[i]
+        if cfg.require_above_ma200 and s200_i is not None and b.close < float(s200_i):
+            skipped["below_ma200"] += 1
+            continue
+
+        st = build_ddo_structure(cfg.strategy, b.date, b.close, iv, step, cfg.risk_free_rate)
+        if cfg.strategy == "DDO_CPS" and st["net_credit_usd"] <= 0:
+            continue
+        lots = int((equity * cfg.max_bpr_allocation_pct) // st["bpr_per_lot_usd"])
+        if lots < 1:
+            skipped["bpr_too_large"] += 1
+            continue
+
+        rt_cost = lots * st["leg_contracts_per_lot"] * 2.0 * (cfg.commission_per_contract + cfg.slip_per_leg_usd)
+        open_trades.append(
+            {
+                "entry_date": b.date,
+                "expiry": st["expiry"],
+                "exit_dte": st["exit_dte"],
+                "legs": st["legs"],
+                "lots": lots,
+                "entry_value_usd": st["entry_value_usd"],
+                "bpr_per_lot_usd": st["bpr_per_lot_usd"],
+                "tp_per_lot_usd": st["tp_per_lot_usd"],
+                "sl_per_lot_usd": st["sl_per_lot_usd"],
+                "rt_cost_usd": rt_cost,
+            }
+        )
+
+    if open_trades and bars:
+        last_b = bars[-1]
+        last_iv = max(0.08, vol_map.get(last_b.date, 0.18))
+        equity, peak, max_dd_pct, total_costs = _force_close_ddo_trades(
+            open_trades, last_b, last_iv, surf_cfg, equity, peak, max_dd_pct, total_costs, closed_trades
+        )
+
+    return _summarize_ddo_backtest(bars, cfg, closed_trades, equity, max_dd_pct, total_costs, skipped)

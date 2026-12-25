@@ -235,20 +235,27 @@ def _build_execution_proposals(
     }
 
 
+@dataclasses.dataclass(frozen=True)
+class _TickerEvalCtx:
+    sym: str
+    cat: str
+    timeframe: Literal["W", "M"]
+    last_bar: Bar
+    rvol: float
+    hist_trades: int
+    hist_avg_r: float | None
+    scfg: StrategyConfig
+    acfg: AdvisorConfig
+
+
 def _build_tier1_entry(
-    sym: str,
-    cat: str,
-    timeframe: Literal["W", "M"],
     sig: Any,
     bars: list[Bar],
-    last_bar: Bar,
-    rvol: float,
-    hist_trades: int,
-    hist_avg_r: float | None,
-    scfg: StrategyConfig,
-    acfg: AdvisorConfig,
+    ctx: _TickerEvalCtx,
 ) -> dict[str, Any] | None:
     """Validate stop/wick rules, compute live R/R and score, and build one Tier 1 entry."""
+    sym, cat, timeframe, last_bar = ctx.sym, ctx.cat, ctx.timeframe, ctx.last_bar
+    rvol, hist_trades, hist_avg_r, scfg, acfg = ctx.rvol, ctx.hist_trades, ctx.hist_avg_r, ctx.scfg, ctx.acfg
     last_close = last_bar.close
     subsequent = bars[sig.bar_idx + 1 :]
     effective_stop = sig.stop_price
@@ -346,18 +353,13 @@ def _build_tier1_entry(
 
 
 def _build_tier2_armed_c2(
-    sym: str,
-    cat: str,
     c2: Component2State,
     ma200: float,
-    last_bar: Bar,
-    rvol: float,
-    hist_trades: int,
-    hist_avg_r: float | None,
-    scfg: StrategyConfig,
-    acfg: AdvisorConfig,
+    ctx: _TickerEvalCtx,
 ) -> dict[str, Any] | None:
     """Evaluate an armed Weekly C2 50%-61.8% Golden Pocket retracement short candidate."""
+    sym, cat, last_bar = ctx.sym, ctx.cat, ctx.last_bar
+    rvol, hist_trades, hist_avg_r, scfg, acfg = ctx.rvol, ctx.hist_trades, ctx.hist_avg_r, ctx.scfg, ctx.acfg
     last_close = last_bar.close
     fib_range = c2.peak_high - c2.trough_low
     if fib_range <= 0:
@@ -512,6 +514,10 @@ def _scan_timeframe(
         hist_avg_r = hist.get("avg_r")
         hist_trades = hist.get("trades", 0)
 
+        ctx = _TickerEvalCtx(
+            sym=sym, cat=cat, timeframe=timeframe, last_bar=last_bar,
+            rvol=rvol, hist_trades=hist_trades, hist_avg_r=hist_avg_r, scfg=scfg, acfg=acfg,
+        )
         for sig in recent_sigs:
             if sig.component == "C1_MA_BREAK_SHORT":
                 continue
@@ -519,18 +525,14 @@ def _scan_timeframe(
                 continue
             if sig.direction == "short" and not shorts_allowed:
                 continue
-            entry_item = _build_tier1_entry(
-                sym, cat, timeframe, sig, bars, last_bar, rvol, hist_trades, hist_avg_r, scfg, acfg
-            )
+            entry_item = _build_tier1_entry(sig, bars, ctx)
             if entry_item is not None:
                 tier1.append(entry_item)
 
         if timeframe == "W" and shorts_allowed and c2.armed and eng.mas["SMA200"][last_t] is not None:
             ma200 = eng.mas["SMA200"][last_t]
             assert ma200 is not None
-            t2_item = _build_tier2_armed_c2(
-                sym, cat, c2, ma200, last_bar, rvol, hist_trades, hist_avg_r, scfg, acfg
-            )
+            t2_item = _build_tier2_armed_c2(c2, ma200, ctx)
             if t2_item is not None:
                 tier2.append(t2_item)
 

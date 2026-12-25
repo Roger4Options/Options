@@ -155,7 +155,7 @@ def fetch_live_quotes(symbols: list[str], max_workers: int = 8) -> dict[str, Liv
                 q = fut.result()
                 if q is not None:
                     out[sym] = q
-            except Exception as exc:
+            except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 logger.warning("Live quote fetch failed for %s: %s", sym, exc)
                 continue
     return out

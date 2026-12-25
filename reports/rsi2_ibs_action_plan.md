@@ -1,6 +1,6 @@
-# Connors `RSI(2) + IBS` Daily & Weekly Mean-Reversion Plan (`2026-12-21`)
+# Connors `RSI(2) + IBS` Daily & Weekly Mean-Reversion Plan (`2026-12-24`)
 
-*Generated: `2026-12-22T12:02:20` | Account: **`$20,000`** | Risk/Trade: **`$600`** (`<= 3%`) | Vehicle: **CME Micro Futures (`MES`/`MNQ`/`M2K`/`MYM`/`MGC`)***
+*Generated: `2026-12-25T12:55:16` | Account: **`$20,000`** | Risk/Trade: **`$600`** (`<= 3%`) | Vehicle: **CME Micro Futures (`MES`/`MNQ`/`M2K`/`MYM`/`MGC`)***
 
 > **Entry Rules (Daily):** `Close > SMA200` AND `RSI(2) < 10` AND `IBS < 0.25`. **Exit:** First of `Close > Prev High`, `Close > SMA5`, `RSI(2) > 70`, hard stop `-3×ATR(14)`, or `7` trading days max.
 
@@ -10,11 +10,11 @@
 
 | Ticker (Micro) | Status | Close | `SMA200` | `RSI(2)` | `IBS` | Stop (`-3×ATR`) | Ticket / Action |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **GLD** (`MGC`) | **`STAND_DOWN_BEAR`** | `331.29` | `BELOW` (`392.75`) | **`18.0`** | **`0.23`** | `310.31` | Close 331.29 < SMA200 (392.75) — no dip buying in downtrend |
-| **IWM** (`M2K`) | **`STAND_DOWN_BEAR`** | `267.59` | `BELOW` (`278.36`) | **`90.8`** | **`0.70`** | `254.20` | Close 267.59 < SMA200 (278.36) — no dip buying in downtrend |
-| **DIA** (`MYM`) | **`STAND_DOWN_BEAR`** | `497.38` | `BELOW` (`504.81`) | **`91.1`** | **`0.57`** | `475.39` | Close 497.38 < SMA200 (504.81) — no dip buying in downtrend |
-| **SPY** (`MES`) | **`STAND_DOWN_BEAR`** | `731.48` | `BELOW` (`731.88`) | **`94.3`** | **`0.61`** | `695.47` | Close 731.48 < SMA200 (731.88) — no dip buying in downtrend |
-| **QQQ** (`MNQ`) | **`STAND_DOWN_BEAR`** | `677.99` | `BELOW` (`685.56`) | **`95.1`** | **`0.58`** | `632.29` | Close 677.99 < SMA200 (685.56) — no dip buying in downtrend |
+| **SPY** (`MES`) | **`NEUTRAL`** | `740.23` | `ABOVE` (`732.85`) | **`92.9`** | **`0.94`** | `705.27` | Extended / mid-range — wait for sharp 2-day washout |
+| **GLD** (`MGC`) | **`STAND_DOWN_BEAR`** | `332.44` | `BELOW` (`390.58`) | **`64.5`** | **`0.19`** | `313.98` | Close 332.44 < SMA200 (390.58) — no dip buying in downtrend |
+| **QQQ** (`MNQ`) | **`STAND_DOWN_BEAR`** | `680.84` | `BELOW` (`686.63`) | **`80.6`** | **`0.47`** | `636.83` | Close 680.84 < SMA200 (686.63) — no dip buying in downtrend |
+| **IWM** (`M2K`) | **`STAND_DOWN_BEAR`** | `268.07` | `BELOW` (`278.61`) | **`81.0`** | **`0.62`** | `255.10` | Close 268.07 < SMA200 (278.61) — no dip buying in downtrend |
+| **DIA** (`MYM`) | **`STAND_DOWN_BEAR`** | `504.53` | `BELOW` (`505.26`) | **`97.7`** | **`0.92`** | `483.85` | Close 504.53 < SMA200 (505.26) — no dip buying in downtrend |
 
 ---
 
@@ -22,11 +22,11 @@
 
 | Ticker (Micro) | Status | W-Close | `W-SMA50` | `W-RSI(2)` | `W-IBS` | Stop (`-3×ATR`) | Action |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **SPY** (`MES`) | **`NEUTRAL`** | `727.39` | `ABOVE` (`721.67`) | **`65.3`** | **`0.97`** | `647.48` | Extended / mid-range — wait for sharp 2-day washout |
-| **QQQ** (`MNQ`) | **`NEUTRAL`** | `676.72` | `ABOVE` (`670.89`) | **`78.5`** | **`1.00`** | `564.49` | Extended / mid-range — wait for sharp 2-day washout |
-| **GLD** (`MGC`) | **`STAND_DOWN_BEAR`** | `333.99` | `BELOW` (`402.83`) | **`27.8`** | **`0.29`** | `279.06` | Close 333.99 < W-SMA50 (402.83) — no dip buying in downtrend |
-| **DIA** (`MYM`) | **`STAND_DOWN_BEAR`** | `495.34` | `BELOW` (`500.96`) | **`46.6`** | **`0.90`** | `442.81` | Close 495.34 < W-SMA50 (500.96) — no dip buying in downtrend |
-| **IWM** (`M2K`) | **`STAND_DOWN_BEAR`** | `266.81` | `BELOW` (`274.72`) | **`49.2`** | **`0.89`** | `232.85` | Close 266.81 < W-SMA50 (274.72) — no dip buying in downtrend |
+| **DIA** (`MYM`) | **`NEUTRAL`** | `504.53` | `ABOVE` (`501.3`) | **`71.4`** | **`0.97`** | `453.02` | Extended / mid-range — wait for sharp 2-day washout |
+| **SPY** (`MES`) | **`NEUTRAL`** | `740.23` | `ABOVE` (`722.75`) | **`77.8`** | **`0.98`** | `660.04` | Extended / mid-range — wait for sharp 2-day washout |
+| **QQQ** (`MNQ`) | **`NEUTRAL`** | `680.84` | `ABOVE` (`672.04`) | **`81.2`** | **`0.87`** | `568.94` | Extended / mid-range — wait for sharp 2-day washout |
+| **GLD** (`MGC`) | **`STAND_DOWN_BEAR`** | `332.44` | `BELOW` (`401.19`) | **`23.6`** | **`0.78`** | `279.06` | Close 332.44 < W-SMA50 (401.19) — no dip buying in downtrend |
+| **IWM** (`M2K`) | **`STAND_DOWN_BEAR`** | `268.07` | `BELOW` (`274.93`) | **`56.5`** | **`0.81`** | `234.91` | Close 268.07 < W-SMA50 (274.93) — no dip buying in downtrend |
 
 ---
 

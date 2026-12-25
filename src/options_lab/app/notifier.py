@@ -35,7 +35,7 @@ def _spawn_reaped(cmd: list[str], *, env: dict[str, str] | None = None) -> bool:
     def _wait() -> None:
         try:
             proc.wait(timeout=15)
-        except Exception:
+        except (subprocess.SubprocessError, OSError):
             pass
 
     threading.Thread(target=_wait, daemon=True).start()

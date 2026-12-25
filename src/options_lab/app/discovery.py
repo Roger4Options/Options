@@ -161,7 +161,7 @@ def list_universe_packs(root_dir: Path) -> list[dict[str, Any]]:
             try:
                 syms, _ = load_watchlist_metadata(p)
                 cnt = len(syms)
-            except Exception:
+            except (OSError, ValueError, KeyError):
                 cnt = 0
         out.append({"id": key, "label": label, "path": rel_path, "count": cnt, "exists": p.exists()})
     return out
@@ -422,72 +422,54 @@ def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
     }
 
 
-def analyze_single_ticker(
-    symbol: str,
-    daily_bars: list[Bar],
-    category: str = "Global",
-    account_size: float = 20_000.0,
-    risk_pct: float = 0.02,
-    notes: str = "",
-) -> dict[str, Any]:
-    """Run all 3 opportunity lenses (Secular Breakout/Pullback, JDB W/M, Connors RSI(2)+IBS) on ANY ticker."""
-    sym = symbol.strip().upper()
-    exch = infer_exchange_and_currency(sym)
-    if len(daily_bars) < 60:
-        raise ValueError(f"Insufficient daily history for {sym} ({len(daily_bars)} bars).")
-
-    weekly = resample_bars(daily_bars, "W", drop_incomplete=False)
-    monthly = resample_bars(daily_bars, "M", drop_incomplete=False)
-    last_d = daily_bars[-1]
-    close_raw = last_d.close
-    div = float(exch["price_divisor"])
-    close_display = close_raw / div
-    risk_1r_usd = round(account_size * risk_pct, 2)
-
-    # Lens 1: Secular Leader / Turnaround ("Rolls-Royce" detector)
-    secular = detect_secular_opportunity(weekly)
-
-    # Lens 2: JDB Weekly & Monthly analysis
+def _eval_jdb_discovery_lens(
+    sym: str,
+    weekly: list[Bar],
+    monthly: list[Bar],
+    category: str,
+    account_size: float,
+    risk_pct: float,
+) -> tuple[dict[str, Any] | None, str]:
+    """Run Lens 2 (JDB Weekly & Monthly advisor) and return (top_pick, tier_tag)."""
+    if len(weekly) < 30:
+        return None, ""
     jdb_acfg = AdvisorConfig(account_size=account_size, risk_per_trade=risk_pct)
-    jdb_hit: dict[str, Any] | None = None
-    jdb_tier = ""
-    if len(weekly) >= 30:
-        try:
-            jdb_rep = run_advisor(
-                {sym: weekly},
-                {sym: monthly} if len(monthly) >= 30 else {},
-                {sym: category},
-                jdb_acfg,
-                include_backtest=False,
-            )
-            if jdb_rep.get("tier1_actionable_picks"):
-                pick = jdb_rep["tier1_actionable_picks"][0]
-                jdb_hit = pick
-                jdb_tier = f"JDB_TIER1_{pick.get('timeframe', 'W')}"
-            elif jdb_rep.get("tier2_armed_limit_picks"):
-                pick = jdb_rep["tier2_armed_limit_picks"][0]
-                jdb_hit = pick
-                jdb_tier = f"JDB_TIER2_C2_{pick.get('timeframe', 'W')}"
-            elif jdb_rep.get("possible_setups_now"):
-                pick = jdb_rep["possible_setups_now"][0]
-                jdb_hit = pick
-                jdb_tier = f"JDB_POSSIBLE_{pick.get('timeframe', 'W')}"
-        except Exception:
-            jdb_hit = None
+    try:
+        jdb_rep = run_advisor(
+            {sym: weekly},
+            {sym: monthly} if len(monthly) >= 30 else {},
+            {sym: category},
+            jdb_acfg,
+            include_backtest=False,
+        )
+        for key, prefix in (
+            ("tier1_actionable_picks", "JDB_TIER1"),
+            ("tier2_armed_limit_picks", "JDB_TIER2_C2"),
+            ("possible_setups_now", "JDB_POSSIBLE"),
+        ):
+            picks = jdb_rep.get(key)
+            if picks:
+                pick = picks[0]
+                return pick, f"{prefix}_{pick.get('timeframe', 'W')}"
+    except (ValueError, KeyError, TypeError, ZeroDivisionError):
+        return None, ""
+    return None, ""
 
-    # Lens 3: Daily Connors RSI(2) + IBS pullback
-    closes_d = [b.close for b in daily_bars]
-    rsi2_s = compute_rsi(closes_d, 2)
-    sma200_d = compute_sma(closes_d, 200)
-    sma5_d = compute_sma(closes_d, 5)
-    atr14_d = compute_atr(daily_bars, 14)
-    r2 = round(float(rsi2_s[-1]), 1) if rsi2_s[-1] is not None else 50.0
-    ibs_val = round(compute_ibs(last_d), 3)
-    d_above_200 = (sma200_d[-1] is None) or (close_raw > sma200_d[-1])
-    mr_hit = bool(d_above_200 and r2 < 10.0 and ibs_val < 0.25)
-    mr_appr = bool(d_above_200 and not mr_hit and (r2 < 20.0 or ibs_val < 0.30))
 
-    # Synthesize primary opportunity, badges, and score
+def _synthesize_discovery_opportunity(
+    secular: dict[str, Any],
+    jdb_hit: dict[str, Any] | None,
+    jdb_tier: str,
+    mr_hit: bool,
+    mr_appr: bool,
+    last_d: Bar,
+    r2: float,
+    ibs_val: float,
+    sma5_last: float | None,
+    atr14_last: float | None,
+) -> tuple[str, str, int, list[str], float, float, float, str]:
+    """Combine all 3 lenses into (primary_type, direction, score, badges, entry, stop, target, summary)."""
+    close_raw = last_d.close
     badges: list[str] = []
     if secular["status"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG"):
         badges.append(secular["status"])
@@ -506,43 +488,25 @@ def analyze_single_ticker(
     entry_px = round(close_raw, 2)
     stop_px = float(secular["stop_price"])
     target_px = float(secular["target_price"])
-    summary = secular["summary"]
+    summary = str(secular["summary"])
 
     if jdb_hit and jdb_tier.startswith(("JDB_TIER1", "JDB_TIER2")):
         primary_type = jdb_tier
-        default_dir = "short" if "TIER2" in jdb_tier else "long"
-        direction = str(jdb_hit.get("direction") or default_dir)
+        direction = str(jdb_hit.get("direction") or ("short" if "TIER2" in jdb_tier else "long"))
         score = max(score, 90 if "TIER1" in jdb_tier else 84)
-        entry_px = float(
-            jdb_hit.get("limit_entry_50")
-            or jdb_hit.get("signal_entry")
-            or jdb_hit.get("entry")
-            or close_raw
-        )
-        stop_px = float(
-            jdb_hit.get("stop_70")
-            or jdb_hit.get("signal_stop")
-            or jdb_hit.get("stop")
-            or stop_px
-        )
-        target_px = float(
-            jdb_hit.get("target_ma200")
-            or jdb_hit.get("signal_target")
-            or jdb_hit.get("target")
-            or target_px
-        )
+        entry_px = float(jdb_hit.get("limit_entry_50") or jdb_hit.get("signal_entry") or jdb_hit.get("entry") or close_raw)
+        stop_px = float(jdb_hit.get("stop_70") or jdb_hit.get("signal_stop") or jdb_hit.get("stop") or stop_px)
+        target_px = float(jdb_hit.get("target_ma200") or jdb_hit.get("signal_target") or jdb_hit.get("target") or target_px)
         setup_lbl = jdb_hit.get("setup_type") or jdb_hit.get("component") or ("C2_FIB50_SHORT" if "TIER2" in jdb_tier else "JDB")
         summary = f"{jdb_tier}: {setup_lbl} ({direction.upper()})"
     elif secular["status"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG"):
         primary_type = secular["status"]
-        direction = "long"
     elif mr_hit:
         primary_type = "RSI2_IBS_ENTRY"
-        direction = "long"
         score = max(score, 85)
-        atr_v = atr14_d[-1] or (close_raw * 0.015)
+        atr_v = atr14_last or (close_raw * 0.015)
         stop_px = round(close_raw - 3.0 * atr_v, 2)
-        target_px = round(max(last_d.high, sma5_d[-1] or close_raw), 2)
+        target_px = round(max(last_d.high, sma5_last or close_raw), 2)
         summary = f"Daily Connors RSI(2)={r2} + IBS={ibs_val:.2f} oversold dip above SMA200"
     elif jdb_hit:
         primary_type = jdb_tier
@@ -553,37 +517,102 @@ def analyze_single_ticker(
         target_px = float(jdb_hit.get("target") or target_px)
         summary = f"{jdb_tier}: {jdb_hit.get('status')} — {jdb_hit.get('what_to_wait_for', '')}"
 
-    # Execution recommendation tailored to exchange & currency (M4 fix: convert USD 1R budget to local currency!)
+    return primary_type, direction, score, badges, entry_px, stop_px, target_px, summary
+
+
+def _format_discovery_execution(
+    sym: str,
+    exch: dict[str, Any],
+    secular: dict[str, Any],
+    primary_type: str,
+    direction: str,
+    close_raw: float,
+    close_display: float,
+    entry_px: float,
+    stop_px: float,
+    target_px: float,
+    risk_1r_usd: float,
+) -> tuple[str, int, str]:
+    """Compute (vehicle, shares_1r, execution_ticket) with FX-adjusted local 1R sizing."""
+    div = float(exch["price_divisor"])
     fx_usd_per_local = currency_to_usd_rate(exch["display_ccy"])
     risk_1r_local = round(risk_1r_usd / fx_usd_per_local, 2) if fx_usd_per_local > 0 else risk_1r_usd
     risk_per_share_disp = abs(entry_px - stop_px) / div
     shares_1r = int(risk_1r_local // risk_per_share_disp) if risk_per_share_disp > 1e-4 else 0
     notional_1r = round(shares_1r * (entry_px / div), 0)
+
     if primary_type == "MONITOR":
         vehicle = f"EU/UK Linear Shares ({exch['display_ccy']})" if exch["linear_shares_preferred"] else "US Shares / Spread"
-        exec_ticket = (
+        ticket = (
             f"MONITOR ONLY ({exch['display_ccy']}) — wait for breakout, W-EMA20 pullback, or JDB trigger"
             if secular["status"] != "PARABOLIC_EXTENDED_WATCH"
             else f"PARABOLIC_EXTENDED_WATCH ({secular['ext_ma200']}x W-SMA200) — trail stop ~{stop_px / div:.2f} {exch['display_ccy']} / watch for JDB C2 breakdown"
         )
-    elif sym in CME_FUTURES_SPECS:
-        vehicle = f"CME Micro ({CME_FUTURES_SPECS[sym]['micro']}) / US Spread"
-        exec_ticket = f"{direction.upper()} {CME_FUTURES_SPECS[sym]['micro']} or EU Spread | Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}"
-    elif exch["linear_shares_preferred"]:
-        vehicle = f"EU/UK Linear Shares ({exch['display_ccy']})"
+        return vehicle, shares_1r, ticket
+    if sym in CME_FUTURES_SPECS:
+        micro = CME_FUTURES_SPECS[sym]["micro"]
+        return (
+            f"CME Micro ({micro}) / US Spread",
+            shares_1r,
+            f"{direction.upper()} {micro} or EU Spread | Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}",
+        )
+    if exch["linear_shares_preferred"]:
         price_lbl = f"{close_display:.2f} {exch['display_ccy']}" + (f" ({close_raw:.1f} GBp)" if exch["quote_ccy"] == "GBp" else "")
-        exec_ticket = (
+        ticket = (
             f"BUY ~{shares_1r} shs {sym} @ {price_lbl} | SL {stop_px / div:.2f} {exch['display_ccy']} "
             f"(~{notional_1r:,.0f} {exch['display_ccy']} notional, 1R ~{risk_1r_local:,.0f} {exch['display_ccy']} / ${risk_1r_usd:,.0f})"
             if direction == "long"
             else f"WATCH SHORT / HEDGE {sym} ({exch['exchange']}) | Level {entry_px / div:.2f} {exch['display_ccy']}"
         )
-    else:
-        vehicle = "US Shares / Vertical Spread"
-        exec_ticket = (
-            f"{direction.upper()} ~{shares_1r} shs {sym} (or 180-DTE Vertical Spread) | "
-            f"Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}"
-        )
+        return f"EU/UK Linear Shares ({exch['display_ccy']})", shares_1r, ticket
+    return (
+        "US Shares / Vertical Spread",
+        shares_1r,
+        f"{direction.upper()} ~{shares_1r} shs {sym} (or 180-DTE Vertical Spread) | Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}",
+    )
+
+
+def analyze_single_ticker(
+    symbol: str,
+    daily_bars: list[Bar],
+    category: str = "Global",
+    account_size: float = 20_000.0,
+    risk_pct: float = 0.02,
+    notes: str = "",
+) -> dict[str, Any]:
+    """Run all 3 opportunity lenses (Secular Breakout/Pullback, JDB W/M, Connors RSI(2)+IBS) on ANY ticker."""
+    sym = symbol.strip().upper()
+    exch = infer_exchange_and_currency(sym)
+    if len(daily_bars) < 60:
+        raise ValueError(f"Insufficient daily history for {sym} ({len(daily_bars)} bars).")
+
+    weekly = resample_bars(daily_bars, "W", drop_incomplete=False)
+    monthly = resample_bars(daily_bars, "M", drop_incomplete=False)
+    last_d = daily_bars[-1]
+    close_raw = last_d.close
+    close_display = close_raw / float(exch["price_divisor"])
+    risk_1r_usd = round(account_size * risk_pct, 2)
+
+    secular = detect_secular_opportunity(weekly)
+    jdb_hit, jdb_tier = _eval_jdb_discovery_lens(sym, weekly, monthly, category, account_size, risk_pct)
+
+    closes_d = [b.close for b in daily_bars]
+    rsi2_s = compute_rsi(closes_d, 2)
+    sma200_d = compute_sma(closes_d, 200)
+    sma5_d = compute_sma(closes_d, 5)
+    atr14_d = compute_atr(daily_bars, 14)
+    r2 = round(float(rsi2_s[-1]), 1) if rsi2_s[-1] is not None else 50.0
+    ibs_val = round(compute_ibs(last_d), 3)
+    d_above_200 = (sma200_d[-1] is None) or (close_raw > sma200_d[-1])
+    mr_hit = bool(d_above_200 and r2 < 10.0 and ibs_val < 0.25)
+    mr_appr = bool(d_above_200 and not mr_hit and (r2 < 20.0 or ibs_val < 0.30))
+
+    primary_type, direction, score, badges, entry_px, stop_px, target_px, summary = _synthesize_discovery_opportunity(
+        secular, jdb_hit, jdb_tier, mr_hit, mr_appr, last_d, r2, ibs_val, sma5_d[-1], atr14_d[-1]
+    )
+    vehicle, shares_1r, exec_ticket = _format_discovery_execution(
+        sym, exch, secular, primary_type, direction, close_raw, close_display, entry_px, stop_px, target_px, risk_1r_usd
+    )
 
     return {
         "symbol": sym,

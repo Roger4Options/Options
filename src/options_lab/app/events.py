@@ -169,7 +169,7 @@ def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, A
             req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_BROWSER_UA})
             with opener.open(req, timeout=timeout) as resp:
                 payload = json.loads(_read_capped(resp, 512_000).decode("utf-8"))
-        except Exception:
+        except (OSError, urllib.error.URLError, ValueError, RuntimeError):
             # Fallback to direct SSRF-hardened request
             url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc}?modules=calendarEvents"
             payload = safe_http_get_json(

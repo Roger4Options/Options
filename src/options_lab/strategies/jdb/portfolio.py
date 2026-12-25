@@ -241,138 +241,105 @@ class JDBPortfolioBacktester:
         assert ma_val is not None
         return eng.closes[idx] < ma_val
 
-    def run(self) -> dict[str, Any]:
-        equity = self.cfg.initial_capital
-        equity_curve: list[tuple[dt.date, float]] = []
-        open_trades: list[Trade] = []
-        closed_trades: list[Trade] = []
-        all_signals: list[Signal] = []
-        skipped_by_risk_cap = 0
-        skipped_by_category_cap = 0
-        skipped_by_short_regime = 0
+    def _try_open_signal(
+        self,
+        sig: Signal,
+        d: dt.date,
+        equity: float,
+        open_trades: list[Trade],
+        closed_trades: list[Trade],
+        short_ok: bool,
+        skips: dict[str, int],
+    ) -> float:
+        """Apply portfolio risk/category/regime filters and open `sig` (handling same-bar C2 stop-outs)."""
+        if sig.direction == "short" and not short_ok:
+            skips["short_regime"] += 1
+            return equity
 
-        c2_states: dict[str, Component2State] = {sym: Component2State() for sym in self.engines}
-        latest_bar_signals: list[dict[str, Any]] = []
+        active_linear = [tr for tr in open_trades if not tr.cake_closed]
+        same_ticker_dir = [
+            tr for tr in active_linear if tr.signal.ticker == sig.ticker and tr.signal.direction == sig.direction
+        ]
+        if len(same_ticker_dir) >= self.pcfg.max_per_ticker_direction:
+            return equity
+
+        if self.pcfg.max_per_category > 0:
+            sig_cat = self.category_by_ticker.get(sig.ticker, "Uncategorized")
+            same_cat = [
+                tr
+                for tr in active_linear
+                if self.category_by_ticker.get(tr.signal.ticker, "Uncategorized") == sig_cat
+            ]
+            if len(same_cat) >= self.pcfg.max_per_category:
+                skips["category_cap"] += 1
+                return equity
+
+        if len(active_linear) >= self.pcfg.max_concurrent_positions:
+            skips["risk_cap"] += 1
+            return equity
+
+        active_risk_dollars = sum(tr.risk_budget for tr in active_linear)
+        proposed_risk = equity * self.cfg.risk_per_trade
+        if equity <= 0 or (active_risk_dollars + proposed_risk) / equity > self.pcfg.max_open_risk_pct + 1e-9:
+            skips["risk_cap"] += 1
+            return equity
+
+        tr = self.engines[sig.ticker]._open_trade(sig, equity)
+        sig_bar_idx = self.date_index[sig.ticker].get(d)
+        sig_bar = self.engines[sig.ticker].bars[sig_bar_idx] if sig_bar_idx is not None else None
+        if sig.component == "C2_FIB50_SHORT" and sig_bar is not None and sig_bar.high >= sig.stop_price:
+            tr.cake_exit_price = sig.stop_price
+            tr.cake_exit_bar = sig_bar_idx
+            tr.cake_exit_reason = "SL_same_bar"
+            tr.cake_closed = True
+            cake_pnl = (tr.cake_entry_price - sig.stop_price) * tr.cake_units
+            for leg in tr.option_legs:
+                leg.exit_price = 0.0
+                leg.exit_bar = sig_bar_idx
+                leg.exit_reason = "SL_same_bar"
+                leg.closed = True
+            tr.total_pnl = cake_pnl + sum(leg.pnl for leg in tr.option_legs)
+            tr.r_multiple = tr.total_pnl / tr.risk_budget if tr.risk_budget > 0 else 0.0
+            tr.exit_bar = sig_bar_idx
+            tr.exit_date = d
+            tr.closed = True
+            closed_trades.append(tr)
+            return equity + tr.total_pnl
+        open_trades.append(tr)
+        return equity
+
+    def _compute_open_mtm(
+        self,
+        open_trades: list[Trade],
+        last_known_close: dict[str, float],
+        last_known_idx: dict[str, int],
+    ) -> float:
+        """Mark-to-market both open linear Cake and open Cherry option legs using carried-forward prices."""
+        open_mtm = 0.0
+        for tr in open_trades:
+            sym = tr.signal.ticker
+            px_now = last_known_close.get(sym)
+            if px_now is None:
+                continue
+            if not tr.cake_closed and tr.cake_units > 0:
+                s_dir = 1.0 if tr.signal.direction == "long" else -1.0
+                open_mtm += s_dir * (px_now - tr.cake_entry_price) * tr.cake_units
+            if tr.option_legs:
+                eng_t = self.engines[sym]
+                cur_idx = last_known_idx.get(sym, tr.entry_bar)
+                for leg in tr.option_legs:
+                    if not leg.closed and leg.contracts > 0:
+                        open_mtm += (eng_t._mark_option(leg, px_now, cur_idx) - leg.entry_price) * leg.contracts
+        return open_mtm
+
+    def _collect_end_diagnostics(
+        self,
+        c2_states: dict[str, Component2State],
+        all_signals: list[Signal],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Extract currently armed C2 setups and recent signals across all tickers."""
         armed_c2_setups: list[dict[str, Any]] = []
-        last_known_close: dict[str, float] = {}
-        last_known_vol: dict[str, float] = {}
-        last_known_idx: dict[str, int] = {}
-
-        for d in self.timeline:
-            # Update carried-forward market prices for tickers active on date `d` (N7 fix)
-            for sym, eng in self.engines.items():
-                bi = self.date_index[sym].get(d)
-                if bi is not None:
-                    last_known_close[sym] = eng.bars[bi].close
-                    last_known_vol[sym] = eng.rvol[bi]
-                    last_known_idx[sym] = bi
-            # 1. Advance all open trades whose ticker has a bar on date `d`
-            still_open: list[Trade] = []
-            for tr in open_trades:
-                sym = tr.signal.ticker
-                bar_idx = self.date_index[sym].get(d)
-                if bar_idx is not None:
-                    pnl = self.engines[sym]._update_open_trade(tr, bar_idx)
-                    if tr.closed:
-                        equity += pnl
-                        closed_trades.append(tr)
-                        continue
-                still_open.append(tr)
-            open_trades = still_open
-
-            # 2. Evaluate new signals across all tickers active on date `d`
-            day_signals: list[Signal] = []
-            for sym, eng in self.engines.items():
-                bar_idx = self.date_index[sym].get(d)
-                if bar_idx is None:
-                    continue
-                sigs = eng.evaluate_bar_signals(bar_idx, c2_states[sym])
-                day_signals.extend(sigs)
-
-            # Prioritize highest expected R/R crossroads first (deterministic tie-break by ticker)
-            day_signals.sort(key=lambda s: (-s.rr_ratio, s.ticker, s.component))
-            short_ok = self._short_regime_allows(d)
-
-            for sig in day_signals:
-                all_signals.append(sig)
-                if sig.direction == "short" and not short_ok:
-                    skipped_by_short_regime += 1
-                    continue
-
-                active_linear = [tr for tr in open_trades if not tr.cake_closed]
-                same_ticker_dir = [
-                    tr for tr in active_linear
-                    if tr.signal.ticker == sig.ticker and tr.signal.direction == sig.direction
-                ]
-                if len(same_ticker_dir) >= self.pcfg.max_per_ticker_direction:
-                    continue
-
-                if self.pcfg.max_per_category > 0:
-                    sig_cat = self.category_by_ticker.get(sig.ticker, "Uncategorized")
-                    same_cat = [
-                        tr for tr in active_linear
-                        if self.category_by_ticker.get(tr.signal.ticker, "Uncategorized") == sig_cat
-                    ]
-                    if len(same_cat) >= self.pcfg.max_per_category:
-                        skipped_by_category_cap += 1
-                        continue
-
-                if len(active_linear) >= self.pcfg.max_concurrent_positions:
-                    skipped_by_risk_cap += 1
-                    continue
-
-                active_risk_dollars = sum(tr.risk_budget for tr in active_linear)
-                proposed_risk = equity * self.cfg.risk_per_trade
-                if equity <= 0 or (active_risk_dollars + proposed_risk) / equity > self.pcfg.max_open_risk_pct + 1e-9:
-                    skipped_by_risk_cap += 1
-                    continue
-
-                tr = self.engines[sig.ticker]._open_trade(sig, equity)
-                sig_bar_idx = self.date_index[sig.ticker].get(d)
-                sig_bar = self.engines[sig.ticker].bars[sig_bar_idx] if sig_bar_idx is not None else None
-                if sig.component == "C2_FIB50_SHORT" and sig_bar is not None and sig_bar.high >= sig.stop_price:
-                    tr.cake_exit_price = sig.stop_price
-                    tr.cake_exit_bar = sig_bar_idx
-                    tr.cake_exit_reason = "SL_same_bar"
-                    tr.cake_closed = True
-                    cake_pnl = (tr.cake_entry_price - sig.stop_price) * tr.cake_units
-                    for leg in tr.option_legs:
-                        leg.exit_price = 0.0
-                        leg.exit_bar = sig_bar_idx
-                        leg.exit_reason = "SL_same_bar"
-                        leg.closed = True
-                    opt_pnl = sum(leg.pnl for leg in tr.option_legs)
-                    tr.total_pnl = cake_pnl + opt_pnl
-                    tr.r_multiple = tr.total_pnl / tr.risk_budget if tr.risk_budget > 0 else 0.0
-                    tr.exit_bar = sig_bar_idx
-                    tr.exit_date = d
-                    tr.closed = True
-                    equity += tr.total_pnl
-                    closed_trades.append(tr)
-                else:
-                    open_trades.append(tr)
-
-            # N7 + S13 fix: mark-to-market BOTH open linear Cake AND open Cherry option legs,
-            # carrying forward last known prices on dates when a cross-exchange ticker has no bar!
-            open_mtm = 0.0
-            for tr in open_trades:
-                sym = tr.signal.ticker
-                px_now = last_known_close.get(sym)
-                if px_now is None:
-                    continue
-                if not tr.cake_closed and tr.cake_units > 0:
-                    s_dir = 1.0 if tr.signal.direction == "long" else -1.0
-                    open_mtm += s_dir * (px_now - tr.cake_entry_price) * tr.cake_units
-                if tr.option_legs:
-                    eng_t = self.engines[sym]
-                    cur_idx = last_known_idx.get(sym, tr.entry_bar)
-                    for leg in tr.option_legs:
-                        if not leg.closed and leg.contracts > 0:
-                            mtm_opt = eng_t._mark_option(leg, px_now, cur_idx)
-                            open_mtm += (mtm_opt - leg.entry_price) * leg.contracts
-            equity_curve.append((d, equity + open_mtm))
-
-        # Capture scanner diagnostics (recent signals + currently armed C2 setups) BEFORE end-of-data forced close
+        latest_bar_signals: list[dict[str, Any]] = []
         for sym, eng in self.engines.items():
             last_t = len(eng.bars) - 1
             c2 = c2_states[sym]
@@ -416,12 +383,62 @@ class JDBPortfolioBacktester:
                             "tags": sig.confluence_tags,
                         }
                     )
+        return (
+            sorted(armed_c2_setups, key=lambda x: -x["expected_rr"]),
+            sorted(latest_bar_signals, key=lambda x: (x["date"], -x["expected_rr"]), reverse=True),
+        )
 
-        # Force mark-to-market close remaining open trades at each ticker's last bar
+    def run(self) -> dict[str, Any]:
+        equity = self.cfg.initial_capital
+        equity_curve: list[tuple[dt.date, float]] = []
+        open_trades: list[Trade] = []
+        closed_trades: list[Trade] = []
+        all_signals: list[Signal] = []
+        skips = {"risk_cap": 0, "category_cap": 0, "short_regime": 0}
+
+        c2_states: dict[str, Component2State] = {sym: Component2State() for sym in self.engines}
+        last_known_close: dict[str, float] = {}
+        last_known_idx: dict[str, int] = {}
+
+        for d in self.timeline:
+            for sym, eng in self.engines.items():
+                bi = self.date_index[sym].get(d)
+                if bi is not None:
+                    last_known_close[sym] = eng.bars[bi].close
+                    last_known_idx[sym] = bi
+
+            still_open: list[Trade] = []
+            for tr in open_trades:
+                sym = tr.signal.ticker
+                bar_idx = self.date_index[sym].get(d)
+                if bar_idx is not None:
+                    pnl = self.engines[sym]._update_open_trade(tr, bar_idx)
+                    if tr.closed:
+                        equity += pnl
+                        closed_trades.append(tr)
+                        continue
+                still_open.append(tr)
+            open_trades = still_open
+
+            day_signals: list[Signal] = []
+            for sym, eng in self.engines.items():
+                bar_idx = self.date_index[sym].get(d)
+                if bar_idx is not None:
+                    day_signals.extend(eng.evaluate_bar_signals(bar_idx, c2_states[sym]))
+
+            day_signals.sort(key=lambda s: (-s.rr_ratio, s.ticker, s.component))
+            short_ok = self._short_regime_allows(d)
+            for sig in day_signals:
+                all_signals.append(sig)
+                equity = self._try_open_signal(sig, d, equity, open_trades, closed_trades, short_ok, skips)
+
+            equity_curve.append((d, equity + self._compute_open_mtm(open_trades, last_known_close, last_known_idx)))
+
+        armed_c2, recent_sigs = self._collect_end_diagnostics(c2_states, all_signals)
+
         for tr in open_trades:
             sym = tr.signal.ticker
-            last_t = len(self.engines[sym].bars) - 1
-            equity += self.engines[sym].force_close_trade(tr, last_t)
+            equity += self.engines[sym].force_close_trade(tr, len(self.engines[sym].bars) - 1)
             closed_trades.append(tr)
         if equity_curve:
             equity_curve[-1] = (equity_curve[-1][0], equity)
@@ -430,11 +447,11 @@ class JDBPortfolioBacktester:
             equity_curve,
             closed_trades,
             all_signals,
-            skipped_by_risk_cap,
-            skipped_by_category_cap,
-            skipped_by_short_regime,
-            sorted(armed_c2_setups, key=lambda x: -x["expected_rr"]),
-            sorted(latest_bar_signals, key=lambda x: (x["date"], -x["expected_rr"]), reverse=True),
+            skips["risk_cap"],
+            skips["category_cap"],
+            skips["short_regime"],
+            armed_c2,
+            recent_sigs,
         )
 
     def _summarize(

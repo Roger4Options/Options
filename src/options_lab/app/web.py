@@ -269,9 +269,9 @@ class SignalAppController:
         cap_raw = self.db.get_meta("capital_summary_json") or "{}"
         try:
             cap = json.loads(cap_raw)
-        except Exception:
+        except (ValueError, TypeError):
             cap = {}
-        return float(cap.get("total_account_usd") or 20_000.0)
+        return float(cap.get("total_account_usd") or 20_000.0) if isinstance(cap, dict) else 20_000.0
 
     def jdb_feed_ingest(self, body: dict[str, Any]) -> dict[str, Any]:
         with self._op_lock:
@@ -336,12 +336,7 @@ class SignalAppController:
 
         sym = validate_symbol(symbol)
         bars = load_or_fetch_yahoo_bars(sym, years=15, cache_dir=self.cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=20.0)
-        cap_raw = self.db.get_meta("capital_summary_json") or "{}"
-        try:
-            cap = json.loads(cap_raw)
-        except Exception:
-            cap = {}
-        acct = float(cap.get("total_account_usd") or 20_000.0)
+        acct = self._active_account_usd()
         return analyze_single_ticker(sym, bars, category="OnDemand_Lookup", account_size=acct, risk_pct=0.02)
 
     def discovery_scan(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -350,12 +345,7 @@ class SignalAppController:
             universe = "global_all"
         include_scr = bool(body.get("include_live_screener", False))
         refresh = bool(body.get("refresh_cache", False))
-        cap_raw = self.db.get_meta("capital_summary_json") or "{}"
-        try:
-            cap = json.loads(cap_raw)
-        except Exception:
-            cap = {}
-        acct = float(cap.get("total_account_usd") or 20_000.0)
+        acct = self._active_account_usd()
         return run_global_discovery(
             self.root_dir,
             universe_id=universe,
