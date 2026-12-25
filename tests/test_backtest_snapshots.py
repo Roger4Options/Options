@@ -1,4 +1,4 @@
-"""Golden regression snapshot tests locking exact backtest metrics across all 5 strategies (9 variants)."""
+"""Golden regression snapshot tests locking exact backtest metrics across all 6 strategies (10 variants)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ if str(SRC_DIR) not in sys.path:
 from options_lab.core.data import Bar  # noqa: E402
 from options_lab.strategies import get_strategy  # noqa: E402
 from options_lab.strategies.ddo.backtest import DDOBacktestConfig  # noqa: E402
+from options_lab.strategies.jade_lizard.backtest import JadeLizardConfig  # noqa: E402
 from options_lab.strategies.jdb.backtest import StrategyConfig, generate_jdb_synthetic_weekly_bars  # noqa: E402
 from options_lab.strategies.mean_reversion.backtest import RSI2IBSConfig  # noqa: E402
 from options_lab.strategies.timeflies.backtest import TimeFliesConfig, generate_synthetic_rut_daily_bars  # noqa: E402
@@ -142,11 +143,21 @@ GOLDEN_BACKTEST_SNAPSHOTS: dict[str, dict[str, Any]] = {
         "max_drawdown_pct": 7.2,
         "final_equity": 151875.15,
     },
+    "jade_lizard": {
+        "strategy_id": "jade_lizard",
+        "trades": 58,
+        "win_rate_pct": 94.8,
+        "profit_factor": 2.32,
+        "total_return_pct": 73.4,
+        "cagr_pct": 46.8,
+        "max_drawdown_pct": 31.8,
+        "final_equity": 173372.98,
+    },
 }
 
 
 class TestBacktestGoldenSnapshots(unittest.TestCase):
-    def test_all_nine_strategy_backtests_match_exact_golden_snapshots(self) -> None:
+    def test_all_ten_strategy_backtests_match_exact_golden_snapshots(self) -> None:
         jdb_bars = generate_jdb_synthetic_weekly_bars()
         tf_bars, tf_iv = generate_synthetic_rut_daily_bars(400)
         spy_bars, vix_bars = _make_deterministic_spy_vix_bars()
@@ -187,6 +198,12 @@ class TestBacktestGoldenSnapshots(unittest.TestCase):
                 vol_map=tf_iv,
                 profile={"strike_step": 5.0},
                 config=DDOBacktestConfig(strategy="DDO_1122", symbol="SYN_RUT", initial_capital=100_000.0),
+            ),
+            "jade_lizard": get_strategy("jade_lizard").run_backtest(
+                tf_bars,
+                vol_map=tf_iv,
+                profile={"strike_step": 5.0},
+                config=JadeLizardConfig(symbol="SYN_RUT", initial_capital=100_000.0, max_bpr_allocation_pct=0.25),
             ),
         }
 

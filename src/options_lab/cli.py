@@ -21,6 +21,7 @@ Usage:
   options-lab jdb --profile jdb_original_100k        # Explicit Standalone JDB
   options-lab timeflies --profile small_20k_rut
   options-lab ddo --symbol ^GSPC --account 20000     # Standalone DataDrivenOptions Top-3 weekly plan
+  options-lab jade-lizard --symbol XSP --account 20000 # Standalone Defined-Risk Jade Lizard weekly plan
   options-lab mr --account 20000                     # Standalone Connors RSI(2)+IBS CME Micro Scanner
   options-lab vix-curl --account 20000               # Standalone VIX Panic Curl (XSP Put Spread / MES) Scanner
   options-lab discover --universe global_all         # Global Opportunity Discovery (~193 US+EU/UK + live Yahoo screener)
@@ -82,6 +83,7 @@ from options_lab.portfolio.positions import (
     load_positions,
 )
 from options_lab.strategies.ddo import advisor as ddo_advisor_mod
+from options_lab.strategies.jade_lizard import advisor as jade_lizard_mod
 from options_lab.strategies.jdb import advisor as jdb_advisor_mod
 from options_lab.strategies.jdb import options_check as jdb_opt_mod
 from options_lab.strategies.mean_reversion import advisor as mr_mod
@@ -662,6 +664,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_timeflies(rest)
     if cmd == "ddo":
         return ddo_advisor_mod.main(rest)
+    if cmd == "jade-lizard":
+        return jade_lizard_mod.main(rest)
     if cmd == "mr":
         return mr_mod.main(rest)
     if cmd == "vix-curl":

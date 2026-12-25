@@ -1,9 +1,10 @@
-"""Strategy implementations and uniform Protocol registry (JDB, TimeFlies, Mean Reversion, VIX Curl, DDO)."""
+"""Strategy implementations and uniform Protocol registry (JDB, TimeFlies, Mean Reversion, VIX Curl, DDO, Jade Lizard)."""
 
 from options_lab.core.types import CanonicalBacktestSummaryDict, StrategyId, StrategyMetadata
 from options_lab.strategies.base import (
     STRATEGY_REGISTRY,
     DDOStrategyAdapter,
+    JadeLizardStrategyAdapter,
     JDBStrategyAdapter,
     MeanReversionStrategyAdapter,
     StrategyAdapter,
@@ -17,6 +18,7 @@ __all__ = [
     "CanonicalBacktestSummaryDict",
     "DDOStrategyAdapter",
     "JDBStrategyAdapter",
+    "JadeLizardStrategyAdapter",
     "MeanReversionStrategyAdapter",
     "STRATEGY_REGISTRY",
     "StrategyAdapter",

@@ -1,6 +1,6 @@
 # Options Lab — Multi-Strategy Research, Backtesting & Signal-to-Entry Suite
 
-A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and local **Signal-to-Entry** trading desk combining three complementary live Web App sleeves, global multi-lens opportunity discovery (`~193` US/EU/UK leaders), an `@JDB_trading` feed comparator, and two standalone CLI research scanners.
+A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and local **Signal-to-Entry** trading desk combining three complementary live Web App sleeves, global multi-lens opportunity discovery (`~193` US/EU/UK leaders), an `@JDB_trading` feed comparator, and three standalone CLI research scanners.
 
 > **Core Portfolio Rule:**
 > * **Small Accounts (`<= $35,000`):** Run **Barbell Mode** (fixed TimeFlies cash sleeve deploying `<= 1/3`–`1/2` in Buying Power + remaining capital in JDB + Connors `RSI(2)+IBS` on idle cash).
@@ -20,7 +20,7 @@ python run.py app --profile small_20k
 # Generate a weekly Markdown action plan in reports/
 python run.py plan --profile small_20k --refresh-cache
 
-# Run the full offline test suite (147 Python tests)
+# Run the full offline test suite (152 Python tests)
 python run.py test
 ```
 
@@ -34,7 +34,7 @@ Then run via the installed entry point or module:
 ```bash
 poetry run options-lab app --profile small_20k
 poetry run python -m options_lab profiles
-poetry run pytest                                           # 147 Python tests (offline)
+poetry run pytest                                           # 152 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
 node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 9 JS unit tests
@@ -51,6 +51,7 @@ node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 9 JS unit 
 | **Sleeve 3 · Connors `RSI(2)+IBS`** *(Web + CLI)* | Daily EOD / Weekly bull-dip overlay (`Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25`, `2.7–3.2d` avg hold) | 1-leg CME Micro Futures (`MES`, `MYM`, `MGC`, `MNQ`, `M2K`) | 15y (`$20k` net): `SPY/MES` `PF 2.36` (`76.7%` WR, `6.8%` DD), `DIA/MYM` `PF 2.27`, `GLD/MGC` `PF 1.95` | [Mean-Reversion Guide](docs/guides/strategies_and_instruments.md#3-connors-rsi2--ibs-mean-reversion-explained-sleeve-3--web-app--cli) · [Docs](docs/mean_reversion/backtest_results_and_interpretation.md) |
 | **VIX Panic Curl** *(CLI)* | Post-panic IV-crush handover (`^VIX >= 25` curling `-5%` off 5d peak while TimeFlies is OFF) | `B1` `XSP` 10-pt Put Spread or `B2` `1x MES` bounce | 15y (`$20k` net): `B1` `PF 1.54` (`85.6%` WR, `+5.0%` CAGR); `B2` `PF 1.44` (`$315` 15y fees) | [VIX Curl Guide](docs/guides/strategies_and_instruments.md#4-vix-panic-curl-explained-standalone-cli--high-iv-handover) · [Docs](docs/vix_curl/backtest_results_and_interpretation.md) |
 | **DataDrivenOptions (`DDO`)** *(CLI)* | Weekly index options (`DDO_CPS`, `DDO_BWBF`, `DDO_1122`) | European index spreads (`^GSPC` / `XSP`) | 12y research & `$20k` sizing comparison | [How to Read](docs/guides/how_to_read_ddo_action_plan.md) · [Docs](docs/ddo/backtest_results_and_interpretation.md) |
+| **Defined-Risk Jade Lizard** *(CLI)* | Selective `42 -> 21 DTE` zero-upside-risk premium (`Credit >= Call Width`, `VRP >= 0`, `Close > SMA200`) | 4-leg `XSP` / `^GSPC` (Short Put Spread + Narrow Call Spread) | 12y (`$20k` `XSP` net): `67` trades, `PF 6.48` (`86.6%` WR, `+4.2%` CAGR, `5.8%` DD, Sharpe `2.16`); `$100k` `^GSPC` `PF 9.36` (`+8.1%` CAGR) | [How to Read](docs/guides/how_to_read_jade_lizard_action_plan.md) · [Docs](docs/jade_lizard/backtest_results_and_interpretation.md) |
 
 > **Full walkthroughs:** See [Strategies, Signal Tiers & Execution Instruments](docs/guides/strategies_and_instruments.md) for JDB Tier 1/Tier 2/Monthly priority rules, instrument mode selection (`auto`/`options`/`mes`/`emini`/`both`/`jdb_original`), and CME futures contract specs — and [Trading & Strategy Glossary](docs/guides/glossary.md) for every plain-English term (`Secular`, `VRP`, `IBS`, `Golden Pocket`, `1R`, `Cake+Cherry`, `GBp`, exit codes).
 
@@ -95,6 +96,7 @@ python run.py timeflies --profile small_20k_rut --refresh-cache
 python run.py mr --account 20000                                   # Connors RSI(2)+IBS -> reports/rsi2_ibs_action_plan.md
 python run.py vix-curl --account 20000                             # VIX Panic Curl -> reports/vix_curl_action_plan.md
 python run.py ddo --symbol ^GSPC --account 20000                   # DataDrivenOptions -> reports/ddo_weekly_action_plan.md
+python run.py jade-lizard --symbol XSP --account 20000             # Defined-Risk Jade Lizard -> reports/jade_lizard_action_plan.md
 ```
 
 ### Global Discovery, `@JDB_trading` Feed, Positions & Quote Audit
@@ -106,7 +108,7 @@ python run.py jdb-feed add --text '$PLTR 50% fib short @ 165 SL 180 Tgt 110' --a
 python run.py jdb-feed sync                                        # Sync X API v2 / RSS -> reports/jdb_feed_comparison.md
 python run.py positions list                                       # View live ledger (also: positions add / close)
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
-python run.py test                                                 # Run all 147 offline Python tests
+python run.py test                                                 # Run all 152 offline Python tests
 ```
 
 ---
@@ -133,17 +135,18 @@ Options/
 │   ├── core/                        # paths, calendar, pricing, data, http, indicators, instruments, metrics, profiles, storage, types
 │   ├── portfolio/                   # barbell.py (small-account router) + positions.py (PositionSpec & live risk ledger)
 │   ├── strategies/
-│   │   ├── base.py                  # Uniform StrategyAdapter Protocol & 5-strategy registry
+│   │   ├── base.py                  # Uniform StrategyAdapter Protocol & 6-strategy registry
 │   │   ├── jdb/                     # backtest, portfolio, advisor, report, options_check
 │   │   ├── timeflies/               # backtest, advisor
 │   │   ├── mean_reversion/          # backtest, advisor, rsi2_ibs (Sleeve 3)
 │   │   ├── vix_curl/                # backtest, advisor (CLI)
-│   │   └── ddo/                     # backtest, advisor (CLI)
+│   │   ├── ddo/                     # backtest, advisor (CLI)
+│   │   └── jade_lizard/             # backtest, advisor (CLI — Defined-Risk Jade Lizard)
 │   └── app/                         # Level 1 Desk: db, market_feed, sync, watcher, signal_engine, valuation, journal,
 │       └── static/                  # discovery, jdb_feed, jdb_feed_parser, events, visualizer, scheduler, notifier, web, http_router
 │           ├── index.html & styles.css
 │           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed,portfolio,modals}.js
-└── tests/                           # 147 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
+└── tests/                           # 152 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
 ```
 
 ---
@@ -153,16 +156,17 @@ Options/
 * **Core Guides (`docs/guides/`):**
   * [Strategies, Signal Tiers & Execution Instruments](docs/guides/strategies_and_instruments.md) *(JDB Tiers, `M > W` Priority, Connors `RSI(2)+IBS`, VIX Curl, Instrument Modes & CME Futures)*
   * [Level 1 Web Desk, 12-Feature Catalog, Workflow & Roadmap](docs/guides/web_app_and_features.md)
-  * [Trading & Strategy Glossary](docs/guides/glossary.md) *(Plain-English definitions across all 5 strategies & app codes)*
-  * Action Plan Readers: [Barbell](docs/guides/how_to_read_barbell_action_plan.md) · [JDB](docs/guides/how_to_read_jdb_action_plan.md) · [TimeFlies](docs/guides/how_to_read_timeflies_action_plan.md) · [Mean Reversion](docs/guides/how_to_read_mean_reversion_action_plan.md) · [VIX Curl](docs/guides/how_to_read_vix_curl_action_plan.md) · [DDO](docs/guides/how_to_read_ddo_action_plan.md)
+  * [Trading & Strategy Glossary](docs/guides/glossary.md) *(Plain-English definitions across all 6 strategies & app codes)*
+  * Action Plan Readers: [Barbell](docs/guides/how_to_read_barbell_action_plan.md) · [JDB](docs/guides/how_to_read_jdb_action_plan.md) · [TimeFlies](docs/guides/how_to_read_timeflies_action_plan.md) · [Mean Reversion](docs/guides/how_to_read_mean_reversion_action_plan.md) · [VIX Curl](docs/guides/how_to_read_vix_curl_action_plan.md) · [DDO](docs/guides/how_to_read_ddo_action_plan.md) · [Jade Lizard](docs/guides/how_to_read_jade_lizard_action_plan.md)
 * **Research, Quant Specs, Backtests & Validation:**
   * **JDB (`docs/jdb/`):** [Strategy Report](docs/jdb/strategy_report.md) · [Quant Spec](docs/jdb/quantitative_spec.md) · [Backtest Results](docs/jdb/backtest_results_and_interpretation.md) · [Validation](docs/jdb/validation_report.md)
   * **TimeFlies (`docs/timeflies/`):** [Strategy Report](docs/timeflies/strategy_report.md) · [Quant Spec](docs/timeflies/quantitative_spec.md) · [Backtest Results](docs/timeflies/backtest_results_and_interpretation.md) · [Validation](docs/timeflies/validation_report.md)
   * **Connors `RSI(2)+IBS` (`docs/mean_reversion/`):** [Strategy Report](docs/mean_reversion/strategy_report.md) · [Quant Spec](docs/mean_reversion/quantitative_spec.md) · [Backtest Results](docs/mean_reversion/backtest_results_and_interpretation.md) · [Validation](docs/mean_reversion/validation_report.md)
   * **VIX Panic Curl (`docs/vix_curl/`):** [Strategy Report](docs/vix_curl/strategy_report.md) · [Quant Spec](docs/vix_curl/quantitative_spec.md) · [Backtest Results](docs/vix_curl/backtest_results_and_interpretation.md) · [Validation](docs/vix_curl/validation_report.md)
   * **DataDrivenOptions (`docs/ddo/`):** [Strategy Report](docs/ddo/strategy_report.md) · [Quant Spec](docs/ddo/quantitative_spec.md) · [Backtest Results](docs/ddo/backtest_results_and_interpretation.md) · [Validation](docs/ddo/validation_report.md)
+  * **Defined-Risk Jade Lizard (`docs/jade_lizard/`):** [Strategy Report](docs/jade_lizard/strategy_report.md) · [Quant Spec](docs/jade_lizard/quantitative_spec.md) · [Backtest Results](docs/jade_lizard/backtest_results_and_interpretation.md) · [Validation](docs/jade_lizard/validation_report.md)
   * **Cross-Strategy Study:** [Small-Account `$20,000` Backtests](docs/research/small_account_20k_backtests.md)
-* **Generated Action Plans (`reports/`):** [Barbell](reports/barbell_live_action_plan.md) · [JDB Original](reports/jdb_original_live_action_plan.md) · [JDB](reports/jdb_live_action_plan.md) · [TimeFlies](reports/timeflies_live_action_plan.md) · [Connors RSI(2)+IBS](reports/rsi2_ibs_action_plan.md) · [VIX Curl](reports/vix_curl_action_plan.md) · [DDO](reports/ddo_weekly_action_plan.md) · [Global Discovery](reports/global_discovery_plan.md)
+* **Generated Action Plans (`reports/`):** [Barbell](reports/barbell_live_action_plan.md) · [JDB Original](reports/jdb_original_live_action_plan.md) · [JDB](reports/jdb_live_action_plan.md) · [TimeFlies](reports/timeflies_live_action_plan.md) · [Connors RSI(2)+IBS](reports/rsi2_ibs_action_plan.md) · [VIX Curl](reports/vix_curl_action_plan.md) · [DDO](reports/ddo_weekly_action_plan.md) · [Jade Lizard](reports/jade_lizard_action_plan.md) · [Global Discovery](reports/global_discovery_plan.md)
 
 ---
 

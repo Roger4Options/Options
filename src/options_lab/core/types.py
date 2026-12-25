@@ -13,7 +13,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 # ---------------------------------------------------------------------------
 
 SleeveName = Literal["timeflies", "jdb", "mean_reversion"]
-StrategyId = Literal["jdb", "timeflies", "mean_reversion", "vix_curl", "ddo"]
+StrategyId = Literal["jdb", "timeflies", "mean_reversion", "vix_curl", "ddo", "jade_lizard"]
 Direction = Literal["long", "short", "neutral"]
 CapacityStatus = Literal["OK", "NEAR_OR_AT_CAP", "OVER_CAP"]
 NetDirection = Literal["LONG", "SHORT", "FLAT"]

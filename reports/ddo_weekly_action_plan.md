@@ -1,6 +1,6 @@
 # Data Driven Options (`datadrivenoptions.com`) — Weekly Action Plan (`2026-12-11`)
 
-*Generated: `2026-12-22T12:02:19` | Underlying: **`XSP`** | Account: **`$20,000`** | Tranche Cap: **`$3,000`** (`<= 3` staggered tranches)*
+*Generated: `2026-12-25T13:52:52` | Underlying: **`^GSPC`** | Account: **`$20,000`** | Tranche Cap: **`$3,000`** (`<= 3` staggered tranches)*
 
 > **Scope Note:** Standalone weekly plan only — not yet integrated into the live Web App.
 
@@ -10,7 +10,7 @@
 
 | Underlying | Spot | `SMA200` Trend | ATM IV | 20d RVol | **VRP (`IV − RV`)** | IV Cap |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`XSP`** | `706.62` | `BELOW` (`737.41`) | `23.2%` | `27.8%` | **`-4.6 pts`** | `<= 30%` |
+| **`^GSPC`** | `7,066.17` | `BELOW` (`7374.05`) | `23.2%` | `27.8%` | **`-4.6 pts`** | `<= 30%` |
 
 ---
 
@@ -18,9 +18,9 @@
 
 | Strategy | Verdict | Lots | Expiry (`DTE`) | Hard Exit | BPR | Target (`TP`) | Stop (`SL`) | Fee Drag | Order Ticket |
 | :--- | :---: | :-: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **DDO_CPS** (42-DTE 20/13Δ Credit Put Spread) | **`STAND_DOWN_NEG_VRP`** | `1x` | `2027-01-22` (`42d`) | `2026-12-31` (`21 DTE`) | `$1,730` | `+$ 135` (`+7.8%`) | `-$539` | `7.9%` | `SELL 660P / BUY 640P (2027-01-22)` |
-| **DDO_BWBF** (21-DTE Broken Wing Put Butterfly) | **`STAND_DOWN_NEG_VRP`** | `3x` | `2026-12-31` (`20d`) | `2026-12-24` (`7 DTE`) | `$2,811` | `+$ 281` (`+10.0%`) | `-$562` | `22.6%` | `+1 685P / -2 675P / +1 655P (2026-12-31)` |
-| **DDO_1122** (45-DTE Defined-Risk 1-1-2-2 Put Ratio) | **`STAND_DOWN_NEG_VRP`** | `0x` | `2027-01-22` (`42d`) | `2027-01-08` (`14 DTE`) | `$8,472` | `+$ 847` (`+10.0%`) | `-$1,694` | `3.8%` | `+1 680P / -1 670P / -2 645P / +2 595P (2027-01-22)` |
+| **DDO_CPS** (42-DTE 20/13Δ Credit Put Spread) | **`STAND_DOWN_NEG_VRP`** | `0x` | `2027-01-22` (`42d`) | `2026-12-31` (`21 DTE`) | `$17,658` | `+$ 1,421` (`+8.0%`) | `-$5,684` | `0.7%` | `SELL 6615P / BUY 6410P (2027-01-22)` |
+| **DDO_BWBF** (21-DTE Broken Wing Put Butterfly) | **`STAND_DOWN_NEG_VRP`** | `0x` | `2026-12-31` (`20d`) | `2026-12-24` (`7 DTE`) | `$14,336` | `+$ 1,434` (`+10.0%`) | `-$2,867` | `1.5%` | `+1 6875P / -2 6730P / +1 6440P (2026-12-31)` |
+| **DDO_1122** (45-DTE Defined-Risk 1-1-2-2 Put Ratio) | **`STAND_DOWN_NEG_VRP`** | `0x` | `2027-01-22` (`42d`) | `2027-01-08` (`14 DTE`) | `$84,707` | `+$ 8,471` (`+10.0%`) | `-$16,941` | `0.4%` | `+1 6815P / -1 6715P / -2 6455P / +2 5955P (2027-01-22)` |
 
 ### Guardrail & Rolling Management Notes
 - **`DDO_CPS` (`STAND_DOWN_NEG_VRP`):** Negative VRP (-4.6 pts < 0) — options underpriced vs realized vol
@@ -35,6 +35,6 @@
 
 | Strategy | Period | Trades | Win Rate | Profit Factor | Net CAGR | Max DD | Sharpe | Avg Hold |
 | :--- | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| **`DDO_CPS`** | `2015-01-09 -> 2026-12-11 (11.9y)` | `380` | `79.7%` | **`1.26`** | `+4.8%` | `26.3%` | `0.59` | `14.1d` |
-| **`DDO_BWBF`** | `2015-01-09 -> 2026-12-11 (11.9y)` | `268` | `43.3%` | **`0.26`** | `-11.7%` | `78.7%` | `-1.8` | `13.6d` |
-| **`DDO_1122`** | `2015-01-09 -> 2026-12-11 (11.9y)` | `87` | `41.4%` | **`0.15`** | `-5.9%` | `53.0%` | `-1.46` | `29.7d` |
+| **`DDO_CPS`** | `2015-01-09 -> 2026-12-11 (11.9y)` | `26` | `61.5%` | **`0.72`** | `-0.6%` | `21.9%` | `-0.18` | `17.2d` |
+| **`DDO_BWBF`** | `2015-01-09 -> 2026-12-11 (11.9y)` | `101` | `85.1%` | **`1.23`** | `+0.8%` | `15.5%` | `0.22` | `13.8d` |
+| **`DDO_1122`** | `2015-01-09 -> 2026-12-11 (11.9y)` | `0` | `0.0%` | **`0.0`** | `+0.0%` | `0.0%` | `0.0` | `0.0d` |

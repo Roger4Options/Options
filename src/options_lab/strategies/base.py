@@ -1,9 +1,9 @@
 """
-Uniform Strategy Interface (`typing.Protocol`) and Registry across all 5 Options Lab strategies.
+Uniform Strategy Interface (`typing.Protocol`) and Registry across all 6 Options Lab strategies.
 
 Provides a structural contract (`StrategyAdapter`) with zero inheritance bloat so JDB,
-TimeFlies, Connors RSI(2)+IBS, VIX Panic Curl, and DataDrivenOptions can be discovered,
-backtested, and evaluated through one canonical, statically typed interface.
+TimeFlies, Connors RSI(2)+IBS, VIX Panic Curl, DataDrivenOptions, and Defined-Risk Jade Lizard
+can be discovered, backtested, and evaluated through one canonical, statically typed interface.
 """
 
 from __future__ import annotations
@@ -291,12 +291,63 @@ class DDOStrategyAdapter:
         return run_ddo_weekly_advisor(bars, vol_map, profile, acfg, include_backtest=include_bt)
 
 
+class JadeLizardStrategyAdapter:
+    """Adapter bridging Defined-Risk Jade Lizard (`run_jade_lizard_backtest` / `run_jade_lizard_advisor`)."""
+
+    meta: StrategyMetadata = StrategyMetadata(
+        id="jade_lizard",
+        name="Defined-Risk Jade Lizard (Zero-Upside-Risk)",
+        sleeve="jade_lizard",
+        cadence="weekly_friday",
+        directionality="vol_harvest",
+        primary_instruments=("option_spread",),
+        desk_integrated=False,
+        description=(
+            "42-DTE Short Put Spread + Short Call Spread where Net Credit >= Call Width "
+            "eliminates upside risk (XSP/SPX, standalone CLI)."
+        ),
+    )
+
+    def run_backtest(self, bars: list[Bar], **kwargs: Any) -> CanonicalBacktestSummaryDict:
+        from options_lab.strategies.jade_lizard.backtest import JadeLizardConfig, run_jade_lizard_backtest
+
+        cfg: JadeLizardConfig = kwargs.get("config") or JadeLizardConfig()
+        vol_map: dict[dt.date, float] = kwargs.get("vol_map") or {}
+        default_step = 1.0 if cfg.symbol.upper() == "XSP" else 5.0
+        profile: dict[str, Any] = kwargs.get("profile") or {"strike_step": default_step}
+        raw = run_jade_lizard_backtest(bars, vol_map, profile, cfg)
+        return {
+            "strategy_id": "jade_lizard",
+            "symbol": str(raw.get("symbol", cfg.symbol)),
+            "trades": int(raw.get("trades", 0)),
+            "win_rate_pct": float(raw.get("win_rate_pct", 0.0)),
+            "profit_factor": raw.get("profit_factor"),
+            "total_return_pct": float(raw.get("total_return_pct", 0.0)),
+            "cagr_pct": float(raw.get("cagr_pct", 0.0)),
+            "max_drawdown_pct": float(raw.get("max_dd_pct", 0.0)),
+            "initial_capital": float(cfg.initial_capital),
+            "final_equity": float(raw.get("final_equity_usd", cfg.initial_capital)),
+            "raw": raw,
+        }
+
+    def run_advisor(self, bars: list[Bar], **kwargs: Any) -> dict[str, Any]:
+        from options_lab.strategies.jade_lizard.advisor import JadeLizardAdvisorConfig, run_jade_lizard_advisor
+
+        acfg: JadeLizardAdvisorConfig = kwargs.get("advisor_config") or JadeLizardAdvisorConfig()
+        vol_map: dict[dt.date, float] = kwargs.get("vol_map") or {}
+        default_step = 1.0 if acfg.symbol.upper() == "XSP" else 5.0
+        profile: dict[str, Any] = kwargs.get("profile") or {"strike_step": default_step}
+        include_bt: bool = bool(kwargs.get("include_backtest", False))
+        return run_jade_lizard_advisor(bars, vol_map, profile, acfg, include_backtest=include_bt)
+
+
 STRATEGY_REGISTRY: dict[StrategyId, StrategyAdapter] = {
     "jdb": JDBStrategyAdapter(),
     "timeflies": TimeFliesStrategyAdapter(),
     "mean_reversion": MeanReversionStrategyAdapter(),
     "vix_curl": VixCurlStrategyAdapter(),
     "ddo": DDOStrategyAdapter(),
+    "jade_lizard": JadeLizardStrategyAdapter(),
 }
 
 
