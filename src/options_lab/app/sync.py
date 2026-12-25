@@ -577,6 +577,175 @@ def _load_timeflies_series(
     return tf_map
 
 
+def _build_mr_only_summaries(account: float, jdb_risk: float) -> tuple[dict[str, Any], dict[str, Any]]:
+    macro = {
+        "jdb_macro_verdict": "DISABLED (Connors RSI(2)+IBS Only)",
+        "timeflies_vol_verdict": "DISABLED (Connors RSI(2)+IBS Only)",
+        "breadth_above_ema20_pct": "—",
+        "breadth_above_ma200_pct": "—",
+        "semis_below_ema20": "—",
+    }
+    cap = {
+        "strategy_mode": "mean_reversion_only",
+        "total_account_usd": account,
+        "account_tier": "CONNORS RSI(2)+IBS ONLY (CME Micros)",
+        "jdb_instrument_mode": "mes",
+        "timeflies_sleeve_usd": 0.0,
+        "timeflies_target_bp_usd": 0.0,
+        "tf_deployed_bp_usd": 0.0,
+        "jdb_sleeve_usd": 0.0,
+        "jdb_1r_usd": round(account * jdb_risk, 2),
+        "jdb_max_open_risk_usd": round(account * 0.10, 2),
+        "mr_max_open_risk_usd": round(account * 0.10, 2),
+        "enable_mean_reversion": True,
+    }
+    return macro, cap
+
+
+def _sync_mode_timeflies_only(
+    db: SignalDB,
+    prof_name: str,
+    account: float,
+    tf_cap: float,
+    tf_bp: float,
+    jdb_risk: float,
+    enable_mr: bool,
+    cache_dir: Path,
+    refresh_cache: bool,
+    max_cache_age_hours: float | None,
+    valid_keys: set[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, run_timeflies_advisor
+
+    tf_map = _load_timeflies_series(cache_dir, refresh_cache, max_cache_age_hours)
+    tf_acfg = TimeFliesAdvisorConfig(
+        account_size=tf_cap,
+        max_utilization_pct=1.0,
+        target_buying_power_usd=tf_bp,
+    )
+    tf_rep = run_timeflies_advisor(tf_map, tf_acfg, include_backtest=False)
+    tf_fitting = [c for c in tf_rep["candidates"] if c["ticket"]["fits_30pct_guardrail"]]
+    tf_sel = next(
+        (c for c in tf_fitting if c["verdict"] in ("ENTER_PRIMARY", "ENTER_ALTERNATIVE")),
+        tf_fitting[0] if tf_fitting else (tf_rep["candidates"][0] if tf_rep["candidates"] else None),
+    )
+    tf_deployed = tf_sel["ticket"]["deployed_buying_power_usd"] if tf_sel else 0.0
+    macro = {
+        "jdb_macro_verdict": "DISABLED (TimeFlies-Only Mode)",
+        "timeflies_vol_verdict": (
+            f"ACTIVE on `{tf_sel['symbol']}` ({tf_sel['verdict']}, IV `{tf_sel['atm_iv_pct']:.1f}%`, "
+            f"VRP `{tf_sel['vrp_pts']:+.1f}`, BP `~${tf_deployed:,.0f}` inside `${tf_cap:,.0f}` cash)"
+            if tf_sel
+            else "No TimeFlies candidates available"
+        ),
+        "breadth_above_ema20_pct": "—",
+        "breadth_above_ma200_pct": "—",
+        "semis_below_ema20": "—",
+    }
+    cap = {
+        "strategy_mode": "timeflies_only",
+        "total_account_usd": tf_cap,
+        "account_tier": "TIMEFLIES ONLY (Weekly Theta Income)",
+        "jdb_instrument_mode": "none",
+        "timeflies_sleeve_usd": tf_cap,
+        "timeflies_target_bp_usd": tf_bp,
+        "tf_deployed_bp_usd": tf_deployed,
+        "jdb_sleeve_usd": 0.0,
+        "jdb_1r_usd": round(account * jdb_risk, 2) if enable_mr else 0.0,
+        "jdb_max_open_risk_usd": round(account * 0.10, 2) if enable_mr else 0.0,
+        "mr_max_open_risk_usd": round(account * 0.10, 2) if enable_mr else 0.0,
+        "enable_mean_reversion": enable_mr,
+    }
+    for cand in tf_rep["candidates"]:
+        if not cand["ticket"]["fits_30pct_guardrail"] and cand is not tf_sel:
+            continue
+        _upsert_timeflies_signal(db, prof_name, cand, valid_keys, include_verdict_tag=True)
+    return macro, cap
+
+
+def _sync_mode_jdb_or_barbell(
+    db: SignalDB,
+    prof_name: str,
+    prof: dict[str, Any],
+    strategy_mode: str,
+    wl_path: Path,
+    positions_path: Path,
+    positions: list[Any],
+    cache_dir: Path,
+    refresh_cache: bool,
+    max_cache_age_hours: float | None,
+    valid_keys: set[str],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    account = float(prof["account"])
+    tf_cap = float(prof.get("timeflies_capital", 0.0))
+    tf_bp = float(prof.get("timeflies_bp", 0.0))
+    jdb_risk = float(prof.get("jdb_risk", 0.02))
+    inst_mode = prof.get("jdb_instrument", "both")
+
+    tickers, cat_map = load_watchlist_metadata(wl_path)
+    for c_item in load_custom_tickers(positions_path.parent / "custom_tickers.json"):
+        csym = c_item["symbol"]
+        if csym not in cat_map:
+            tickers.append(csym)
+            cat_map[csym] = c_item["category"]
+    if "QQQ" not in tickers:
+        tickers.append("QQQ")
+        cat_map["QQQ"] = "US_Indices"
+    jdb_w, _ = fetch_watchlist_bars(
+        tickers, "W", 15, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+    )
+    jdb_m, _ = fetch_watchlist_bars(
+        tickers, "M", 30, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+    )
+
+    if strategy_mode == "barbell":
+        tf_map = _load_timeflies_series(cache_dir, refresh_cache, max_cache_age_hours)
+        bcfg = BarbellConfig(
+            total_account=account,
+            timeflies_capital=tf_cap,
+            timeflies_target_bp=tf_bp,
+            jdb_risk_pct_of_sleeve=jdb_risk,
+            jdb_instrument=inst_mode,
+            allow_large_barbell=bool(prof.get("allow_large_barbell", False)),
+        )
+        rep = run_barbell_advisor(jdb_w, jdb_m, cat_map, tf_map, bcfg, include_backtest=False, positions=positions)
+        cap_summary = rep["capital_allocation"]
+        cap_summary["strategy_mode"] = "barbell"
+        tf_sel = rep["sleeve1_timeflies"].get("selected_candidate")
+        if tf_sel:
+            _upsert_timeflies_signal(db, prof_name, tf_sel, valid_keys, include_verdict_tag=False)
+        return rep["combined_posture"], cap_summary, rep["sleeve2_jdb"]
+
+    acfg = AdvisorConfig(
+        account_size=account,
+        risk_per_trade=jdb_risk,
+        instrument_mode=inst_mode,
+        eu_options_only=(inst_mode != "jdb_original"),
+    )
+    jdb_rep = run_advisor(jdb_w, jdb_m, cat_map, acfg, include_backtest=False)
+    m = jdb_rep["macro_regime"]
+    macro_summary = {
+        "jdb_macro_verdict": m["regime_verdict"],
+        "timeflies_vol_verdict": "DISABLED (Pure JDB Profile > $35k — No Barbell)",
+        "breadth_above_ema20_pct": m["pct_above_weekly_ema20"],
+        "breadth_above_ma200_pct": m["pct_above_weekly_ma200"],
+        "semis_below_ema20": m["semis_below_weekly_ema20"],
+    }
+    cap_summary = {
+        "strategy_mode": "jdb_only",
+        "total_account_usd": account,
+        "account_tier": "PURE JDB (> $35k: No Barbell — 100% allocated to JDB)",
+        "jdb_instrument_mode": inst_mode,
+        "timeflies_sleeve_usd": 0.0,
+        "timeflies_target_bp_usd": 0.0,
+        "tf_deployed_bp_usd": 0.0,
+        "jdb_sleeve_usd": account,
+        "jdb_1r_usd": round(account * jdb_risk, 2),
+        "jdb_max_open_risk_usd": round(account * 0.10, 2),
+    }
+    return macro_summary, cap_summary, jdb_rep
+
+
 def sync_armed_setups(
     db: SignalDB,
     profile_name: str | None,
@@ -602,150 +771,26 @@ def sync_armed_setups(
     tf_bp = float(prof.get("timeflies_bp", min(1000.0, tf_cap) if strategy_mode == "timeflies_only" else 0.0))
     jdb_risk = float(prof.get("jdb_risk", 0.02))
     raw_wl = Path(prof.get("jdb_watchlist", "config/watchlists/jdb_50.json"))
-    repo_root = profiles_path.resolve().parent.parent
-    wl_path = raw_wl if raw_wl.is_absolute() else (repo_root / raw_wl)
+    wl_path = raw_wl if raw_wl.is_absolute() else (profiles_path.resolve().parent.parent / raw_wl)
 
     positions = load_positions(positions_path)
     valid_keys: set[str] = set()
-    macro_summary: dict[str, Any] = {}
-    cap_summary: dict[str, Any] = {}
     jdb_section: dict[str, Any] = {}
 
     if strategy_mode == "mean_reversion_only":
-        macro_summary = {
-            "jdb_macro_verdict": "DISABLED (Connors RSI(2)+IBS Only)",
-            "timeflies_vol_verdict": "DISABLED (Connors RSI(2)+IBS Only)",
-            "breadth_above_ema20_pct": "—",
-            "breadth_above_ma200_pct": "—",
-            "semis_below_ema20": "—",
-        }
-        cap_summary = {
-            "strategy_mode": "mean_reversion_only",
-            "total_account_usd": account,
-            "account_tier": "CONNORS RSI(2)+IBS ONLY (CME Micros)",
-            "jdb_instrument_mode": "mes",
-            "timeflies_sleeve_usd": 0.0,
-            "timeflies_target_bp_usd": 0.0,
-            "tf_deployed_bp_usd": 0.0,
-            "jdb_sleeve_usd": 0.0,
-            "jdb_1r_usd": round(account * jdb_risk, 2),
-            "jdb_max_open_risk_usd": round(account * 0.10, 2),
-            "mr_max_open_risk_usd": round(account * 0.10, 2),
-            "enable_mean_reversion": True,
-        }
+        macro_summary, cap_summary = _build_mr_only_summaries(account, jdb_risk)
     elif strategy_mode == "timeflies_only":
-        from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, run_timeflies_advisor
-
-        tf_map = _load_timeflies_series(cache_dir, refresh_cache, max_cache_age_hours)
-        tf_acfg = TimeFliesAdvisorConfig(
-            account_size=tf_cap,
-            max_utilization_pct=1.0,
-            target_buying_power_usd=tf_bp,
+        macro_summary, cap_summary = _sync_mode_timeflies_only(
+            db, prof_name, account, tf_cap, tf_bp, jdb_risk, enable_mr,
+            cache_dir, refresh_cache, max_cache_age_hours, valid_keys,
         )
-        tf_rep = run_timeflies_advisor(tf_map, tf_acfg, include_backtest=False)
-        tf_fitting = [c for c in tf_rep["candidates"] if c["ticket"]["fits_30pct_guardrail"]]
-        tf_sel = next(
-            (c for c in tf_fitting if c["verdict"] in ("ENTER_PRIMARY", "ENTER_ALTERNATIVE")),
-            tf_fitting[0] if tf_fitting else (tf_rep["candidates"][0] if tf_rep["candidates"] else None),
-        )
-        tf_deployed = tf_sel["ticket"]["deployed_buying_power_usd"] if tf_sel else 0.0
-        macro_summary = {
-            "jdb_macro_verdict": "DISABLED (TimeFlies-Only Mode)",
-            "timeflies_vol_verdict": (
-                f"ACTIVE on `{tf_sel['symbol']}` ({tf_sel['verdict']}, IV `{tf_sel['atm_iv_pct']:.1f}%`, "
-                f"VRP `{tf_sel['vrp_pts']:+.1f}`, BP `~${tf_deployed:,.0f}` inside `${tf_cap:,.0f}` cash)"
-                if tf_sel
-                else "No TimeFlies candidates available"
-            ),
-            "breadth_above_ema20_pct": "—",
-            "breadth_above_ma200_pct": "—",
-            "semis_below_ema20": "—",
-        }
-        cap_summary = {
-            "strategy_mode": "timeflies_only",
-            "total_account_usd": tf_cap,
-            "account_tier": "TIMEFLIES ONLY (Weekly Theta Income)",
-            "jdb_instrument_mode": "none",
-            "timeflies_sleeve_usd": tf_cap,
-            "timeflies_target_bp_usd": tf_bp,
-            "tf_deployed_bp_usd": tf_deployed,
-            "jdb_sleeve_usd": 0.0,
-            "jdb_1r_usd": round(account * jdb_risk, 2) if enable_mr else 0.0,
-            "jdb_max_open_risk_usd": round(account * 0.10, 2) if enable_mr else 0.0,
-            "mr_max_open_risk_usd": round(account * 0.10, 2) if enable_mr else 0.0,
-            "enable_mean_reversion": enable_mr,
-        }
-        for cand in tf_rep["candidates"]:
-            if not cand["ticket"]["fits_30pct_guardrail"] and cand is not tf_sel:
-                continue
-            _upsert_timeflies_signal(db, prof_name, cand, valid_keys, include_verdict_tag=True)
     else:
-        tickers, cat_map = load_watchlist_metadata(wl_path)
-        for c_item in load_custom_tickers(positions_path.parent / "custom_tickers.json"):
-            csym = c_item["symbol"]
-            if csym not in cat_map:
-                tickers.append(csym)
-                cat_map[csym] = c_item["category"]
-        if "QQQ" not in tickers:
-            tickers.append("QQQ")
-            cat_map["QQQ"] = "US_Indices"
-        jdb_w, _ = fetch_watchlist_bars(
-            tickers, "W", 15, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
+        macro_summary, cap_summary, jdb_section = _sync_mode_jdb_or_barbell(
+            db, prof_name, prof, strategy_mode, wl_path, positions_path, positions,
+            cache_dir, refresh_cache, max_cache_age_hours, valid_keys,
         )
-        jdb_m, _ = fetch_watchlist_bars(
-            tickers, "M", 30, cache_dir, refresh_cache, max_cache_age_hours=max_cache_age_hours, drop_incomplete=True
-        )
-        if strategy_mode == "barbell":
-            tf_map = _load_timeflies_series(cache_dir, refresh_cache, max_cache_age_hours)
-            bcfg = BarbellConfig(
-                total_account=account,
-                timeflies_capital=tf_cap,
-                timeflies_target_bp=tf_bp,
-                jdb_risk_pct_of_sleeve=jdb_risk,
-                jdb_instrument=inst_mode,
-                allow_large_barbell=bool(prof.get("allow_large_barbell", False)),
-            )
-            rep = run_barbell_advisor(jdb_w, jdb_m, cat_map, tf_map, bcfg, include_backtest=False, positions=positions)
-            jdb_section = rep["sleeve2_jdb"]
-            macro_summary = rep["combined_posture"]
-            cap_summary = rep["capital_allocation"]
-            cap_summary["strategy_mode"] = "barbell"
-            tf_sel = rep["sleeve1_timeflies"].get("selected_candidate")
-            if tf_sel:
-                _upsert_timeflies_signal(db, prof_name, tf_sel, valid_keys, include_verdict_tag=False)
-        else:
-            acfg = AdvisorConfig(
-                account_size=account,
-                risk_per_trade=jdb_risk,
-                instrument_mode=inst_mode,
-                eu_options_only=(inst_mode != "jdb_original"),
-            )
-            jdb_rep = run_advisor(jdb_w, jdb_m, cat_map, acfg, include_backtest=False)
-            jdb_section = jdb_rep
-            m = jdb_rep["macro_regime"]
-            macro_summary = {
-                "jdb_macro_verdict": m["regime_verdict"],
-                "timeflies_vol_verdict": "DISABLED (Pure JDB Profile > $35k — No Barbell)",
-                "breadth_above_ema20_pct": m["pct_above_weekly_ema20"],
-                "breadth_above_ma200_pct": m["pct_above_weekly_ma200"],
-                "semis_below_ema20": m["semis_below_weekly_ema20"],
-            }
-            jdb_1r = round(account * jdb_risk, 2)
-            cap_summary = {
-                "strategy_mode": "jdb_only",
-                "total_account_usd": account,
-                "account_tier": "PURE JDB (> $35k: No Barbell — 100% allocated to JDB)",
-                "jdb_instrument_mode": inst_mode,
-                "timeflies_sleeve_usd": 0.0,
-                "timeflies_target_bp_usd": 0.0,
-                "tf_deployed_bp_usd": 0.0,
-                "jdb_sleeve_usd": account,
-                "jdb_1r_usd": jdb_1r,
-                "jdb_max_open_risk_usd": round(account * 0.10, 2),
-            }
 
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
-
     with db.transaction():
         _sync_jdb_signals(db, prof_name, jdb_section, inst_mode, jdb_1r_usd, valid_keys)
         if enable_mr:
@@ -766,6 +811,7 @@ def sync_armed_setups(
         db.set_meta("capital_summary_json", json.dumps(cap_summary, allow_nan=False))
         db.set_meta("last_error", "")
         db.prune_old_alerts(keep_latest=500)
+
     if strategy_mode not in ("timeflies_only", "mean_reversion_only"):
         for sig in db.list_signals(prof_name):
             if sig["sleeve"] == "jdb":

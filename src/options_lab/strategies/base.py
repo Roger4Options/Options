@@ -215,6 +215,14 @@ class VixCurlStrategyAdapter:
             if variant == "b2"
             else run_vix_curl_b1_backtest(bars, vix_bars, cfg)
         )
+        raw_fe = raw.get("final_equity_usd")
+        if raw_fe is None:
+            raw_fe = raw.get("final_equity")
+        final_eq = (
+            float(raw_fe)
+            if raw_fe is not None
+            else round(cfg.account_size * (1.0 + float(raw.get("total_return_pct", 0.0)) / 100.0), 2)
+        )
         return {
             "strategy_id": "vix_curl",
             "symbol": symbol,
@@ -225,7 +233,7 @@ class VixCurlStrategyAdapter:
             "cagr_pct": float(raw.get("cagr_pct", 0.0)),
             "max_drawdown_pct": float(raw.get("max_dd_pct", 0.0)),
             "initial_capital": float(cfg.account_size),
-            "final_equity": float(raw.get("final_equity_usd", cfg.account_size)),
+            "final_equity": final_eq,
             "raw": raw,
         }
 

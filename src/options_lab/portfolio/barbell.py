@@ -392,14 +392,13 @@ def run_barbell_advisor(
     }
 
 
-def render_markdown_report(report: dict[str, Any]) -> str:
+def _render_allocation_and_posture_section(
+    report: dict[str, Any],
+    inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"],
+) -> list[str]:
     cap = report["capital_allocation"]
     pos = report["combined_posture"]
     bt = report["barbell_backtest"]
-    s1 = report["sleeve1_timeflies"]
-    s2 = report["sleeve2_jdb"]
-
-    inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
     jdb_role_label = {
         "auto": "Auto-Selected Best Vehicle (CME Futures / EU Spreads / Cake+Cherry)",
         "options": "EU Vertical Option Spreads",
@@ -425,7 +424,6 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         f"| **TOTAL** | **Combined EU Barbell (No Short Stock)** | **`${cap['total_account_usd']:,.0f}`** (`100%`) | `~${cap['tf_deployed_bp_usd'] + cap['jdb_max_open_risk_usd']:,.0f}` max | `~${cap['total_account_usd'] - cap['tf_deployed_bp_usd'] - cap['jdb_max_open_risk_usd']:,.0f}` | — | Uncorrelated | **`${cap['combined_max_risk_usd']:,.0f}`** (`{cap['combined_max_risk_pct_of_total']:.1f}%` acct) |",
     ]
 
-    # Live Open Positions & Remaining Risk Capacity (if positions ledger has active trades)
     act = report.get("active_positions") or {}
     if act.get("open_count", 0) > 0:
         sat_str = ", ".join(act["jdb_saturated_categories"]) if act["jdb_saturated_categories"] else "None"
@@ -468,13 +466,17 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             f"| **Sleeve 2: JDB Linear (`MaxCat=2`, `QQQ<EMA20`)** | `${bt['jdb_sleeve_capital']:,.0f}` | `${jdbl['net_pnl']:+,.0f}` | `{jdbl['win_rate_pct']:.1f}%` | `{jdbl['profit_factor']}` | `{jdbl['trades']}` trades, AvgR `{jdbl['avg_r']:+.2f}R`, DD `{jdbl['max_drawdown_pct']:.1f}%` |",
             f"| **COMBINED BARBELL** | **`${cb['initial_capital']:,.0f}`** | **`${cb['final_equity']-cb['initial_capital']:+,.0f}`** (`{cb['total_return_pct']:+.1f}%`) | — | — | **CAGR `{cb['cagr_pct']:+.2f}%`** · **Yearly Corr `{cb['yearly_correlation']:+.2f}`** · **Green Years `{cb['green_years']}`** · Yearly Max DD `{cb['yearly_max_drawdown_pct']:.1f}%` |",
         ])
+    return lines
 
-    # Sleeve 1 — TimeFlies Ticket
-    lines.extend(["", f"## 4. Sleeve 1 (`${cap['timeflies_sleeve_usd']:,.0f}` Cash Sleeve → `~${cap['timeflies_target_bp_usd']:,.0f}` Target Buying Power) — Simon Black TimeFlies", ""])
-    lines.extend([
+
+def _render_timeflies_sleeve_section(cap: dict[str, Any], s1: dict[str, Any]) -> list[str]:
+    lines: list[str] = [
+        "",
+        f"## 4. Sleeve 1 (`${cap['timeflies_sleeve_usd']:,.0f}` Cash Sleeve → `~${cap['timeflies_target_bp_usd']:,.0f}` Target Buying Power) — Simon Black TimeFlies",
+        "",
         f"| Score | Verdict | Symbol | Fits `~${cap['timeflies_target_bp_usd']:,.0f}` BP / `${cap['timeflies_sleeve_usd']:,.0f}` Sleeve? | Spot | ATM IV (Cap) | VRP | Lots / Deployed BP | Cash Buffer |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
-    ])
+    ]
     for c in s1["all_candidates"]:
         t = c["ticket"]
         fits = "YES" if t["fits_30pct_guardrail"] else f"NO (1-lot BP `${t['bpr_per_lot_usd']:,.0f}`)"
@@ -485,38 +487,49 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         )
 
     sel = s1["selected_candidate"]
-    if sel:
-        t = sel["ticket"]
-        g = t["initial_greeks_per_lot"]
-        be = t["est_2dte_breakevens"]
-        ca = t["combo_a_put_diagonal"]
-        cb = t["combo_b_call_bwb"]
-        if sel["symbol"] == "^RUT":
-            eu_note = "On `^RUT`, prefer `10`-pt round strikes (`2570`/`2580`) and uniform PM-settled `RUTW` contracts on 3rd-Friday OPEX; walk mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`)."
-        elif sel["symbol"] == "XSP":
-            eu_note = "`XSP` (Mini-SPX) is cash-settled European-style (no assignment, no PRIIPs block) and keeps BP strictly `<= $1,000` inside your `$3,000` cash sleeve (`$2,377` buffer); use tight mid-price combo limits (`<= $4`/side) or pass `--timeflies-bp 1700` to run `1x ^RUT` inside the same `$3,000` cash sleeve."
-        else:
-            eu_note = f"Enter `{sel['symbol']}` via mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`) and verify all legs share uniform PM-settled weekly expirations."
-        lines.extend([
-            "",
-            f"### Active TimeFlies Ticket: **`{sel['symbol']}`** (`{sel['verdict']}`, `{t['recommended_lots']}x` lot → `~${t['deployed_buying_power_usd']:,.0f}` Buying Power backed by `${cap['timeflies_sleeve_usd']:,.0f}` cash sleeve)",
-            "",
-            f"- **Expirations:** Front **`{t['front_expiry']}`** (`{t['front_dte']} DTE`) | Back **`{t['back_expiry']}`** (`{t['back_dte']} DTE`; use holiday-adjusted Thursday `Dec 24` if Friday is a holiday!) | **Hard Exit:** **`{t['hard_exit_date']}`** (`2 DTE`)",
-            f"- **Buying Power & Targets:** Deployed BP **`~${t['deployed_buying_power_usd']:,.0f}`** (`${t['cash_buffer_usd']:,.0f}` cash buffer held for adjustments) | Profit Target **`+${t['profit_target_usd']:,.0f}`** (`+10%` of BP / `+{(t['profit_target_usd']/cap['timeflies_sleeve_usd']*100) if cap['timeflies_sleeve_usd'] > 0 else 0.0:.1f}%` of `${cap['timeflies_sleeve_usd']:,.0f}` sleeve) | Hard Stop **`-${abs(t['stop_loss_usd']):,.0f}`** (`-18%` of BP / `-{(abs(t['stop_loss_usd'])/cap['total_account_usd']*100) if cap['total_account_usd'] > 0 else 0.0:.2f}%` of total account)",
-            f"- **Combo A (Put Diagonal):** `{ca['legs']}` — Est Mid `~${ca['est_mid_per_share']}` **{ca['side']}**",
-            f"- **Combo B (Call BWB):** `{cb['legs']}` — Est Mid `~${cb['est_mid_per_share']}` **{cb['side']}**",
-            f"- **Net Entry & Greeks:** `~${t['net_debit_per_lot_usd']:+,.0f}`/lot | `Delta {g['delta']:+.1f}` · `Theta +${g['theta_per_day_usd']:.1f}/day` · `Vega +${g['vega_per_1pct_iv_usd']:.1f}/1%IV` | **2-DTE Breakevens:** `{be['downside']}` (`{be['downside_pct']}%`) to `{be['upside']}` (`+{be['upside_pct']}%`)",
-            f"- **EU Execution Note (Validation 5):** {eu_note}",
-            "",
-            "| Spot Move | Spot @ 2 DTE | Assumed IV | Est Net PnL / Lot | Est ROC |",
-            "| :---: | :---: | :---: | :---: | :---: |",
-        ])
-        for row in t["payoff_curve_2dte"]:
-            lines.append(
-                f"| `{row['move_pct']:+.1f}%` | `{row['spot_at_2dte']}` | `{row['assumed_iv_pct']:.1f}%` | `${row['est_pnl_per_lot_usd']:+,.0f}` | `{row['est_roc_pct']:+.1f}%` |"
-            )
+    if not sel:
+        return lines
 
-    # Sleeve 2 — JDB EU Spreads / CME Micro Futures (MES/MNQ/M2K/MGC)
+    t = sel["ticket"]
+    g = t["initial_greeks_per_lot"]
+    be = t["est_2dte_breakevens"]
+    ca = t["combo_a_put_diagonal"]
+    cb = t["combo_b_call_bwb"]
+    if sel["symbol"] == "^RUT":
+        eu_note = "On `^RUT`, prefer `10`-pt round strikes (`2570`/`2580`) and uniform PM-settled `RUTW` contracts on 3rd-Friday OPEX; walk mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`)."
+    elif sel["symbol"] == "XSP":
+        eu_note = "`XSP` (Mini-SPX) is cash-settled European-style (no assignment, no PRIIPs block) and keeps BP strictly `<= $1,000` inside your `$3,000` cash sleeve (`$2,377` buffer); use tight mid-price combo limits (`<= $4`/side) or pass `--timeflies-bp 1700` to run `1x ^RUT` inside the same `$3,000` cash sleeve."
+    else:
+        eu_note = f"Enter `{sel['symbol']}` via mid-price combo limit orders during U.S. regular hours (`15:30–22:00 CET`) and verify all legs share uniform PM-settled weekly expirations."
+
+    tp_sleeve_pct = (t["profit_target_usd"] / cap["timeflies_sleeve_usd"] * 100.0) if cap["timeflies_sleeve_usd"] > 0 else 0.0
+    sl_acct_pct = (abs(t["stop_loss_usd"]) / cap["total_account_usd"] * 100.0) if cap["total_account_usd"] > 0 else 0.0
+    lines.extend([
+        "",
+        f"### Active TimeFlies Ticket: **`{sel['symbol']}`** (`{sel['verdict']}`, `{t['recommended_lots']}x` lot → `~${t['deployed_buying_power_usd']:,.0f}` Buying Power backed by `${cap['timeflies_sleeve_usd']:,.0f}` cash sleeve)",
+        "",
+        f"- **Expirations:** Front **`{t['front_expiry']}`** (`{t['front_dte']} DTE`) | Back **`{t['back_expiry']}`** (`{t['back_dte']} DTE`; use holiday-adjusted Thursday `Dec 24` if Friday is a holiday!) | **Hard Exit:** **`{t['hard_exit_date']}`** (`2 DTE`)",
+        f"- **Buying Power & Targets:** Deployed BP **`~${t['deployed_buying_power_usd']:,.0f}`** (`${t['cash_buffer_usd']:,.0f}` cash buffer held for adjustments) | Profit Target **`+${t['profit_target_usd']:,.0f}`** (`+10%` of BP / `+{tp_sleeve_pct:.1f}%` of `${cap['timeflies_sleeve_usd']:,.0f}` sleeve) | Hard Stop **`-${abs(t['stop_loss_usd']):,.0f}`** (`-18%` of BP / `-{sl_acct_pct:.2f}%` of total account)",
+        f"- **Combo A (Put Diagonal):** `{ca['legs']}` — Est Mid `~${ca['est_mid_per_share']}` **{ca['side']}**",
+        f"- **Combo B (Call BWB):** `{cb['legs']}` — Est Mid `~${cb['est_mid_per_share']}` **{cb['side']}**",
+        f"- **Net Entry & Greeks:** `~${t['net_debit_per_lot_usd']:+,.0f}`/lot | `Delta {g['delta']:+.1f}` · `Theta +${g['theta_per_day_usd']:.1f}/day` · `Vega +${g['vega_per_1pct_iv_usd']:.1f}/1%IV` | **2-DTE Breakevens:** `{be['downside']}` (`{be['downside_pct']}%`) to `{be['upside']}` (`+{be['upside_pct']}%`)",
+        f"- **EU Execution Note (Validation 5):** {eu_note}",
+        "",
+        "| Spot Move | Spot @ 2 DTE | Assumed IV | Est Net PnL / Lot | Est ROC |",
+        "| :---: | :---: | :---: | :---: | :---: |",
+    ])
+    for row in t["payoff_curve_2dte"]:
+        lines.append(
+            f"| `{row['move_pct']:+.1f}%` | `{row['spot_at_2dte']}` | `{row['assumed_iv_pct']:.1f}%` | `${row['est_pnl_per_lot_usd']:+,.0f}` | `{row['est_roc_pct']:+.1f}%` |"
+        )
+    return lines
+
+
+def _render_jdb_sleeve_section(
+    cap: dict[str, Any],
+    s2: dict[str, Any],
+    inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"],
+) -> list[str]:
     inst_col_name = {
         "auto": "Auto-Selected Best Vehicle",
         "options": "EU Vertical Spread (`~180d`)",
@@ -526,13 +539,13 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         "jdb_original": "Original JDB Cake (2/3 Shares) + Cherry (1/3 K1/K2/K3 Ladder)",
     }.get(inst_mode, "EU Options Spread / CME Futures")
 
-    lines.extend([
+    lines: list[str] = [
         "",
         f"## 5. Sleeve 2 (`${cap['jdb_sleeve_usd']:,.0f}`, `1R = ${cap['jdb_1r_usd']:,.0f}`, Mode: `{inst_mode.upper()}`) — JDB Execution Plan",
         "",
         "### 5A. Tier 1 — Actionable Now",
         "",
-    ])
+    ]
     t1 = s2["tier1_actionable_picks"]
     if not t1:
         lines.append("_No freshly triggered JDB setups right now._")
@@ -581,8 +594,11 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                 f"| `{p['status']}` | **`{p['ticker']}`** | `{p['timeframe']}` | `{p['setup_type']}` ({p['direction'].upper()}) | "
                 f"`{p['last_close']}` | `{p['trigger_level']}` (`{p['distance_pct']:+.1f}%`) | `{p['est_rr']}x` | {col_inst} | {col_sz} | {p['what_to_wait_for']} |"
             )
+    return lines
 
-    lines.extend([
+
+def _render_barbell_cadence_section(cap: dict[str, Any], inst_mode: str) -> list[str]:
+    return [
         "",
         "## 6. Unified Weekly Execution Cadence (EU Trader)",
         "",
@@ -590,7 +606,17 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         f"2. **Friday Close / Monday Open — Sleeve 2 (JDB `{inst_mode.upper()}` mode):** Refresh via `python run.py barbell --refresh-cache`, execute any clean Tier 1 setups fitting `1R = ${cap['jdb_1r_usd']:,.0f}` (use CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` only when `1x` micro stop `<= 1R` and margin `<= 30%` sleeve; otherwise use EU Vertical Option Spreads), and place resting alerts/limits at Tier 2 `50% Limit` levels.",
         "3. **Before Every JDB Order:** For options, verify live broker Bid/Ask with `python run.py options-check --mode spread --fill ask` (never pay >5% half-spread). For CME Micro/E-Mini futures (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MGC`), always attach a hard GTC stop-loss order at the `69.44%` invalidation level.",
         f"4. **Portfolio Risk Guardrails:** Never exceed `Max 2/Category` on JDB, keep JDB open risk `<= ${cap['jdb_max_open_risk_usd']:,.0f}` (`10%` of JDB sleeve), and keep TimeFlies cash sleeve strictly capped at `${cap['timeflies_sleeve_usd']:,.0f}`.",
-    ])
+    ]
+
+
+def render_markdown_report(report: dict[str, Any]) -> str:
+    cap = report["capital_allocation"]
+    inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
+    lines: list[str] = []
+    lines.extend(_render_allocation_and_posture_section(report, inst_mode))
+    lines.extend(_render_timeflies_sleeve_section(cap, report["sleeve1_timeflies"]))
+    lines.extend(_render_jdb_sleeve_section(cap, report["sleeve2_jdb"], inst_mode))
+    lines.extend(_render_barbell_cadence_section(cap, inst_mode))
     return "\n".join(lines) + "\n"
 
 

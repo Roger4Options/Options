@@ -142,7 +142,7 @@ Options/
 │       └── static/                  # discovery, jdb_feed, events, visualizer, scheduler, notifier, web, http_router
 │           ├── index.html & styles.css
 │           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed,portfolio,modals}.js
-└── tests/                           # 140 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
+└── tests/                           # 147 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
 ```
 
 ---
