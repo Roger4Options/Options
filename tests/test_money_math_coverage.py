@@ -250,7 +250,7 @@ class TestMoneyMathCoverage(unittest.TestCase):
                 # POST /api/positions/close (valid round-trip)
                 req_cl = urllib.request.Request(
                     f"{base}/api/positions/close",
-                    data=json.dumps({"id": pos.id, "realized_pnl_usd": 125.0}).encode("utf-8"),
+                    data=json.dumps({"id": pos.id, "pnl": 125.0}).encode("utf-8"),
                     headers=headers,
                     method="POST",
                 )
@@ -258,9 +258,14 @@ class TestMoneyMathCoverage(unittest.TestCase):
                     res = json.loads(r.read().decode("utf-8"))
                     self.assertTrue(res["ok"])
 
-                # POST /api/spread-audit (valid + invalid)
+                # GET /api/journal/export.csv
+                with urllib.request.urlopen(f"{base}/api/journal/export.csv", timeout=5) as r:
+                    csv_body = r.read().decode("utf-8")
+                    self.assertIn("SPY", csv_body)
+
+                # POST /api/tools/spread-check (valid + malformed JSON 400)
                 req_sp = urllib.request.Request(
-                    f"{base}/api/spread-audit",
+                    f"{base}/api/tools/spread-check",
                     data=json.dumps(
                         {
                             "direction": "long",
@@ -279,6 +284,11 @@ class TestMoneyMathCoverage(unittest.TestCase):
                 with urllib.request.urlopen(req_sp, timeout=5) as r:
                     self.assertTrue(json.loads(r.read().decode("utf-8"))["ok"])
 
+                req_bad = urllib.request.Request(f"{base}/api/tools/spread-check", data=b"{bad", headers=headers, method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as ctx_400:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                self.assertEqual(ctx_400.exception.code, 400)
+
                 # Unknown route returns 404 JSON
                 with self.assertRaises(urllib.error.HTTPError) as ctx_404:
                     urllib.request.urlopen(f"{base}/api/does-not-exist", timeout=5)
@@ -292,6 +302,30 @@ class TestMoneyMathCoverage(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_inprocess_cli_dispatch_and_jdb_report_rendering(self) -> None:
+        import io
+
+        from options_lab.cli import main as cli_main
+        from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
+        from options_lab.strategies.jdb.portfolio import generate_synthetic_multi_ticker_bars
+        from options_lab.strategies.jdb.report import print_terminal_report, render_markdown_report
+
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            self.assertEqual(cli_main(["profiles"]), 0)
+            self.assertEqual(cli_main(["--help"]), 0)
+        self.assertIn("small_20k", buf.getvalue())
+
+        jdb_w = generate_synthetic_multi_ticker_bars()
+        cat_map = {k: "Synthetic" for k in jdb_w}
+        rep = run_advisor(jdb_w, {}, cat_map, AdvisorConfig(account_size=20_000.0), include_backtest=False)
+        md = render_markdown_report(rep)
+        self.assertIn("Macro & Leader Regime", md)
+        out_buf = io.StringIO()
+        with mock.patch("sys.stdout", out_buf):
+            print_terminal_report(rep)
+        self.assertIn("JDB", out_buf.getvalue())
 
 
 if __name__ == "__main__":
