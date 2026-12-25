@@ -9,7 +9,9 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+from options_lab.core.types import AlertEventDict, SignalRecordDict
 
 
 class SignalDB:
@@ -253,8 +255,8 @@ class SignalDB:
                     removed += 1
             return removed
 
-    def list_signals(self, profile: str | None = None) -> list[dict[str, Any]]:
-        with self._lock, self._connect() as conn:
+    def list_signals(self, profile: str | None = None) -> list[SignalRecordDict]:
+        with self._lock, self._connect(write=False) as conn:
             if profile:
                 rows = conn.execute(
                     "SELECT * FROM armed_signals WHERE profile = ? ORDER BY score DESC, symbol ASC",
@@ -262,18 +264,18 @@ class SignalDB:
                 ).fetchall()
             else:
                 rows = conn.execute("SELECT * FROM armed_signals ORDER BY score DESC, symbol ASC").fetchall()
-            out: list[dict[str, Any]] = []
+            out: list[SignalRecordDict] = []
             for r in rows:
                 d = dict(r)
                 try:
                     d["payload"] = json.loads(d.pop("payload_json", "{}"))
                 except json.JSONDecodeError:
                     d["payload"] = {}
-                out.append(d)
+                out.append(cast(SignalRecordDict, d))
             return out
 
-    def get_signal(self, signal_key: str) -> dict[str, Any] | None:
-        with self._lock, self._connect() as conn:
+    def get_signal(self, signal_key: str) -> SignalRecordDict | None:
+        with self._lock, self._connect(write=False) as conn:
             row = conn.execute("SELECT * FROM armed_signals WHERE signal_key = ?", (signal_key,)).fetchone()
             if not row:
                 return None
@@ -282,7 +284,7 @@ class SignalDB:
                 d["payload"] = json.loads(d.pop("payload_json", "{}"))
             except json.JSONDecodeError:
                 d["payload"] = {}
-            return d
+            return cast(SignalRecordDict, d)
 
     def prune_old_alerts(self, keep_latest: int = 500) -> int:
         """Keep alert_events bounded to the most recent `keep_latest` rows."""
@@ -348,7 +350,7 @@ class SignalDB:
         event_type: str,
         title: str,
         message: str,
-    ) -> dict[str, Any]:
+    ) -> AlertEventDict:
         now = dt.datetime.now().isoformat(timespec="seconds")
         with self._lock, self._connect() as conn:
             cur = conn.execute(
@@ -371,12 +373,12 @@ class SignalDB:
             "acknowledged": 0,
         }
 
-    def list_alerts(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self._lock, self._connect() as conn:
+    def list_alerts(self, limit: int = 50) -> list[AlertEventDict]:
+        with self._lock, self._connect(write=False) as conn:
             rows = conn.execute(
                 "SELECT * FROM alert_events ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [cast(AlertEventDict, dict(r)) for r in rows]
 
     def acknowledge_alerts(self, alert_id: int | None = None) -> int:
         with self._lock, self._connect() as conn:

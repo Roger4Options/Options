@@ -33,6 +33,17 @@ from options_lab.app.valuation import (
 from options_lab.app.valuation import (
     compute_signal_simulated_pnl as compute_signal_simulated_pnl,
 )
+from options_lab.core.types import (
+    CategoryExposureDict,
+    ClosedTradeRowDict,
+    CorrelationCapCheckDict,
+    DirectionalExposureDict,
+    EquityCurvePointDict,
+    NetDirection,
+    OpenPositionMarkDict,
+    PortfolioAnalyticsDict,
+    SleeveAnalyticsDict,
+)
 from options_lab.portfolio.positions import Position
 
 
@@ -40,7 +51,7 @@ def compute_portfolio_analytics(
     positions: list[Position],
     live_quotes: dict[str, LiveQuote],
     initial_capital: float = 20_000.0,
-) -> dict[str, Any]:
+) -> PortfolioAnalyticsDict:
     """Compute open unrealized marks + closed-trade journal metrics & realized equity curve."""
     open_pos = [p for p in positions if p.status == "open"]
     closed_pos = sorted(
@@ -48,22 +59,39 @@ def compute_portfolio_analytics(
         key=lambda p: (p.exit_date or p.entry_date, p.id),
     )
 
-    open_marks: dict[str, dict[str, Any]] = {}
+    open_marks: dict[str, OpenPositionMarkDict] = {}
     total_unrealized = 0.0
     total_open_risk = 0.0
     total_open_bp = 0.0
     has_any_unrealized = False
     has_estimated_marks = False
-    by_sleeve: dict[str, dict[str, Any]] = {
+    by_sleeve: dict[str, SleeveAnalyticsDict] = {
         "timeflies": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
         "jdb": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
         "mean_reversion": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
     }
     for p in open_pos:
-        mk = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
-        mk.update(_estimate_open_max_potential(p))
-        mk.update(_compute_open_dte(p))
-        mk["quick_tp_50"] = _evaluate_quick_tp_50(p, mk.get("unrealized_pnl_usd"), mk.get("unrealized_bp_pct"))
+        unrl = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
+        mpot = _estimate_open_max_potential(p)
+        dte_info = _compute_open_dte(p)
+        qtp = _evaluate_quick_tp_50(p, unrl["unrealized_pnl_usd"], unrl["unrealized_bp_pct"])
+        mk: OpenPositionMarkDict = {
+            "live_price": unrl["live_price"],
+            "unrealized_pnl_usd": unrl["unrealized_pnl_usd"],
+            "unrealized_r": unrl["unrealized_r"],
+            "unrealized_bp_pct": unrl["unrealized_bp_pct"],
+            "underlying_move_pct": unrl["underlying_move_pct"],
+            "is_estimate": unrl["is_estimate"],
+            "mark_note": unrl["mark_note"],
+            "max_profit_usd": mpot["max_profit_usd"],
+            "max_rr": mpot["max_rr"],
+            "max_return_bp_pct": mpot["max_return_bp_pct"],
+            "max_potential_note": mpot["max_potential_note"],
+            "dte": dte_info["dte"],
+            "days_to_exit": dte_info["days_to_exit"],
+            "dte_label": dte_info["dte_label"],
+            "quick_tp_50": qtp,
+        }
         open_marks[p.id] = mk
         r_u = float(p.risk_usd or 0.0)
         bp_u = float(p.buying_power_usd or p.risk_usd or 0.0)
@@ -91,8 +119,8 @@ def compute_portfolio_analytics(
     equity = initial_capital
     peak = equity
     max_dd_usd = 0.0
-    curve: list[dict[str, Any]] = [{"date": "Start", "id": "INIT", "symbol": "INIT", "pnl": 0.0, "equity": round(equity, 2)}]
-    closed_rows: list[dict[str, Any]] = []
+    curve: list[EquityCurvePointDict] = [{"date": "Start", "id": "INIT", "symbol": "INIT", "pnl": 0.0, "equity": round(equity, 2)}]
+    closed_rows: list[ClosedTradeRowDict] = []
 
     for p in closed_pos:
         pnl = float(p.realized_pnl_usd or 0.0)
@@ -221,7 +249,7 @@ def compute_directional_exposure(
     positions: list[Position],
     jdb_capital: float,
     directional_cap_pct: float = DEFAULT_DIRECTIONAL_CAP_PCT,
-) -> dict[str, Any]:
+) -> DirectionalExposureDict:
     """Compute Net Long vs. Net Short risk ($) and correlated cross-sector equity beta exposure."""
     open_dir = [p for p in positions if p.status == "open" and p.sleeve in ("jdb", "mean_reversion")]
     cap_base = max(float(jdb_capital), 1.0)
@@ -232,7 +260,7 @@ def compute_directional_exposure(
     eq_long_risk = 0.0
     eq_short_risk = 0.0
     uncorr_risk = 0.0
-    by_cat: dict[str, dict[str, Any]] = {}
+    by_cat: dict[str, CategoryExposureDict] = {}
 
     for p in open_dir:
         r = max(float(p.risk_usd or 0.0), 0.0)
@@ -262,9 +290,10 @@ def compute_directional_exposure(
 
     net_risk = round(long_risk - short_risk, 2)
     gross_risk = round(long_risk + short_risk, 2)
-    net_dir = "LONG" if net_risk > 1e-6 else ("SHORT" if net_risk < -1e-6 else "FLAT")
+    net_dir: NetDirection = "LONG" if net_risk > 1e-6 else ("SHORT" if net_risk < -1e-6 else "FLAT")
 
     eq_net = round(eq_long_risk - eq_short_risk, 2)
+    eq_dom_side: NetDirection
     if eq_long_risk >= eq_short_risk and eq_long_risk > 0:
         eq_dom_side = "LONG"
         eq_dom_risk = eq_long_risk
@@ -316,11 +345,11 @@ def compute_directional_exposure(
 
 
 def check_candidate_correlation_cap(
-    exposure: dict[str, Any],
+    exposure: DirectionalExposureDict | dict[str, Any],
     category: str,
     direction: str,
     candidate_risk_usd: float,
-) -> dict[str, Any]:
+) -> CorrelationCapCheckDict:
     """Check whether adding a candidate JDB trade would breach the correlated equity directional cap."""
     d = (direction or "").lower()
     # S8 fix: use `_is_equity_beta_category` consistently with `compute_directional_exposure`

@@ -60,6 +60,7 @@ from options_lab.app.visualizer import (
 )
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
 from options_lab.core.paths import resolve_user_data_dir
+from options_lab.core.types import DashboardSnapshotDict, Direction, FastTickResultDict, SleeveName
 from options_lab.portfolio.positions import add_position, close_position, load_positions
 
 logger = logging.getLogger(__name__)
@@ -208,7 +209,7 @@ class SignalAppController:
             self.db.set_meta("profile_override_json", json.dumps(override))
             return self.sync_now(profile_name=str(override["name"]), refresh_cache=refresh)
 
-    def poll_now(self, market_closed_tag: bool | None = None) -> dict[str, Any]:
+    def poll_now(self, market_closed_tag: bool | None = None) -> FastTickResultDict:
         with self._op_lock:
             closed = (not is_us_market_hours()) if market_closed_tag is None else market_closed_tag
             return poll_live_and_evaluate(
@@ -248,7 +249,7 @@ class SignalAppController:
             )
             return build_position_chart_payload(pos, self.cache_dir, live_price=live_px, matched_signal=matched)
 
-    def get_state(self) -> dict[str, Any]:
+    def get_state(self) -> DashboardSnapshotDict:
         snap = build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
         snap["discovery_universes"] = list_universe_packs(self.root_dir)
         snap["custom_tickers"] = load_custom_tickers(self.custom_tickers_path)
@@ -442,13 +443,21 @@ class SignalAppController:
             target_px = _finite_float(raw_tgt, "target_price", min_val=0.0) if (raw_tgt is not None and float(raw_tgt) > 0) else None
             exit_by = payload.get("hard_exit_date") if sig["sleeve"] == "timeflies" else None
 
+            raw_slv = str(sig["sleeve"]).strip().lower()
+            pos_sleeve: SleeveName = (
+                "timeflies" if raw_slv == "timeflies" else ("mean_reversion" if raw_slv in ("mr", "mean_reversion") else "jdb")
+            )
+            raw_dir = str(sig["direction"]).strip().lower()
+            pos_dir: Direction = (
+                "short" if raw_dir == "short" else ("neutral" if raw_dir == "neutral" else "long")
+            )
             pos = add_position(
                 self.positions_path,
-                sleeve=sig["sleeve"],
+                sleeve=pos_sleeve,
                 symbol=sig["symbol"],
                 category=sig["category"],
                 instrument=inst,
-                direction=sig["direction"],
+                direction=pos_dir,
                 qty=qty,
                 buying_power_usd=bp,
                 risk_usd=risk,

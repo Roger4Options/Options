@@ -9,15 +9,16 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from options_lab.core.storage import atomic_write_json
 from options_lab.core.storage import file_lock as _positions_file_lock
+from options_lab.core.types import CapacityStatus, OpenPositionsSummaryDict, SleeveName
 
 logger = logging.getLogger(__name__)
 
 
-def _normalize_sleeve(sleeve: str) -> Literal["timeflies", "jdb", "mean_reversion"]:
+def _normalize_sleeve(sleeve: str) -> SleeveName:
     s = str(sleeve or "").strip().lower()
     if s == "mr":
         return "mean_reversion"
@@ -212,7 +213,7 @@ def summarize_open_positions(
     tf_target_bp_usd: float,
     jdb_max_open_risk_usd: float,
     jdb_max_per_category: int = 2,
-) -> dict[str, Any]:
+) -> OpenPositionsSummaryDict:
     """Compute live risk/buying-power usage and sector saturation from currently open trades."""
     open_pos = [p for p in positions if p.status == "open"]
     closed_pos = [p for p in positions if p.status == "closed"]
@@ -233,6 +234,7 @@ def summarize_open_positions(
     jdb_rem_risk = max(0.0, jdb_max_open_risk_usd - combined_dir_risk)
     tf_rem_bp = max(0.0, tf_target_bp_usd - tf_used_bp)
 
+    jdb_cap_status: CapacityStatus
     if combined_dir_risk > jdb_max_open_risk_usd + 1e-6:
         jdb_cap_status = "OVER_CAP"
     elif combined_dir_risk >= jdb_max_open_risk_usd * 0.90 and jdb_max_open_risk_usd > 0:

@@ -11,6 +11,7 @@ Produces compact JSON payloads for zero-dependency interactive SVG charts:
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,7 +22,7 @@ from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, bui
 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES
 
 
-def build_signal_chart_payload(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -> dict[str, Any]:
+def build_signal_chart_payload(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80) -> dict[str, Any]:
     """Return visualization payload for any armed/active JDB, Mean-Reversion, or TimeFlies signal."""
     sleeve = sig.get("sleeve", "jdb")
     if sleeve == "timeflies":
@@ -33,7 +34,7 @@ def build_position_chart_payload(
     pos: Any,
     cache_dir: Path,
     live_price: float | None = None,
-    matched_signal: dict[str, Any] | None = None,
+    matched_signal: Mapping[str, Any] | None = None,
     max_bars: int = 80,
 ) -> dict[str, Any]:
     """Build a strategy-aware chart payload for a live open position (including entry-date marker)."""
@@ -114,7 +115,7 @@ def build_position_chart_payload(
     return chart
 
 
-def _compute_c2_fib_overlay(sig: dict[str, Any], trig: float, stop: float) -> dict[str, Any] | None:
+def _compute_c2_fib_overlay(sig: Mapping[str, Any], trig: float, stop: float) -> dict[str, Any] | None:
     """Compute exact JDB C2 Fibonacci retracement anchor (0% Low .. 50-61.8% Golden Pocket .. 69.44% SL .. 100% High)."""
     setup = str(sig.get("setup_type", "")).upper()
     if "FIB50" not in setup and not setup.startswith("C2_"):
@@ -204,7 +205,7 @@ def _strategy_overlay_profile(sleeve: str, setup_type: str) -> dict[str, Any]:
     }
 
 
-def _build_jdb_chart(sig: dict[str, Any], cache_dir: Path, max_bars: int = 80) -> dict[str, Any]:
+def _build_jdb_chart(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80) -> dict[str, Any]:
     sym = sig["symbol"]
     sleeve = str(sig.get("sleeve", "jdb")).lower()
     setup_type = str(sig.get("setup_type", ""))
@@ -482,7 +483,7 @@ def evaluate_custom_broker_spread(
     }
 
 
-def _build_timeflies_chart(sig: dict[str, Any]) -> dict[str, Any]:
+def _build_timeflies_chart(sig: Mapping[str, Any]) -> dict[str, Any]:
     from options_lab.core.calendar import to_ny_time
 
     sym = sig["symbol"]

@@ -16,14 +16,23 @@ from typing import Any, Literal
 from options_lab.app.market_feed import LiveQuote, to_ny_time
 from options_lab.core.instruments import CME_FUTURES_SPECS, quote_price_to_usd_multiplier
 from options_lab.core.pricing import black_scholes_price as bs_price
+from options_lab.core.types import (
+    OpenDteDict,
+    OpenMaxPotentialDict,
+    OpenUnrealizedDict,
+    QuickTP50Dict,
+    SignalMaxReturnDict,
+    SignalRecordDict,
+    SignalSimPnlDict,
+)
 from options_lab.portfolio.positions import Position
 
 
 def compute_signal_max_return(
-    sig: dict[str, Any],
+    sig: SignalRecordDict | dict[str, Any],
     default_jdb_1r_usd: float = 0.0,
     account_usd: float = 0.0,
-) -> dict[str, Any]:
+) -> SignalMaxReturnDict:
     """
     Compute possible maximum return ($ / R-multiple / % ROI on Buying Power) for an entry signal
     based on its recommended position size, instrument, and structural target.
@@ -119,10 +128,10 @@ def compute_signal_max_return(
 
 
 def compute_signal_simulated_pnl(
-    sig: dict[str, Any],
+    sig: SignalRecordDict | dict[str, Any],
     default_jdb_1r_usd: float = 0.0,
-    max_return: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    max_return: SignalMaxReturnDict | dict[str, Any] | None = None,
+) -> SignalSimPnlDict:
     """
     Simulate what the position's PnL (%, $, R) would be right now at `last_price`
     if the trader had entered exactly at the strategy's `trigger_price` using the
@@ -270,7 +279,7 @@ def _estimate_open_unrealized(
     pos: Position,
     quote: LiveQuote | None,
     today: dt.date | None = None,
-) -> dict[str, Any]:
+) -> OpenUnrealizedDict:
     """
     Compute live unrealized PnL ($ and R-multiple) for any open position:
       - Exact live mark for `linear_shares` and `cme_micro_future`.
@@ -409,7 +418,7 @@ def _estimate_open_unrealized(
     }
 
 
-def _estimate_open_max_potential(pos: Position) -> dict[str, Any]:
+def _estimate_open_max_potential(pos: Position) -> OpenMaxPotentialDict:
     """Compute maximum potential profit ($), % ROI on BP, and Max R/R for an open held position."""
     bp = float(pos.buying_power_usd or 0.0)
     risk = float(pos.risk_usd or 0.0)
@@ -467,7 +476,7 @@ def _estimate_open_max_potential(pos: Position) -> dict[str, Any]:
     }
 
 
-def _compute_open_dte(pos: Position, today: dt.date | None = None) -> dict[str, Any]:
+def _compute_open_dte(pos: Position, today: dt.date | None = None) -> OpenDteDict:
     """Compute live Days to Expiration (DTE) for open option positions."""
     inst = (pos.instrument or "").lower()
     if inst not in ("option_spread", "option_5leg", "jdb_original") and pos.sleeve != "timeflies":
@@ -519,7 +528,7 @@ def _evaluate_quick_tp_50(
     unrealized_pnl_usd: float | None,
     unrealized_bp_pct: float | None,
     today: dt.date | None = None,
-) -> dict[str, Any]:
+) -> QuickTP50Dict:
     """Quick Take-Profit 50% Rule: suggest closing early when >50% DTE remains and >=+50% BP is reached."""
     ref_day = today or to_ny_time().date()
     bp = float(pos.buying_power_usd or 0.0)

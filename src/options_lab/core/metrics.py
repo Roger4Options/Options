@@ -5,7 +5,8 @@ from __future__ import annotations
 import datetime as dt
 import math
 import statistics
-from typing import Any
+
+from options_lab.core.types import TradeStatsSummaryDict
 
 
 def compute_max_drawdown_pct(equity_values: list[float]) -> float:
@@ -63,7 +64,7 @@ def summarize_trade_stats(
     max_dd_pct: float,
     start_date: dt.date,
     end_date: dt.date,
-) -> dict[str, Any]:
+) -> TradeStatsSummaryDict:
     """Compute standardized win rate, breakeven count, profit factor, total return, and CAGR."""
     n = len(pnls)
     wins = sum(1 for p in pnls if p > 0)

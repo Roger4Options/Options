@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -416,7 +417,7 @@ def compare_ticker_jdb_vs_engine(
     root_dir: Path,
     *,
     account_usd: float = 20000.0,
-    active_signals: list[dict[str, Any]] | None = None,
+    active_signals: Sequence[Mapping[str, Any]] | None = None,
     tracked_symbols: set[str] | None = None,
     prior_posts: list[dict[str, Any]] | None = None,
     refresh_cache: bool = False,
@@ -717,7 +718,7 @@ def ingest_jdb_post(
     source: str = "manual_paste",
     post_id: str = "",
     account_usd: float = 20000.0,
-    active_signals: list[dict[str, Any]] | None = None,
+    active_signals: Sequence[Mapping[str, Any]] | None = None,
     auto_add_watchlist: bool = False,
     refresh_cache: bool = False,
 ) -> dict[str, Any]:
@@ -795,7 +796,7 @@ def sync_remote_jdb_feed(
     root_dir: Path,
     *,
     account_usd: float = 20000.0,
-    active_signals: list[dict[str, Any]] | None = None,
+    active_signals: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Pull remote posts from X API v2 / RSS feed, ingest new items, and return summary."""
     cfg = load_social_config(root_dir)

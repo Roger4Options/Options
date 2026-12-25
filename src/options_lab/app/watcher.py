@@ -40,6 +40,7 @@ from options_lab.app.notifier import AlertNotifier
 from options_lab.app.sync import _resolve_directional_risk_budget
 from options_lab.core.data import get_stale_fallbacks
 from options_lab.core.profiles import list_profiles
+from options_lab.core.types import AlertEventDict, DashboardSnapshotDict, FastTickResultDict, SignalRecordDict
 from options_lab.portfolio.positions import load_positions, summarize_open_positions
 
 logger = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ def _evaluate_mr_signal(
 
 
 def _evaluate_jdb_signal(
-    s: dict[str, Any],
+    s: SignalRecordDict,
     payload: dict[str, Any],
     px: float,
     hi: float,
@@ -222,7 +223,7 @@ def _evaluate_jdb_signal(
 
 def _dispatch_signal_transition_alert(
     db: SignalDB,
-    s: dict[str, Any],
+    s: SignalRecordDict,
     sym: str,
     new_state: str,
     notified: str,
@@ -398,7 +399,7 @@ def evaluate_fast_tick(
     now_utc: dt.datetime | None = None,
     approach_threshold_pct: float = 1.5,
     market_closed_tag: bool = False,
-) -> dict[str, Any]:
+) -> FastTickResultDict:
     """
     Fast Clock: evaluate every active armed setup & open position against live intraday quotes.
     Enforces:
@@ -407,7 +408,7 @@ def evaluate_fast_tick(
       - Deduplicated state-transition alerts + open-position SL/K1/Target/2-DTE exit monitoring
     """
     now_t = now_utc or dt.datetime.now(dt.UTC)
-    alerts_emitted: list[dict[str, Any]] = []
+    alerts_emitted: list[AlertEventDict] = []
     updated = 0
 
     meta = db.get_all_meta()
@@ -517,7 +518,7 @@ def poll_live_and_evaluate(
     positions_path: Path,
     notifier: AlertNotifier | None = None,
     market_closed_tag: bool = False,
-) -> dict[str, Any]:
+) -> FastTickResultDict:
     """Convenience helper: fetch live intraday quotes for watched symbols and run evaluate_fast_tick."""
     syms = collect_watch_symbols(db, profile_name, positions_path)
     quotes = fetch_live_quotes(syms)
@@ -531,7 +532,7 @@ def build_dashboard_snapshot(
     profiles_path: Path,
     positions_path: Path,
     macro_events_path: Path | None = None,
-) -> dict[str, Any]:
+) -> DashboardSnapshotDict:
     """Build complete JSON state payload consumed by the local Web UI."""
     meta = db.get_all_meta()
     active_profile = meta.get("active_profile") or "small_20k"
