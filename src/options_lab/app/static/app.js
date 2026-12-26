@@ -284,12 +284,16 @@ function renderExecutiveHeader(state, { cap, macro, pos, queue, entries, openPos
         <span>${staleEntries.slice(0, 6).map(([sym, msg]) => `${esc(sym)} (${esc(msg)})`).join(" · ")}${staleEntries.length > 6 ? ` +${staleEntries.length - 6} more` : ""} — Retry Sync when online.</span>
       </div>`
     : "";
+  const vcCard = ((state.strategy_board && state.strategy_board.cards) || []).find(c => c.id === "vix_curl");
+  const vcDet = (vcCard && vcCard.details) || {};
+  const vixChipHtml = vcDet.vix_close != null
+    ? `<div class="macro-chip"><span class="k">^VIX Weather ${tip("vix_curl", "tip-down")}</span><span class="v tabular" style="color:${Number(vcDet.vix_close) >= 25 ? "var(--red)" : "var(--green)"};">${esc(vcDet.vix_close)}</span><span class="muted">&middot; 5d Peak ${esc(vcDet.vix_5d_peak ?? "—")}</span></div>`
+    : `<div class="macro-chip"><span class="k">Vol / VRP ${tip("vrp", "tip-down")}</span><span class="v">${esc(cleanCopy(String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")))}</span></div>`;
   document.getElementById("macroBanner").innerHTML = `
     <div class="macro-chips">
       <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${esc(cleanCopy(macro.jdb_macro_verdict || "—"))}</span></div>
       <div class="macro-chip"><span class="k">Breadth ${tip("breadth", "tip-down")}</span><span class="v tabular">${esc(macro.breadth_above_ema20_pct ?? "—")}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${esc(macro.semis_below_ema20 || "—")}</span></div>
-      <div class="macro-chip"><span class="k">TimeFlies Vol / VRP ${tip("vrp", "tip-down")}</span><span class="v">${esc(cleanCopy(String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")))}</span></div>
-      ${macro.mr_verdict ? `<div class="macro-chip"><span class="k">2-Day Dips</span><span class="v">${esc(macro.mr_verdict)}</span></div>` : ""}
+      ${vixChipHtml}
     </div>
     ${macWarnHtml}
     ${staleWarnHtml}
@@ -388,7 +392,14 @@ function renderAll(state, force = false) {
       ? `<button type="button" class="ghost sm" style="margin-left:6px;" data-action="clear-today-filter">Filtered: ${esc(activeTodaySleeve.toUpperCase())} &times;</button>`
       : "";
   }
-  renderTimefliesStatusCard({ cap, macro, sigs, queue: fullQueue, upMac: state.upcoming_macro_events || [] });
+  renderTimefliesStatusCard({
+    cap,
+    macro,
+    sigs,
+    queue: fullQueue,
+    upMac: state.upcoming_macro_events || [],
+    strategyBoardActive: Boolean(board && Array.isArray(board.cards) && board.cards.length),
+  });
   document.getElementById("actionCount").textContent = queue.length;
   document.getElementById("armedSummaryHint").textContent = `Monitoring ${armedCount} armed setups across watchlist`;
   renderActionDesk(queue, armedCount, false);
@@ -539,7 +550,7 @@ const modalsMod = createModalsModule({
   onMutation: invalidateRefresh,
 });
 modalsMod.bindEvents();
-const { closeAllModals, openFillModal, closePos } = modalsMod;
+const { closeAllModals, openFillModal, openManualFillModal, closePos } = modalsMod;
 
 document.getElementById("btnCloseViz").onclick = () => {
   chartGuard.next();
@@ -714,6 +725,16 @@ function dispatchDataAction(el, e) {
       jumpToExploreSleeve(el.dataset.sleeve || "jdb");
       break;
     }
+    case "open-viz-card": {
+      e.stopPropagation();
+      if (el.dataset.key) openVizModal(el.dataset.key);
+      break;
+    }
+    case "open-manual-fill": {
+      e.stopPropagation();
+      openStrategyBoardManualFill(el.dataset.kind || "");
+      break;
+    }
     case "close-strategy-detail":
       selectedStrategyDetail = null;
       if (appState) renderAll(appState, true);
@@ -766,6 +787,68 @@ async function saveStrategyBoardSettings(payload) {
     showToast(err.message || "Could not update strategy settings.", "error");
   } finally {
     boardSaveBusy = false;
+  }
+}
+
+function openStrategyBoardManualFill(kind) {
+  const cards = (appState && appState.strategy_board && appState.strategy_board.cards) || [];
+  if (kind === "jade_lizard") {
+    const jl = cards.find(c => c.id === "jade_lizard");
+    const d = (jl && jl.details) || {};
+    const tk = d.ticket || {};
+    const reg = d.regime || {};
+    openManualFillModal({
+      symbol: d.symbol || "XSP",
+      sleeve: "timeflies",
+      category: "Jade_Lizard",
+      label: `Jade Lizard · ${d.preset || "fast_21dte"}`,
+      instrument: "option_4leg",
+      direction: "neutral",
+      qty: tk.lots || 1,
+      buying_power_usd: tk.total_bpr_usd || 0,
+      risk_usd: tk.total_sl_usd || tk.total_bpr_usd || 0,
+      entry_price: reg.spot || 0,
+      stop_price: tk.downside_breakeven || 0,
+      exit_by_date: tk.exit_date || "",
+      notes: `Jade Lizard (${d.preset || "fast_21dte"}) ${tk.expiry || ""}: -${tk.k_short_put}P/+${tk.k_long_put}P & -${tk.k_short_call}C/+${tk.k_long_call}C | Credit ~$${tk.total_credit_usd || 0}`,
+    });
+    return;
+  }
+  const vc = cards.find(c => c.id === "vix_curl");
+  const d = (vc && vc.details) || {};
+  if (kind === "vix_curl_b1") {
+    const b1 = d.b1 || {};
+    openManualFillModal({
+      symbol: "XSP",
+      sleeve: "mean_reversion",
+      category: "VIX_Panic_Curl",
+      label: "VIX Curl B1 Put Spread",
+      instrument: "option_spread",
+      direction: "long",
+      qty: b1.qty || 1,
+      buying_power_usd: b1.bpr_total_usd || 0,
+      risk_usd: b1.bpr_total_usd || 0,
+      entry_price: d.spy_close || 0,
+      stop_price: b1.k_long || 0,
+      exit_by_date: b1.expiry || "",
+      notes: b1.note || "VIX Panic Curl B1 XSP Put Spread",
+    });
+  } else if (kind === "vix_curl_b2") {
+    const b2 = d.b2 || {};
+    openManualFillModal({
+      symbol: "SPY",
+      sleeve: "mean_reversion",
+      category: "VIX_Panic_Curl",
+      label: "VIX Curl B2 1x MES",
+      instrument: "cme_micro_future",
+      direction: "long",
+      qty: 1,
+      buying_power_usd: 1500,
+      risk_usd: b2.risk_usd || 400,
+      entry_price: d.spy_close || 0,
+      stop_price: b2.stop_spy || 0,
+      notes: b2.note || "VIX Panic Curl B2 1x MES Relief Bounce",
+    });
   }
 }
 

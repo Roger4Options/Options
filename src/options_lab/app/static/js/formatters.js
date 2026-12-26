@@ -16,6 +16,11 @@ export const GLOSSARY_TIPS = {
   quick_tp: "Quick 50% TP Rule: if unrealized profit reaches +50% of Buying Power with more than half of DTE remaining, consider taking profits early.",
   live_rr: "Reward-to-Risk ratio recalculated from the current live price. JDB requires at least 5.0x at entry.",
   breadth: "Percentage of watchlist stocks currently trading above their Weekly 20-EMA trend line.",
+  haa: "Hybrid Asset Allocation (Dr. Wouter Keller): monthly tactical rotation using EU UCITS ETFs as base collateral under your active options sleeves.",
+  tip_canary: "TIP Canary (13612U momentum): when TIP > 0%, HAA stays Offensive in Top-4 ETFs; when TIP <= 0%, HAA rotates 100% into Safe Harbor (IEF or BIL/XEON).",
+  jade_lizard: "4-leg defined-risk credit structure (Short Put Spread + Narrow Short Call Spread) that harvests theta with zero upside risk when credit covers the call spread width.",
+  upside_risk: "Zero Upside Risk rule: Total Net Credit >= Call Spread Width. Even if the market rockets higher, the trade still finishes at a small profit.",
+  vix_curl: "High-volatility crisis handover: stays flat in calm markets (VIX < 25) and enters XSP Put Spread (B1) or 1x MES (B2) when ^VIX curls down >= 5% off its 5-day panic peak.",
 };
 
 export const esc = (v) => String(v ?? "")
@@ -146,11 +151,13 @@ export const humanState = (st, s = null) => {
 
 export const humanInstrument = (inst) => ({
   option_spread: "EU Option Spread",
+  option_4leg: "Jade Lizard 4-Leg",
+  option_5leg: "TimeFlies 5-Leg",
   cme_micro_future: "CME Micro",
   cme_emini_future: "CME E-Mini",
-  option_5leg: "TimeFlies 5-Leg",
   linear_shares: "Linear Shares",
   jdb_original: "JDB Cake+Cherry",
+  etf_ucits: "EU UCITS ETF (HAA)",
 }[inst] || inst);
 
 export const formatTicketHtml = (raw) => {

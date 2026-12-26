@@ -12,7 +12,7 @@
  *        - VIX Panic Curl: 30-Day ^VIX Chart SVG (25.0 Panic line + 5d Peak + -5% Curl line) + B1/B2 tickets
  */
 
-import { esc, fmtUsd } from "./formatters.js";
+import { esc, fmtUsd, tip } from "./formatters.js";
 
 function fmtPln(v) {
   const n = Number(v || 0);
@@ -264,9 +264,9 @@ function renderHaaDetailHtml(card, settings) {
     <div class="sb-detail-head">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h3>HAA Collateral &middot; ${esc(d.preset_label || d.preset || "Balanced")}</h3>
+          <h3>HAA Collateral ${tip("haa")} &middot; ${esc(d.preset_label || d.preset || "Balanced")}</h3>
           <span class="badge ${d.is_defensive ? "b-approach" : "b-entry"}">${esc(d.regime || "—")}</span>
-          ${canaryChips}
+          ${canaryChips} ${tip("tip_canary")}
         </div>
         <div class="muted" style="margin-top:3px;">
           As of ${esc(d.as_of || "—")} &middot; ${esc(d.rebalance_label || "")} &middot;
@@ -360,13 +360,14 @@ function renderJadeLizardDetailHtml(card, settings) {
     <div class="sb-detail-head">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h3>Jade Lizard &middot; ${esc(d.symbol)} (${esc(d.preset_label || d.preset)})</h3>
+          <h3>Jade Lizard ${tip("jade_lizard")} &middot; ${esc(d.symbol)} (${esc(d.preset_label || d.preset)})</h3>
           <span class="badge ${isEnter ? "b-entry" : "b-approach"}">${esc(isEnter ? "ENTER" : d.verdict)}</span>
         </div>
         <div class="muted" style="margin-top:3px;">${esc((d.reasons || [])[0] || "")}</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         ${presetBtns}
+        <button type="button" class="${isEnter ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="jade_lizard">Log Trade</button>
         <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
       </div>
     </div>
@@ -375,8 +376,8 @@ function renderJadeLizardDetailHtml(card, settings) {
 
     <div class="sb-metrics-row">
       <div class="sb-metric"><span class="k">Spot / SMA200</span><span class="v mono">${esc(reg.spot)} / ${esc(reg.sma200 ?? "—")}</span></div>
-      <div class="sb-metric"><span class="k">ATM IV / VRP</span><span class="v mono">${esc(reg.atm_iv_pct)}% (${Number(reg.vrp_pts) >= 0 ? "+" : ""}${esc(reg.vrp_pts)} pts)</span></div>
-      <div class="sb-metric"><span class="k">Zero Upside Risk</span><span class="v mono" style="color:${tk.no_upside_risk ? "var(--green)" : "var(--red)"};">${tk.no_upside_risk ? "PASS ✓" : "FAIL ✗"}</span></div>
+      <div class="sb-metric"><span class="k">ATM IV / VRP ${tip("vrp")}</span><span class="v mono">${esc(reg.atm_iv_pct)}% (${Number(reg.vrp_pts) >= 0 ? "+" : ""}${esc(reg.vrp_pts)} pts)</span></div>
+      <div class="sb-metric"><span class="k">Zero Upside Risk ${tip("upside_risk")}</span><span class="v mono" style="color:${tk.no_upside_risk ? "var(--green)" : "var(--red)"};">${tk.no_upside_risk ? "PASS ✓" : "FAIL ✗"}</span></div>
       <div class="sb-metric"><span class="k">Credit / BPR</span><span class="v mono">${esc(fmtUsd(tk.total_credit_usd))} / ${esc(fmtUsd(tk.total_bpr_usd))}</span></div>
       <div class="sb-metric"><span class="k">TP 50% / Fee Drag</span><span class="v mono">${esc(fmtUsd(tk.total_tp_usd))} (${esc(tk.fee_drag_pct)}%)</span></div>
     </div>
@@ -403,7 +404,7 @@ function renderVixCurlDetailHtml(card) {
     <div class="sb-detail-head">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <h3>VIX Panic Curl &middot; High-Vol Crisis Handover</h3>
+          <h3>VIX Panic Curl ${tip("vix_curl")} &middot; High-Vol Crisis Handover</h3>
           <span class="badge ${toneBadgeClass(card.tone)}">${esc(card.badge)}</span>
         </div>
         <div class="muted" style="margin-top:3px;">
@@ -411,7 +412,11 @@ function renderVixCurlDetailHtml(card) {
           ^VIX <b>${esc(d.vix_close)}</b> (5d Peak <b>${esc(d.vix_5d_peak)}</b>, Curl <b>-${esc(d.vix_curl_drop_pct)}%</b>, Threshold &gt;= ${esc(d.vix_threshold)})
         </div>
       </div>
-      <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="${String(b1.status || "").startsWith("ENTER") ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="vix_curl_b1">Log B1 (XSP)</button>
+        <button type="button" class="${String(b2.status || "").startsWith("ENTER") ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="vix_curl_b2">Log B2 (MES)</button>
+        <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
+      </div>
     </div>
 
     ${renderVixCurlSvg(d)}
@@ -493,14 +498,17 @@ export function renderStrategyBoardView({
     const isSelected = (c.detail_kind === "filter" && activeSleeveFilter === c.id)
       || (c.detail_kind !== "filter" && selectedDetailId === c.id);
     const armedCnt = Number((c.details && c.details.armed) || 0);
+    const tfSigKey = c.id === "timeflies" && c.details && c.details.signal_key ? String(c.details.signal_key) : "";
     const canJumpExplore = c.detail_kind === "filter" && !c.action_needed && armedCnt > 0;
-    const hintHtml = canJumpExplore
-      ? `<button type="button" class="sc-jump-link" data-action="jump-explore-sleeve" data-sleeve="${esc(c.id)}">Explore ${esc(armedCnt)} armed &rarr;</button>`
-      : `<span class="sc-hint">${esc(
-          c.detail_kind === "filter"
-            ? (activeSleeveFilter === c.id ? "Filtered (click to show all)" : "Click to filter queue")
-            : (selectedDetailId === c.id ? "Hide chart & details" : "Click for chart & ticket")
-        )}</span>`;
+    const hintHtml = tfSigKey
+      ? `<button type="button" class="sc-jump-link" data-action="open-viz-card" data-key="${encodeURIComponent(tfSigKey)}">Payoff Tent &rarr;</button>`
+      : (canJumpExplore
+        ? `<button type="button" class="sc-jump-link" data-action="jump-explore-sleeve" data-sleeve="${esc(c.id)}">Explore ${esc(armedCnt)} armed &rarr;</button>`
+        : `<span class="sc-hint">${esc(
+            c.detail_kind === "filter"
+              ? (activeSleeveFilter === c.id ? "Filtered (click to show all)" : "Click to filter queue")
+              : (selectedDetailId === c.id ? "Hide chart & details" : "Click for chart & ticket")
+          )}</span>`);
     return `
       <div class="strategy-card tone-${esc(c.tone || "muted")} ${isSelected ? "selected" : ""} ${c.action_needed ? "action-hot" : ""}"
            role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}"

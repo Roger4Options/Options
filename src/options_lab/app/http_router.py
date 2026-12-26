@@ -185,6 +185,11 @@ def _post_positions_close(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
+def _post_positions_add(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    res = ctrl.log_manual_position(body)
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
 def _post_discovery_inspect(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     sym = str(body.get("symbol", "")).strip()
     res = ctrl.discovery_inspect_symbol(sym, refresh_cache=bool(body.get("refresh_cache", False)))
@@ -248,6 +253,7 @@ _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]]
     "/api/tools/spread-check": _post_spread_check,
     "/api/signals/fill": _post_signals_fill,
     "/api/signals/dismiss": _post_signals_dismiss,
+    "/api/positions/add": _post_positions_add,
     "/api/positions/close": _post_positions_close,
     "/api/discovery/inspect": _post_discovery_inspect,
     "/api/discovery/scan": _post_discovery_scan,

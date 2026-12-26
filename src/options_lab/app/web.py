@@ -101,12 +101,14 @@ def _finite_float(val: Any, name: str, min_val: float | None = None, max_val: fl
 
 _VALID_POSITION_INSTRUMENTS = frozenset({
     "option_spread",
+    "option_4leg",
     "option_5leg",
     "cme_micro_future",
     "cme_emini_future",
     "jdb_original",
     "linear_shares",
     "linear_short",
+    "etf_ucits",
 })
 
 
@@ -227,6 +229,17 @@ class SignalAppController:
             "description": f"Custom UI ({strategy_mode}{' + MR' if enable_mr and strategy_mode != 'mean_reversion_only' else ''}): ${account:,.0f}",
         }
         with self._op_lock:
+            sb_raw = body.get("strategy_board_settings")
+            if isinstance(sb_raw, Mapping):
+                raw_prev = self.db.get_meta("strategy_board_settings_json") or "{}"
+                try:
+                    prev = json.loads(raw_prev)
+                    if not isinstance(prev, dict):
+                        prev = {}
+                except (ValueError, TypeError):
+                    prev = {}
+                norm_sb = normalize_board_settings({**prev, **dict(sb_raw)}, fallback_account_usd=account)
+                self.db.set_meta("strategy_board_settings_json", json.dumps(norm_sb, allow_nan=False))
             self.profile_override = override
             self.db.set_meta("profile_override_json", json.dumps(override))
             return self.sync_now(profile_name=str(override["name"]), refresh_cache=refresh)
@@ -511,6 +524,58 @@ class SignalAppController:
                 f"Closed on {closed.exit_date} with realized net PnL ${pnl_val:+,.2f}.",
             )
             return {"position_id": pos_id, "realized_pnl_usd": closed.realized_pnl_usd}
+
+    def log_manual_position(self, body: Mapping[str, Any]) -> MarkFilledResultDict:
+        """Log a filled position directly from Jade Lizard, VIX Curl, or HAA drawers into Portfolio."""
+        with self._op_lock:
+            sym = validate_symbol(str(body.get("symbol", "")))
+            raw_slv = str(body.get("sleeve", "timeflies")).strip().lower()
+            pos_sleeve: SleeveName = (
+                "timeflies" if raw_slv == "timeflies" else ("mean_reversion" if raw_slv in ("mr", "mean_reversion") else "jdb")
+            )
+            inst = str(body.get("instrument", "option_4leg")).strip().lower()
+            if inst not in _VALID_POSITION_INSTRUMENTS:
+                raise ValueError(f"Unsupported instrument '{inst}'. Allowed: {sorted(_VALID_POSITION_INSTRUMENTS)}")
+            raw_dir = str(body.get("direction", "neutral")).strip().lower()
+            pos_dir: Direction = (
+                "short" if raw_dir == "short" else ("long" if raw_dir == "long" else "neutral")
+            )
+            qty = int(body.get("qty", 1))
+            if qty < 1 or qty > 100_000:
+                raise ValueError("qty must be between 1 and 100000")
+            bp = _finite_float(body.get("buying_power_usd", 0.0), "buying_power_usd", min_val=0.0)
+            risk = _finite_float(body.get("risk_usd", 0.0), "risk_usd", min_val=0.0)
+            raw_entry = body.get("entry_price")
+            entry_px = _finite_float(raw_entry, "entry_price", min_val=0.0) if (raw_entry is not None and raw_entry != "") else None
+            raw_stop = body.get("stop_price")
+            stop_px = _finite_float(raw_stop, "stop_price", min_val=0.0) if (raw_stop is not None and raw_stop != "" and float(raw_stop) > 0) else None
+            exit_by = str(body.get("exit_by_date") or "").strip()[:10] or None
+            category = str(body.get("category", "Strategy_Board")).strip()[:48] or "Strategy_Board"
+            notes = str(body.get("notes", "")).strip()[:240]
+            pos = add_position(
+                self.positions_path,
+                sleeve=pos_sleeve,
+                symbol=sym,
+                category=category,
+                instrument=inst,
+                direction=pos_dir,
+                qty=qty,
+                buying_power_usd=bp,
+                risk_usd=risk,
+                notes=notes,
+                entry_price=entry_px,
+                stop_price=stop_px,
+                exit_by_date=exit_by,
+            )
+            self.db.add_alert(
+                "INFO",
+                f"POS:{pos.id}",
+                sym,
+                "FILLED",
+                f"FILLED: {sym} ({category}) logged as {pos.id}",
+                f"Recorded {qty}x {inst} (BP=${bp:,.0f}, Risk=${risk:,.0f}) in {self.positions_path.name}",
+            )
+            return {"position_id": pos.id, "signal_key": f"MANUAL:{pos.id}", "status": "FILLED"}
 
     def send_digest(self, digest_type: str = "auto", force: bool = True) -> dict[str, Any]:
         with self._op_lock:

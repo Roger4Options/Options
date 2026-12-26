@@ -148,6 +148,7 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             (t / "config" / "watchlists").mkdir(parents=True)
+            (t / "config" / "watchlists" / "jdb_50.json").write_text('{"tickers": ["SPY"]}', encoding="utf-8")
             (t / "config" / "profiles.json").write_text(
                 (ROOT / "config" / "profiles.json").read_text(encoding="utf-8"), encoding="utf-8"
             )
@@ -185,6 +186,50 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
                 jl_card = next(c for c in sb["cards"] if c["id"] == "jade_lizard")
                 self.assertEqual(jl_card["details"]["preset"], "mid_28dte")
                 self.assertEqual(jl_card["details"]["comparison"]["preset"], "fast_21dte")
+
+                # Log a Jade Lizard 4-leg fill directly via POST /api/positions/add
+                conn.request(
+                    "POST",
+                    "/api/positions/add",
+                    body=json.dumps(
+                        {
+                            "symbol": "XSP",
+                            "sleeve": "timeflies",
+                            "category": "Jade_Lizard",
+                            "instrument": "option_4leg",
+                            "direction": "neutral",
+                            "qty": 1,
+                            "buying_power_usd": 1200.0,
+                            "risk_usd": 500.0,
+                            "entry_price": 600.0,
+                            "notes": "Jade Lizard fast_21dte",
+                        }
+                    ),
+                    headers=hdrs,
+                )
+                resp_add = conn.getresponse()
+                add_data = json.loads(resp_add.read().decode("utf-8"))
+                self.assertEqual(resp_add.status, 200)
+                self.assertTrue(add_data["ok"])
+                self.assertEqual(add_data["state"]["positions_summary"]["open_count"], 1)
+
+                # Unified custom-sync persists HAA & Jade Lizard board settings atomically
+                with mock.patch.object(ctrl, "sync_now", return_value={"profile": "custom_jdb_only_20k_both"}):
+                    ctrl.sync_custom(
+                        {
+                            "strategy": "jdb",
+                            "account": 25_000.0,
+                            "strategy_board_settings": {
+                                "haa_preset": "growth",
+                                "haa_ike_pln": 180_000.0,
+                                "jl_preset": "standard",
+                            },
+                        }
+                    )
+                saved_sb = json.loads(ctrl.db.get_meta("strategy_board_settings_json") or "{}")
+                self.assertEqual(saved_sb["haa_preset"], "growth")
+                self.assertEqual(saved_sb["haa_ike_pln"], 180_000.0)
+                self.assertEqual(saved_sb["jl_preset"], "standard")
                 conn.close()
             finally:
                 srv.shutdown()

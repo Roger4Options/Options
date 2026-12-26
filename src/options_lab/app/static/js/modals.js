@@ -4,6 +4,7 @@ import { fmtUsd, humanSetup, safeDecode } from "./formatters.js";
 
 export function createModalsModule({ api, showToast, openDialog, closeDialog, getState, renderAll, onMutation }) {
   let fillSignalKey = null;
+  let manualFillMeta = null;
   let closePosIdPending = null;
 
   function openBellDrawer() {
@@ -45,6 +46,7 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     const sig = ((appState && appState.signals) || []).find(s => s.signal_key === key);
     if (!sig) return;
     fillSignalKey = key;
+    manualFillMeta = null;
     const pl = sig.payload || {};
     const execSummary = String(sig.execution_summary || "");
     document.getElementById("fillTitle").textContent = `Log Filled Trade: ${sig.symbol} (${humanSetup(sig.setup_type)})`;
@@ -70,6 +72,37 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     document.getElementById("fEntry").value = sig.last_price ?? sig.trigger_price ?? 0;
     document.getElementById("fStop").value = sig.stop_price ?? 0;
     document.getElementById("fNotes").value = execSummary.slice(0, 180);
+    syncFillComboVisibility();
+    recalcComboBp();
+    openDialog(document.getElementById("fillModal"));
+  }
+
+  function openManualFillModal(spec) {
+    if (!spec || !spec.symbol) return;
+    fillSignalKey = null;
+    manualFillMeta = {
+      symbol: spec.symbol,
+      sleeve: spec.sleeve || "timeflies",
+      category: spec.category || "Strategy_Board",
+      direction: spec.direction || "neutral",
+      exit_by_date: spec.exit_by_date || "",
+    };
+    document.getElementById("fillTitle").textContent = `Log Filled Trade: ${spec.symbol} (${spec.label || spec.category || "Strategy"})`;
+    document.getElementById("fillTicketPreview").textContent = spec.notes || "";
+    const instSel = document.getElementById("fInstrument");
+    if (spec.instrument && [...instSel.options].some(o => o.value === spec.instrument)) {
+      instSel.value = spec.instrument;
+    } else {
+      instSel.value = "option_4leg";
+    }
+    document.getElementById("fQty").value = Math.max(1, Math.round(Number(spec.qty) || 1));
+    document.getElementById("fBp").value = Math.round(Number(spec.buying_power_usd) || 0);
+    document.getElementById("fRisk").value = Math.round(Number(spec.risk_usd) || 0);
+    document.getElementById("fComboABp").value = "";
+    document.getElementById("fComboBBp").value = "";
+    document.getElementById("fEntry").value = spec.entry_price ?? 0;
+    document.getElementById("fStop").value = spec.stop_price ?? 0;
+    document.getElementById("fNotes").value = String(spec.notes || "").slice(0, 220);
     syncFillComboVisibility();
     recalcComboBp();
     openDialog(document.getElementById("fillModal"));
@@ -115,6 +148,19 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       const targetWl = String(appState.active_watchlist);
       if ([...wlSel.options].some(o => o.value === targetWl)) wlSel.value = targetWl;
     }
+    const sbCfg = (appState && appState.strategy_board && appState.strategy_board.settings) || {};
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && val != null) el.value = String(val);
+    };
+    setVal("cHaaPreset", sbCfg.haa_preset || "balanced");
+    setVal("cJlPreset", sbCfg.jl_preset || "fast_21dte");
+    setVal("cJlSymbol", sbCfg.jl_symbol || "XSP");
+    setVal("cHaaIbkrUsd", sbCfg.haa_ibkr_usd ?? cap.total_account_usd ?? 20000);
+    setVal("cHaaIbkrDep", sbCfg.haa_ibkr_deposit_usd ?? 1000);
+    setVal("cHaaIkePln", sbCfg.haa_ike_pln ?? 100000);
+    setVal("cHaaIkeDep", sbCfg.haa_ike_deposit_pln ?? 0);
+    setVal("cUsdPlnRate", sbCfg.usd_pln_rate ?? 4.0);
     updateCustomVisibility();
     openDialog(document.getElementById("settingsModal"));
   }
@@ -163,19 +209,36 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
         if (onMutation) onMutation();
         const comboA = parseFloat(document.getElementById("fComboABp").value) || 0;
         const comboB = parseFloat(document.getElementById("fComboBBp").value) || 0;
-        const res = await api("/api/signals/fill", "POST", {
-          signal_key: fillSignalKey,
-          instrument: document.getElementById("fInstrument").value,
-          qty: qtyVal,
-          buying_power_usd: bpVal,
-          combo_a_bp_usd: comboA > 0 ? comboA : undefined,
-          combo_b_bp_usd: comboB > 0 ? comboB : undefined,
-          risk_usd: riskVal,
-          entry_price: Number.isFinite(entryVal) ? entryVal : 0,
-          stop_price: Number.isFinite(stopVal) ? stopVal : 0,
-          notes: document.getElementById("fNotes").value,
-        });
+        let res;
+        if (fillSignalKey) {
+          res = await api("/api/signals/fill", "POST", {
+            signal_key: fillSignalKey,
+            instrument: document.getElementById("fInstrument").value,
+            qty: qtyVal,
+            buying_power_usd: bpVal,
+            combo_a_bp_usd: comboA > 0 ? comboA : undefined,
+            combo_b_bp_usd: comboB > 0 ? comboB : undefined,
+            risk_usd: riskVal,
+            entry_price: Number.isFinite(entryVal) ? entryVal : 0,
+            stop_price: Number.isFinite(stopVal) ? stopVal : 0,
+            notes: document.getElementById("fNotes").value,
+          });
+        } else if (manualFillMeta) {
+          res = await api("/api/positions/add", "POST", {
+            ...manualFillMeta,
+            instrument: document.getElementById("fInstrument").value,
+            qty: qtyVal,
+            buying_power_usd: bpVal,
+            risk_usd: riskVal,
+            entry_price: Number.isFinite(entryVal) ? entryVal : 0,
+            stop_price: Number.isFinite(stopVal) ? stopVal : 0,
+            notes: document.getElementById("fNotes").value,
+          });
+        } else {
+          throw new Error("No active signal or manual trade selected.");
+        }
         if (onMutation) onMutation();
+        manualFillMeta = null;
         closeDialog(document.getElementById("fillModal"));
         renderAll(res.state, true);
         showToast("Trade logged in Portfolio.", "success");
@@ -240,6 +303,15 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       try {
         if (onMutation) onMutation();
         const stVal = document.getElementById("cStrategy").value;
+        const numOr = (id, fb) => {
+          const el = document.getElementById(id);
+          const v = el ? parseFloat(el.value) : NaN;
+          return Number.isFinite(v) && v >= 0 ? v : fb;
+        };
+        const strOr = (id, fb) => {
+          const el = document.getElementById(id);
+          return el && el.value ? el.value : fb;
+        };
         const res = await api("/api/custom-sync", "POST", {
           strategy: stVal,
           enable_mean_reversion: stVal === "mean_reversion" ? true : document.getElementById("cEnableMr").checked,
@@ -250,16 +322,26 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
           jdb_instrument: document.getElementById("cJdbInst").value,
           watchlist: document.getElementById("cWatchlist").value,
           refresh_cache: document.getElementById("chkRefresh").checked,
+          strategy_board_settings: {
+            haa_preset: strOr("cHaaPreset", "balanced"),
+            haa_ibkr_usd: numOr("cHaaIbkrUsd", acctVal),
+            haa_ibkr_deposit_usd: numOr("cHaaIbkrDep", 1000),
+            haa_ike_pln: numOr("cHaaIkePln", 100000),
+            haa_ike_deposit_pln: numOr("cHaaIkeDep", 0),
+            usd_pln_rate: numOr("cUsdPlnRate", 4.0),
+            jl_preset: strOr("cJlPreset", "fast_21dte"),
+            jl_symbol: strOr("cJlSymbol", "XSP"),
+          },
         }, { timeoutMs: 120000 });
         if (onMutation) onMutation();
         closeSettingsModal();
         renderAll(res.state, true);
-        showToast("Custom strategy & watchlist synced.", "success");
+        showToast("All 6 strategies & watchlist synced.", "success");
       } catch (err) {
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Apply Custom Setup & Sync";
+        btn.textContent = "Apply All 6 & Sync";
       }
     };
 
@@ -292,6 +374,7 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     closeBellDrawer,
     closeAllModals,
     openFillModal,
+    openManualFillModal,
     closePos,
     openSettingsModal,
     closeSettingsModal,

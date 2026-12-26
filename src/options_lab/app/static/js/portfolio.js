@@ -9,10 +9,10 @@ import {
 } from "./formatters.js";
 import { renderJournalCurve } from "./charts.js";
 
-export function renderTimefliesStatusCard({ cap, macro, sigs, queue, upMac }) {
+export function renderTimefliesStatusCard({ cap, macro, sigs, queue, upMac, strategyBoardActive = false }) {
   const tfHost = document.getElementById("tfStatusHost");
   if (!tfHost) return;
-  if (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only") {
+  if (strategyBoardActive || cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only") {
     tfHost.innerHTML = "";
     return;
   }

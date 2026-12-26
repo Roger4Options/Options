@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { esc, fmtUsd, safeDecode, tip } from "../../src/options_lab/app/static/js/formatters.js";
+import { esc, fmtUsd, humanInstrument, safeDecode, tip } from "../../src/options_lab/app/static/js/formatters.js";
 import { api } from "../../src/options_lab/app/static/js/api.js";
 import { renderCardMiniViz, renderJournalCurve, renderTimefliesChart } from "../../src/options_lab/app/static/js/charts.js";
 import {
@@ -22,6 +22,10 @@ test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd han
   assert.equal(fmtUsd(null), "$0");
   const t = tip("vrp", 'down" onclick="alert(1)');
   assert.ok(!t.includes('onclick="alert'));
+  assert.equal(humanInstrument("option_4leg"), "Jade Lizard 4-Leg");
+  assert.equal(humanInstrument("etf_ucits"), "EU UCITS ETF (HAA)");
+  assert.ok(tip("haa").includes("Hybrid Asset Allocation"));
+  assert.ok(tip("upside_risk").includes("Zero Upside Risk"));
 });
 
 test("api() surfaces ok:false and non-JSON errors cleanly", async () => {
