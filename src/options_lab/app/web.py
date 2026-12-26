@@ -55,6 +55,10 @@ from options_lab.app.signal_engine import (
     poll_live_and_evaluate,
     sync_armed_setups,
 )
+from options_lab.app.strategy_board import (
+    build_strategy_board,
+    normalize_board_settings,
+)
 from options_lab.app.visualizer import (
     build_position_chart_payload,
     build_signal_chart_payload,
@@ -76,6 +80,7 @@ from options_lab.core.types import (
     MarkFilledResultDict,
     PublicSocialConfigDict,
     SleeveName,
+    StrategyBoardDict,
     YahooSearchResultDict,
 )
 from options_lab.portfolio.positions import add_position, close_position, load_positions
@@ -510,6 +515,40 @@ class SignalAppController:
     def send_digest(self, digest_type: str = "auto", force: bool = True) -> dict[str, Any]:
         with self._op_lock:
             return send_weekly_digest(self, digest_type=digest_type, force=force)
+
+    def update_strategy_board_settings(self, body: Mapping[str, Any]) -> StrategyBoardDict:
+        """Persist HAA (USD+PLN) & Jade Lizard preset settings and refresh all 6 strategy cards immediately."""
+        with self._op_lock:
+            raw_prev = self.db.get_meta("strategy_board_settings_json") or "{}"
+            try:
+                prev = json.loads(raw_prev)
+                if not isinstance(prev, dict):
+                    prev = {}
+            except (ValueError, TypeError):
+                prev = {}
+            merged = {**prev, **dict(body)}
+            acct = self._active_account_usd()
+            norm = normalize_board_settings(merged, fallback_account_usd=acct)
+            self.db.set_meta("strategy_board_settings_json", json.dumps(norm, allow_nan=False))
+
+            macro_raw = self.db.get_meta("macro_summary_json") or "{}"
+            try:
+                macro = json.loads(macro_raw)
+                if not isinstance(macro, dict):
+                    macro = {}
+            except (ValueError, TypeError):
+                macro = {}
+
+            board = build_strategy_board(
+                self.db.list_signals(self.active_profile),
+                macro,
+                self.cache_dir,
+                acct,
+                norm,
+                refresh_cache=bool(body.get("refresh_cache", False)),
+            )
+            self.db.set_meta("strategy_board_json", json.dumps(board, allow_nan=False))
+            return board
 
     def start_background_watcher(self) -> None:
         if self._thread and self._thread.is_alive():

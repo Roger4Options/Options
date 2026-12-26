@@ -12,6 +12,7 @@ NOTE: Strictly standalone CLI strategy (not wired into the live Web Desk).
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import datetime as dt
 import json
@@ -81,11 +82,22 @@ def load_haa_universe_bars(
     cache_dir: Path,
     refresh_cache: bool = False,
 ) -> dict[str, list[Bar]]:
-    """Load Total-Return daily Yahoo Finance history for all required HAA/BAA symbols."""
-    return {
-        sym: load_or_fetch_yahoo_bars(sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache)
-        for sym in symbols
-    }
+    """Load Total-Return daily Yahoo Finance history for all required HAA/BAA symbols in parallel."""
+    if len(symbols) <= 1:
+        return {
+            sym: load_or_fetch_yahoo_bars(sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache)
+            for sym in symbols
+        }
+    out: dict[str, list[Bar]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(symbols))) as pool:
+        futs = {
+            pool.submit(load_or_fetch_yahoo_bars, sym, years=years, cache_dir=cache_dir, refresh_cache=refresh_cache): sym
+            for sym in symbols
+        }
+        for fut in concurrent.futures.as_completed(futs):
+            sym = futs[fut]
+            out[sym] = fut.result()
+    return {sym: out[sym] for sym in symbols}
 
 
 def run_haa_advisor(

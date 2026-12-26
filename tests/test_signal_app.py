@@ -714,6 +714,7 @@ class TestSignalApp(unittest.TestCase):
                 patch("options_lab.app.sync.fetch_watchlist_bars", return_value=({}, {})),
                 patch("options_lab.app.sync.run_advisor", return_value=fake_jdb),
                 patch("options_lab.app.sync.get_cached_earnings_date", return_value=None),
+                patch("options_lab.app.sync.build_strategy_board", return_value={"cards": []}),
             ):
                 sync_armed_setups(
                     db,

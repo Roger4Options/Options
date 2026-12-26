@@ -34,10 +34,14 @@ import {
   renderTimefliesStatusCard,
 } from "./js/portfolio.js";
 import { createModalsModule } from "./js/modals.js";
+import { renderStrategyBoardView } from "./js/strategy_board.js";
 
 let appState = null;
 let lastStateSig = "";
 let activeFilter = "ALL";
+let selectedStrategyDetail = null;
+let activeTodaySleeve = null;
+let boardSaveBusy = false;
 let radarQuery = "";
 let lastSeenAlertId = 0;
 let vizSignalKey = null;
@@ -318,7 +322,12 @@ function renderAll(state, force = false) {
   );
   const armedCount = sigs.filter(s => s.state === "ARMED").length;
   const activeRadarCount = sigs.filter(s => !["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)).length;
-  const queue = [...entries, ...approaching, ...activeTimeflies];
+  const fullQueue = [...entries, ...approaching, ...activeTimeflies];
+  const queue = activeTodaySleeve ? fullQueue.filter(s => s.sleeve === activeTodaySleeve) : fullQueue;
+  const board = state.strategy_board || null;
+  const boardActionExtra = board
+    ? (board.cards || []).filter(c => c.detail_kind !== "filter" && c.action_needed).length
+    : 0;
   const openPos = pos.open_positions || [];
   const unackAlerts = alerts.filter(a => !a.acknowledged).length;
 
@@ -344,8 +353,9 @@ function renderAll(state, force = false) {
   // Update 3-Tab & Bell Badges
   const bToday = document.getElementById("tabBadgeToday");
   if (bToday) {
-    bToday.textContent = queue.length;
-    bToday.className = "tab-pill" + (entries.length ? " hot-green" : (approaching.length ? " hot-amber" : ""));
+    const todayBadgeCount = fullQueue.length + boardActionExtra;
+    bToday.textContent = todayBadgeCount;
+    bToday.className = "tab-pill" + ((entries.length || boardActionExtra) ? " hot-green" : (approaching.length ? " hot-amber" : ""));
   }
   const bPort = document.getElementById("tabBadgePortfolio");
   if (bPort) bPort.textContent = openPos.length;
@@ -366,7 +376,19 @@ function renderAll(state, force = false) {
     ackBtn.className = unackAlerts > 0 ? "primary sm" : "ghost sm";
   }
 
-  renderTimefliesStatusCard({ cap, macro, sigs, queue, upMac: state.upcoming_macro_events || [] });
+  renderStrategyBoardView({
+    board,
+    selectedDetailId: selectedStrategyDetail,
+    activeSleeveFilter: activeTodaySleeve,
+    jdbFeed: state.jdb_feed || null,
+  });
+  const filterHost = document.getElementById("todayFilterPillHost");
+  if (filterHost) {
+    filterHost.innerHTML = activeTodaySleeve
+      ? `<button type="button" class="ghost sm" style="margin-left:6px;" data-action="clear-today-filter">Filtered: ${esc(activeTodaySleeve.toUpperCase())} &times;</button>`
+      : "";
+  }
+  renderTimefliesStatusCard({ cap, macro, sigs, queue: fullQueue, upMac: state.upcoming_macro_events || [] });
   document.getElementById("actionCount").textContent = queue.length;
   document.getElementById("armedSummaryHint").textContent = `Monitoring ${armedCount} armed setups across watchlist`;
   renderActionDesk(queue, armedCount, false);
@@ -667,8 +689,96 @@ function dispatchDataAction(el, e) {
       }
       break;
     case "delete-jdb-post": if (el.dataset.id) deleteJdbPostItem(safeDecode(el.dataset.id)); break;
+    case "select-strategy-card": {
+      const cid = el.dataset.id || "";
+      const cards = (appState && appState.strategy_board && appState.strategy_board.cards) || [];
+      const card = cards.find(c => c.id === cid);
+      if (!card) break;
+      if (card.detail_kind === "filter") {
+        const hasTodayItem = (appState && appState.signals || []).some(
+          s => s.sleeve === cid && (s.state === "ENTRY_SIGNAL" || s.state === "APPROACHING" || cid === "timeflies")
+        );
+        if (!hasTodayItem && Number((card.details && card.details.armed) || 0) > 0) {
+          jumpToExploreSleeve(cid);
+          break;
+        }
+        activeTodaySleeve = activeTodaySleeve === cid ? null : cid;
+      } else {
+        selectedStrategyDetail = selectedStrategyDetail === cid ? null : cid;
+      }
+      if (appState) renderAll(appState, true);
+      break;
+    }
+    case "jump-explore-sleeve": {
+      e.stopPropagation();
+      jumpToExploreSleeve(el.dataset.sleeve || "jdb");
+      break;
+    }
+    case "close-strategy-detail":
+      selectedStrategyDetail = null;
+      if (appState) renderAll(appState, true);
+      break;
+    case "clear-today-filter":
+      activeTodaySleeve = null;
+      if (appState) renderAll(appState, true);
+      break;
+    case "set-jl-preset": {
+      const preset = el.dataset.preset || "fast_21dte";
+      saveStrategyBoardSettings({ jl_preset: preset });
+      break;
+    }
+    case "save-haa-settings": {
+      const presetEl = document.getElementById("sbHaaPreset");
+      const ibkrEl = document.getElementById("sbHaaIbkrUsd");
+      const ibkrDepEl = document.getElementById("sbHaaIbkrDep");
+      const ikeEl = document.getElementById("sbHaaIkePln");
+      const ikeDepEl = document.getElementById("sbHaaIkeDep");
+      const fxEl = document.getElementById("sbUsdPlnRate");
+      saveStrategyBoardSettings({
+        haa_preset: presetEl ? presetEl.value : "balanced",
+        haa_ibkr_usd: ibkrEl ? Number(ibkrEl.value) : 20000,
+        haa_ibkr_deposit_usd: ibkrDepEl ? Number(ibkrDepEl.value) : 1000,
+        haa_ike_pln: ikeEl ? Number(ikeEl.value) : 100000,
+        haa_ike_deposit_pln: ikeDepEl ? Number(ikeDepEl.value) : 0,
+        usd_pln_rate: fxEl ? Number(fxEl.value) : 4.0,
+      });
+      break;
+    }
+    case "sync-all-strategies": {
+      const syncBtn = document.getElementById("btnSync");
+      if (syncBtn) syncBtn.click();
+      break;
+    }
     default: break;
   }
+}
+
+async function saveStrategyBoardSettings(payload) {
+  if (boardSaveBusy) return;
+  boardSaveBusy = true;
+  try {
+    invalidateRefresh();
+    const res = await api("/api/strategy-board/settings", "POST", payload);
+    invalidateRefresh();
+    renderAll(res.state, true);
+    showToast("Strategy board updated across all 6 strategies.", "success");
+  } catch (err) {
+    showToast(err.message || "Could not update strategy settings.", "error");
+  } finally {
+    boardSaveBusy = false;
+  }
+}
+
+function jumpToExploreSleeve(sleeve) {
+  const mapFilter = sleeve === "timeflies" ? "TIMEFLIES" : (sleeve === "mean_reversion" ? "MR_DAILY" : "ALL");
+  activeFilter = mapFilter;
+  document.querySelectorAll("#filterTabs .tab").forEach(t => {
+    const on = t.dataset.filter === mapFilter;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  switchTab("explore", "radar");
+  renderRadarTable();
 }
 
 document.addEventListener("click", (e) => {

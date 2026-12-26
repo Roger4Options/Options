@@ -1618,6 +1618,218 @@
     .toast-item.toast-warn { border-left-color: var(--amber); color: #fde68a; }
     .toast-item.toast-out { opacity: 0; transform: translateY(6px); }
 
+    /* ── Unified 6-Strategy Playbook & Traffic-Light Verdict Grid ──────── */
+    .playbook-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding: 11px 15px;
+      margin-bottom: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+    }
+    .playbook-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .playbook-kicker {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .playbook-headline {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .playbook-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .playbook-chip {
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--panel-2);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .playbook-chip:hover { border-color: var(--border-strong); color: var(--text); }
+    .playbook-chip.high {
+      background: var(--amber-bg);
+      color: #fde68a;
+      border-color: var(--amber-border);
+    }
+
+    .strategy-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 1040px) {
+      .strategy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .strategy-grid { grid-template-columns: 1fr; }
+    }
+
+    .strategy-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 12px 14px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+    }
+    .strategy-card:hover { background: var(--panel-2); border-color: var(--border-strong); }
+    .strategy-card.tone-green { border-left-color: var(--green); }
+    .strategy-card.tone-amber { border-left-color: var(--amber); }
+    .strategy-card.tone-red { border-left-color: var(--red); }
+    .strategy-card.selected {
+      background: var(--panel-3);
+      border-color: var(--accent-bone);
+    }
+    .strategy-card.action-hot { box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.16); }
+    .sc-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .sc-name { font-size: 13.5px; font-weight: 700; color: var(--text); line-height: 1.25; }
+    .sc-cadence { font-size: 11px; color: var(--muted); margin-top: 1px; }
+    .sc-headline {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      line-height: 1.35;
+    }
+    .sc-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+    }
+    .sc-subline {
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .sc-hint { color: var(--text-secondary); font-weight: 600; flex-shrink: 0; }
+
+    .strategy-detail-panel {
+      background: var(--panel);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      margin-bottom: 18px;
+    }
+    .sb-detail-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .sb-detail-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+    .sb-controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      align-items: end;
+      padding: 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .sb-metrics-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .sb-metric {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .sb-metric .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
+    .sb-metric .v { font-size: 13px; font-weight: 700; color: var(--text); }
+    .sb-cmp-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .sb-vix-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .sb-chart-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px 6px;
+      margin-bottom: 12px;
+    }
+    .sb-chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+    .sc-jump-link {
+      background: none;
+      border: none;
+      padding: 0;
+      color: #93c5fd;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .sc-jump-link:hover { color: #bfdbfe; }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;

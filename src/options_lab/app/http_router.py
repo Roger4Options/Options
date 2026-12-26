@@ -235,10 +235,16 @@ def _post_send_digest(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
+def _post_strategy_board_settings(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    res = ctrl.update_strategy_board_settings(body)
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
 _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]] = {
     "/api/sync": _post_sync,
     "/api/custom-sync": _post_custom_sync,
     "/api/poll": _post_poll,
+    "/api/strategy-board/settings": _post_strategy_board_settings,
     "/api/tools/spread-check": _post_spread_check,
     "/api/signals/fill": _post_signals_fill,
     "/api/signals/dismiss": _post_signals_dismiss,

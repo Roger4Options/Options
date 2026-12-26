@@ -264,6 +264,7 @@ class TestReview2Fixes(unittest.TestCase):
                     mock.patch("options_lab.app.sync.load_symbol_and_vol_series", return_value=(mr_bars, tf_iv_map)),
                     mock.patch("options_lab.app.sync.run_advisor", return_value=fake_jdb_advisor_rep),
                     mock.patch("options_lab.app.sync.run_barbell_advisor", return_value=fake_tf_barbell_rep),
+                    mock.patch("options_lab.app.sync.build_strategy_board", return_value={"cards": []}),
                     mock.patch("options_lab.app.watcher.is_timeflies_entry_window", return_value=True),
                 ):
                     sync_armed_setups(

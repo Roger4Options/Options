@@ -18,6 +18,7 @@ from typing import Any
 from options_lab.app.db import SignalDB
 from options_lab.app.discovery import load_custom_tickers
 from options_lab.app.events import get_cached_earnings_date
+from options_lab.app.strategy_board import build_strategy_board
 from options_lab.core.data import load_or_fetch_yahoo_bars
 from options_lab.core.instruments import select_most_efficient_instrument
 from options_lab.core.profiles import load_profile
@@ -842,6 +843,25 @@ def sync_armed_setups(
         for sig in db.list_signals(prof_name):
             if sig["sleeve"] == "jdb":
                 get_cached_earnings_date(db, sig["symbol"], allow_network=True)
+
+    # Assess all 6 strategies (HAA + JDB + TimeFlies + MR + Jade Lizard + VIX Curl) in one pass
+    raw_bs = db.get_meta("strategy_board_settings_json") or "{}"
+    try:
+        board_settings = json.loads(raw_bs)
+        if not isinstance(board_settings, dict):
+            board_settings = {}
+    except (ValueError, TypeError):
+        board_settings = {}
+    board = build_strategy_board(
+        db.list_signals(prof_name),
+        macro_summary,
+        cache_dir,
+        account,
+        board_settings,
+        refresh_cache=refresh_cache,
+        max_cache_age_hours=max_cache_age_hours,
+    )
+    db.set_meta("strategy_board_json", json.dumps(board, allow_nan=False))
 
     return {
         "profile": prof_name,

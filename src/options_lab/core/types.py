@@ -375,6 +375,7 @@ class DashboardSnapshotDict(TypedDict):
     custom_tickers: NotRequired[list["CustomTickerDict"]]
     jdb_feed: NotRequired["JdbFeedPayloadDict"]
     active_watchlist: NotRequired[str]
+    strategy_board: NotRequired["StrategyBoardDict"]
 
 
 # ---------------------------------------------------------------------------
@@ -901,3 +902,50 @@ class JadeLizardSummaryDict(TypedDict, total=False):
     upside_risk_free_pct: float
     exit_breakdown: dict[str, int]
     skipped: dict[str, int]
+
+
+# ---------------------------------------------------------------------------
+# Unified 6-Strategy Assessment Board Schemas
+# ---------------------------------------------------------------------------
+
+
+class StrategyBoardSettingsDict(TypedDict):
+    haa_preset: str
+    haa_ibkr_usd: float
+    haa_ibkr_deposit_usd: float
+    haa_ike_pln: float
+    haa_ike_deposit_pln: float
+    usd_pln_rate: float
+    jl_preset: str
+    jl_symbol: str
+
+
+class PlaybookStepDict(TypedDict):
+    kind: str
+    label: str
+    detail: str
+    priority: str
+
+
+class StrategyCardDict(TypedDict):
+    id: str
+    name: str
+    cadence: str
+    status: str
+    tone: str
+    badge: str
+    headline: str
+    subline: str
+    action_needed: bool
+    detail_kind: str
+    details: dict[str, Any]
+
+
+class StrategyBoardDict(TypedDict):
+    generated_at: str
+    as_of: str
+    playbook_headline: str
+    playbook_steps: list[PlaybookStepDict]
+    action_count: int
+    settings: StrategyBoardSettingsDict
+    cards: list[StrategyCardDict]

@@ -77,6 +77,11 @@
 
     <!-- ══ TAB 1: TODAY (ACTION & RISK AT A GLANCE) ═══════════════════════ -->
     <section class="tab-panel active" id="panel-today" role="tabpanel" aria-labelledby="tab-today">
+      <!-- Unified 6-Strategy Playbook, Traffic-Light Verdict Grid & Expandable Detail Drawer -->
+      <div id="strategyPlaybookHost"></div>
+      <div class="strategy-grid" id="strategyBoardGrid" aria-label="All 6 Strategies Overview"></div>
+      <div id="strategyDetailHost" style="display:none;"></div>
+
       <!-- Dedicated TimeFlies Weekly Sleeve Status Panel (shown when not in Action Queue) -->
       <div id="tfStatusHost"></div>
 
@@ -84,6 +89,7 @@
         <h2 class="sec-title">
           Needs Attention Today
           <span class="badge b-entry" id="actionCount">0</span>
+          <span id="todayFilterPillHost"></span>
         </h2>
         <span class="muted" id="armedSummaryHint"></span>
       </div>

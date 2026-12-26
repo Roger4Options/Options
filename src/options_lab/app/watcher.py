@@ -38,6 +38,7 @@ from options_lab.app.market_feed import (
     to_ny_time,
 )
 from options_lab.app.notifier import AlertNotifier
+from options_lab.app.strategy_board import hydrate_board_with_live_signals
 from options_lab.app.sync import _resolve_directional_risk_budget
 from options_lab.core.data import get_stale_fallbacks
 from options_lab.core.profiles import list_profiles
@@ -641,6 +642,15 @@ def build_dashboard_snapshot(
             or ":" not in str(a["signal_key"])
         )
     ][:40]
+    raw_board = _safe_json_dict(meta.get("strategy_board_json"), "strategy_board_json")
+    raw_bcfg = _safe_json_dict(meta.get("strategy_board_settings_json"), "strategy_board_settings_json")
+    strategy_board = hydrate_board_with_live_signals(
+        raw_board or None,
+        signals,
+        macro,
+        raw_bcfg or None,
+        acct_usd or 20_000.0,
+    )
     return {
         "active_profile": active_profile,
         "profiles": profiles_list,
@@ -663,4 +673,5 @@ def build_dashboard_snapshot(
         "signals": signals,
         "alerts": alerts,
         "stale_cache_warnings": get_stale_fallbacks(),
+        "strategy_board": strategy_board,
     }

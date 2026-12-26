@@ -1,0 +1,195 @@
+"""Offline unit & integration tests for the Unified 6-Strategy Assessment Board."""
+
+from __future__ import annotations
+
+import datetime as dt
+import http.client
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from options_lab.app.strategy_board import (  # noqa: E402
+    build_strategy_board,
+    compute_haa_rebalance_window,
+    hydrate_board_with_live_signals,
+    normalize_board_settings,
+)
+from options_lab.app.web import SignalAppController, _make_handler  # noqa: E402
+from options_lab.core.data import Bar  # noqa: E402
+from options_lab.strategies.haa.backtest import generate_synthetic_haa_bars  # noqa: E402
+from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars  # noqa: E402
+
+
+def _make_vix_series(n: int = 40, peak: float = 16.0, end_val: float = 15.2) -> tuple[list[Bar], list[Bar]]:
+    spy: list[Bar] = []
+    vix: list[Bar] = []
+    d = dt.date(2026, 10, 1)
+    px = 580.0
+    for i in range(n):
+        while d.weekday() >= 5:
+            d += dt.timedelta(days=1)
+        px += 0.4
+        v = peak if i == n - 3 else (end_val if i == n - 1 else min(peak, 15.0 + 0.1 * (i % 5)))
+        spy.append(Bar(d, px - 1.0, px + 1.5, px - 1.5, px))
+        vix.append(Bar(d, v, v + 0.5, max(10.0, v - 0.5), v))
+        d += dt.timedelta(days=1)
+    return spy, vix
+
+
+class TestUnifiedStrategyBoard(unittest.TestCase):
+    def test_settings_normalization_and_rebalance_window(self) -> None:
+        cfg = normalize_board_settings({"haa_preset": "unknown", "jl_preset": "bad", "usd_pln_rate": 0.2})
+        self.assertEqual(cfg["haa_preset"], "balanced")
+        self.assertEqual(cfg["jl_preset"], "fast_21dte")
+        self.assertEqual(cfg["jl_symbol"], "XSP")
+        self.assertEqual(cfg["usd_pln_rate"], 4.0)
+
+        # Mid-month vs month-end trading days
+        is_mid, days_mid, _ = compute_haa_rebalance_window(dt.date(2026, 6, 10))
+        self.assertFalse(is_mid)
+        self.assertGreater(days_mid, 5)
+        is_end, days_end, _ = compute_haa_rebalance_window(dt.date(2026, 6, 30))
+        self.assertTrue(is_end)
+        self.assertEqual(days_end, 0)
+
+    def test_build_strategy_board_evaluates_all_six_strategies_with_dual_currency_haa(self) -> None:
+        haa_bars = generate_synthetic_haa_bars()
+        tf_bars, tf_iv = generate_synthetic_rut_daily_bars(260)
+        spy_bars, vix_bars = _make_vix_series(45, peak=32.0, end_val=29.0)  # triggers -9.4% VIX curl
+
+        signals = [
+            {"sleeve": "jdb", "symbol": "NVDA", "state": "ENTRY_SIGNAL", "signal_key": "k1"},
+            {
+                "sleeve": "timeflies",
+                "symbol": "XSP",
+                "state": "ARMED",
+                "signal_key": "k2",
+                "payload": {"atm_iv_pct": 18.2, "vrp_pts": 2.4},
+                "wait_note": "Wait Thursday",
+            },
+            {"sleeve": "mean_reversion", "symbol": "SPY", "state": "APPROACHING", "signal_key": "k3"},
+        ]
+
+        def _fake_yahoo(sym: str, **_kwargs: object) -> list[Bar]:
+            return vix_bars if sym == "^VIX" else spy_bars
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            with mock.patch("options_lab.app.strategy_board.load_haa_universe_bars", return_value=haa_bars), mock.patch(
+                "options_lab.app.strategy_board.load_symbol_and_vol_series",
+                return_value=(tf_bars, tf_iv, SYMBOL_PROFILES["XSP"]),
+            ), mock.patch("options_lab.app.strategy_board.load_or_fetch_yahoo_bars", side_effect=_fake_yahoo):
+                board = build_strategy_board(
+                    signals,
+                    {"regime_verdict": "BULLISH"},
+                    cache,
+                    20_000.0,
+                    {
+                        "haa_preset": "balanced",
+                        "haa_ibkr_usd": 20_000.0,
+                        "haa_ibkr_deposit_usd": 1_000.0,
+                        "haa_ike_pln": 100_000.0,
+                        "haa_ike_deposit_pln": 4_000.0,
+                        "usd_pln_rate": 4.0,
+                        "jl_preset": "fast_21dte",
+                    },
+                    today=dt.date(2026, 6, 30),  # month-end rebalance window
+                )
+
+        self.assertEqual([c["id"] for c in board["cards"]], ["haa", "jdb", "timeflies", "mean_reversion", "jade_lizard", "vix_curl"])
+        by_id = {c["id"]: c for c in board["cards"]}
+
+        # HAA dual-currency (IBKR USD + IKE PLN) + momentum chart payload verification
+        haa_det = by_id["haa"]["details"]
+        self.assertTrue(by_id["haa"]["action_needed"])
+        self.assertEqual(haa_det["preset"], "balanced")
+        self.assertEqual(haa_det["ike_total_pln"], 104_000.0)
+        self.assertAlmostEqual(sum(r["ike_target_pln"] for r in haa_det["allocations"]), 104_000.0, delta=10.0)
+        self.assertAlmostEqual(sum(r["ibkr_target_usd"] for r in haa_det["allocations"]), haa_det["ibkr_haa_usd"], delta=10.0)
+        self.assertGreater(len(haa_det["offensive_scores_pct"]), 0)
+        self.assertGreater(len(haa_det["selected_symbols"]), 0)
+
+        # Jade Lizard defaults to fast_21dte + includes mid_28dte comparison + payoff geometry
+        jl_det = by_id["jade_lizard"]["details"]
+        self.assertEqual(jl_det["preset"], "fast_21dte")
+        self.assertEqual(jl_det["comparison"]["preset"], "mid_28dte")
+        self.assertIn("downside_breakeven", jl_det["ticket"])
+        self.assertIn("call_width_usd", jl_det["ticket"])
+
+        # VIX Curl triggered, includes 30-day history for chart, & surfaced in Today's Playbook
+        self.assertTrue(by_id["vix_curl"]["action_needed"])
+        self.assertEqual(len(by_id["vix_curl"]["details"]["vix_history"]), 30)
+        self.assertTrue(any(st["kind"] == "vix_curl" for st in board["playbook_steps"]))
+        self.assertTrue(any(st["kind"] == "haa" for st in board["playbook_steps"]))
+
+    def test_hydrate_live_signals_and_http_settings_endpoint(self) -> None:
+        haa_bars = generate_synthetic_haa_bars()
+        tf_bars, tf_iv = generate_synthetic_rut_daily_bars(260)
+        spy_bars, vix_bars = _make_vix_series(45, peak=16.5, end_val=15.0)
+
+        # Hydrating without prior sync still returns all 6 cards cleanly
+        cold = hydrate_board_with_live_signals(None, [], {}, None, 20_000.0, today=dt.date(2026, 6, 11))
+        self.assertEqual(len(cold["cards"]), 6)
+        self.assertTrue(any(st["kind"] == "timeflies" for st in cold["playbook_steps"]))  # Thursday
+
+        def _fake_yahoo(sym: str, **_kwargs: object) -> list[Bar]:
+            return vix_bars if sym == "^VIX" else spy_bars
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "config" / "watchlists").mkdir(parents=True)
+            (t / "config" / "profiles.json").write_text(
+                (ROOT / "config" / "profiles.json").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            (t / "data").mkdir(parents=True)
+            ctrl = SignalAppController(root_dir=t, profile_name="small_20k")
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(ctrl))
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                hdrs = {
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "X-OptionsLab-Client": "1",
+                    "Content-Type": "application/json",
+                }
+                with mock.patch("options_lab.app.strategy_board.load_haa_universe_bars", return_value=haa_bars), mock.patch(
+                    "options_lab.app.strategy_board.load_symbol_and_vol_series",
+                    return_value=(tf_bars, tf_iv, SYMBOL_PROFILES["XSP"]),
+                ), mock.patch("options_lab.app.strategy_board.load_or_fetch_yahoo_bars", side_effect=_fake_yahoo):
+                    conn.request(
+                        "POST",
+                        "/api/strategy-board/settings",
+                        body=json.dumps({"jl_preset": "mid_28dte", "haa_ike_pln": 120000}),
+                        headers=hdrs,
+                    )
+                    resp = conn.getresponse()
+                    data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(data["ok"])
+                sb = data["state"]["strategy_board"]
+                self.assertEqual(sb["settings"]["jl_preset"], "mid_28dte")
+                self.assertEqual(sb["settings"]["haa_ike_pln"], 120000.0)
+                jl_card = next(c for c in sb["cards"] if c["id"] == "jade_lizard")
+                self.assertEqual(jl_card["details"]["preset"], "mid_28dte")
+                self.assertEqual(jl_card["details"]["comparison"]["preset"], "fast_21dte")
+                conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

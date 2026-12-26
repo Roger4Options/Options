@@ -1,6 +1,6 @@
 # Options Lab — Multi-Strategy Research, Backtesting & Signal-to-Entry Suite
 
-A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and local **Signal-to-Entry** trading desk combining three complementary live Web App sleeves, global multi-lens opportunity discovery (`~193` US/EU/UK leaders), an `@JDB_trading` feed comparator, and three standalone CLI research scanners.
+A modular, **zero-dependency Python 3.12** quantitative research, backtesting, and local **Signal-to-Entry** trading desk where a single launch (`python run.py app`) assesses **all 6 strategies** (`HAA`, `JDB`, `TimeFlies`, `Connors RSI(2)+IBS`, `Jade Lizard`, and `VIX Panic Curl`) in one unified **Today** dashboard alongside global opportunity discovery (`~193` US/EU/UK leaders) and an `@JDB_trading` feed comparator.
 
 > **Core Portfolio Rule:**
 > * **Small Accounts (`<= $35,000`):** Run **Barbell Mode** (fixed TimeFlies cash sleeve deploying `<= 1/3`–`1/2` in Buying Power + remaining capital in JDB + Connors `RSI(2)+IBS` on idle cash).
@@ -20,7 +20,7 @@ python run.py app --profile small_20k
 # Generate a weekly Markdown action plan in reports/
 python run.py plan --profile small_20k --refresh-cache
 
-# Run the full offline test suite (165 Python tests)
+# Run the full offline test suite (168 Python tests)
 python run.py test
 ```
 
@@ -34,10 +34,10 @@ Then run via the installed entry point or module:
 ```bash
 poetry run options-lab app --profile small_20k
 poetry run python -m options_lab profiles
-poetry run pytest                                           # 165 Python tests (offline)
+poetry run pytest                                           # 168 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
-node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 9 JS unit tests
+node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 10 JS unit tests
 ```
 
 ---
@@ -108,7 +108,7 @@ python run.py jdb-feed add --text '$PLTR 50% fib short @ 165 SL 180 Tgt 110' --a
 python run.py jdb-feed sync                                        # Sync X API v2 / RSS -> reports/jdb_feed_comparison.md
 python run.py positions list                                       # View live ledger (also: positions add / close)
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
-python run.py test                                                 # Run all 165 offline Python tests
+python run.py test                                                 # Run all 168 offline Python tests
 ```
 
 ---
@@ -142,11 +142,11 @@ Options/
 │   │   ├── vix_curl/                # backtest, advisor (CLI)
 │   │   ├── jade_lizard/             # backtest, advisor (CLI — Defined-Risk Jade Lizard)
 │   │   └── haa/                     # backtest, advisor (CLI — HAA / BAA-G12 Monthly Collateral)
-│   └── app/                         # Level 1 Desk: db, market_feed, sync, watcher, signal_engine, valuation, journal,
+│   └── app/                         # Level 1 Desk: db, market_feed, sync, watcher, strategy_board, signal_engine, valuation, journal,
 │       └── static/                  # discovery, jdb_feed, jdb_feed_parser, events, visualizer, scheduler, notifier, web, http_router
 │           ├── index.html & styles.css
-│           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed,portfolio,modals}.js
-└── tests/                           # 165 offline Python tests (incl. AST quality ratchet) + 9 Node JS tests (tests/js/*.test.mjs)
+│           └── app.js + js/{a11y,api,formatters,charts,strategy_board,action_desk,discovery,jdb_feed,portfolio,modals}.js
+└── tests/                           # 168 offline Python tests (incl. AST quality ratchet) + 10 Node JS tests (tests/js/*.test.mjs)
 ```
 
 ---

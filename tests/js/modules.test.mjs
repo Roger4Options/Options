@@ -4,6 +4,12 @@ import assert from "node:assert/strict";
 import { esc, fmtUsd, safeDecode, tip } from "../../src/options_lab/app/static/js/formatters.js";
 import { api } from "../../src/options_lab/app/static/js/api.js";
 import { renderCardMiniViz, renderJournalCurve, renderTimefliesChart } from "../../src/options_lab/app/static/js/charts.js";
+import {
+  renderHaaMomentumSvg,
+  renderJadeLizardPayoffSvg,
+  renderStrategyBoardView,
+  renderVixCurlSvg,
+} from "../../src/options_lab/app/static/js/strategy_board.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -93,6 +99,103 @@ test("charts.js escapes labels, survives negative equity curves, and guards empt
     assert.ok(!mini.includes('<button data-action="close-pos">'));
     assert.ok(!mini.includes("NaN"));
     assert.ok(mini.includes("+0% TP"));
+  } finally {
+    globalThis.document = origDoc;
+  }
+});
+
+test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and escapes XSS", () => {
+  const elements = new Map();
+  const makeEl = () => ({ innerHTML: "", textContent: "", style: {} });
+  for (const id of ["strategyPlaybookHost", "strategyBoardGrid", "strategyDetailHost"]) {
+    elements.set(id, makeEl());
+  }
+  const origDoc = globalThis.document;
+  globalThis.document = { getElementById: (id) => elements.get(id) };
+  try {
+    const board = {
+      playbook_headline: 'All 6 strategies assessed <script>alert(1)</script>',
+      playbook_steps: [{ kind: "haa", label: "Month-End HAA", detail: "Rebalance", priority: "high" }],
+      settings: { haa_preset: "balanced", haa_ibkr_usd: 20000, haa_ibkr_deposit_usd: 1000, haa_ike_pln: 100000, haa_ike_deposit_pln: 0, usd_pln_rate: 4.0, jl_preset: "fast_21dte" },
+      cards: [
+        {
+          id: "haa",
+          name: "HAA Collateral",
+          cadence: "Monthly · USD + PLN",
+          tone: "green",
+          badge: "OFFENSIVE",
+          headline: "TIP +3.1% -> SPXS",
+          subline: "IBKR $14,700 / IKE 100,000 PLN",
+          action_needed: true,
+          detail_kind: "haa",
+          details: {
+            preset: "balanced",
+            preset_label: "HAA-Balanced",
+            regime: "OFFENSIVE",
+            is_defensive: false,
+            as_of: "2026-12-26",
+            rebalance_label: "Rebalance window OPEN",
+            canary_scores_pct: { TIP: 3.1 },
+            offensive_scores_pct: { SPY: 12.4, EFA: 8.1, IWM: -2.0 },
+            defensive_scores_pct: { IEF: 1.5, BIL: 4.1 },
+            selected_symbols: ["SPY"],
+            ibkr_haa_usd: 14700,
+            ibkr_cash_usd: 6300,
+            ibkr_margin_power_usd: 16590,
+            ike_total_pln: 100000,
+            ike_equiv_usd: 25000,
+            allocations: [
+              { signal_symbol: "SPY", eu_ucits: "SPXS / SPYL", eu_name: "Invesco S&P 500", weight_pct: 100, momentum_pct: 12.4, ibkr_target_usd: 14700, ibkr_deposit_usd: 700, ike_target_pln: 100000, ike_deposit_pln: 0 },
+            ],
+          },
+        },
+        { id: "jdb", name: "JDB Convexity", cadence: "Weekly", tone: "muted", badge: "5 ARMED", headline: "0 ready", subline: "OK", action_needed: false, detail_kind: "filter", details: { armed: 5 } },
+      ],
+    };
+
+    renderStrategyBoardView({
+      board,
+      selectedDetailId: "haa",
+      activeSleeveFilter: null,
+      jdbFeed: { ticker_summary: [{ symbol: "NVDA", verdict: "ALIGNED" }, { symbol: "PLTR", verdict: "CONFLICT" }] },
+    });
+    const pbHtml = elements.get("strategyPlaybookHost").innerHTML;
+    const gridHtml = elements.get("strategyBoardGrid").innerHTML;
+    const detHtml = elements.get("strategyDetailHost").innerHTML;
+
+    assert.ok(!pbHtml.includes("<script>"));
+    assert.ok(pbHtml.includes("@JDB Feed: 1 aligned · 1 conflict"));
+    assert.ok(gridHtml.includes("HAA Collateral"));
+    assert.ok(gridHtml.includes("Explore 5 armed"));
+    assert.ok(detHtml.includes("SPXS / SPYL"));
+    assert.ok(detHtml.includes("100,000 PLN"));
+    assert.ok(detHtml.includes("$14,700"));
+    assert.ok(detHtml.includes("<svg"));
+    assert.ok(!detHtml.includes("NaN"));
+
+    // Verify all 3 standalone inline SVG chart generators produce clean, NaN-free SVG
+    const haaSvg = renderHaaMomentumSvg(board.cards[0].details);
+    assert.ok(haaSvg.includes("<svg") && haaSvg.includes("TIP") && !haaSvg.includes("NaN"));
+
+    const jlSvg = renderJadeLizardPayoffSvg({
+      symbol: "XSP",
+      preset: "fast_21dte",
+      regime: { spot: 600 },
+      ticket: { lots: 1, k_long_put: 575, k_short_put: 590, k_short_call: 610, k_long_call: 614, total_credit_usd: 450 },
+    });
+    assert.ok(jlSvg.includes("<svg") && jlSvg.includes("Zero Upside Risk") && !jlSvg.includes("NaN"));
+
+    const vcSvg = renderVixCurlSvg({
+      vix_threshold: 25,
+      vix_5d_peak: 31.2,
+      vix_close: 28.4,
+      vix_history: [
+        { date: "2026-12-01", close: 16.0 },
+        { date: "2026-12-15", close: 31.2 },
+        { date: "2026-12-26", close: 28.4 },
+      ],
+    });
+    assert.ok(vcSvg.includes("<svg") && vcSvg.includes("Curl Trigger") && !vcSvg.includes("NaN"));
   } finally {
     globalThis.document = origDoc;
   }
