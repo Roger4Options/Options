@@ -218,7 +218,7 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
             subline: "Requires >= $3,500",
             action_needed: false,
             detail_kind: "jade_lizard",
-            details: { verdict: "UNDERFUNDED", reasons: ["Requires >= $3,500 for 1 XSP lot"] },
+            details: { symbol: "^GSPC", verdict: "UNDERFUNDED", reasons: ["Switch Jade Lizard Underlying to XSP in Settings, or fund >= $35,000 for SPX."] },
           },
         ],
       },
@@ -227,7 +227,8 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
     });
     const jlUnderHtml = elements.get("strategyDetailHost").innerHTML;
     assert.ok(jlUnderHtml.includes("UNDERFUNDED"));
-    assert.ok(jlUnderHtml.includes("Requires &gt;= $3,500 for 1 XSP lot"));
+    assert.ok(jlUnderHtml.includes("Switch to XSP"));
+    assert.ok(jlUnderHtml.includes("data-action=\"set-jl-symbol\""));
   } finally {
     globalThis.document = origDoc;
   }

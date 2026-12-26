@@ -319,13 +319,19 @@ function renderJadeLizardDetailHtml(card, settings) {
   const s = settings || {};
   if (d.error || !d.ticket) {
     const reason = d.error || (Array.isArray(d.reasons) && d.reasons[0]) || "Click Sync All 6 to evaluate Jade Lizard.";
+    const switchBtn = d.verdict === "UNDERFUNDED" && d.symbol === "^GSPC"
+      ? `<button type="button" class="primary sm" data-action="set-jl-symbol" data-symbol="XSP">Switch to XSP</button>`
+      : "";
     return `
       <div class="sb-detail-head">
         <div>
           <h3>Defined-Risk Jade Lizard${d.verdict === "UNDERFUNDED" ? ' <span class="badge b-neutral">UNDERFUNDED</span>' : ""}</h3>
           <div class="muted">${esc(reason)}</div>
         </div>
-        <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          ${switchBtn}
+          <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
+        </div>
       </div>`;
   }
   const tk = d.ticket;
@@ -337,6 +343,11 @@ function renderJadeLizardDetailHtml(card, settings) {
     { id: "standard", label: "Standard 42->21 DTE (5.8% DD)" },
     { id: "high_iv", label: "High-IV Handover (18-45%)" },
   ];
+  const activeSym = s.jl_symbol || d.symbol || "XSP";
+  const symBtns = [
+    { id: "XSP", lbl: "XSP" },
+    { id: "^GSPC", lbl: "SPX" },
+  ].map(o => `<button type="button" class="${o.id === activeSym ? "primary" : "ghost"} sm" data-action="set-jl-symbol" data-symbol="${esc(o.id)}">${esc(o.lbl)}</button>`).join(" ");
   const presetBtns = presets.map(p => {
     const active = p.id === (s.jl_preset || d.preset);
     return `<button type="button" class="${active ? "primary" : "ghost"} sm" data-action="set-jl-preset" data-preset="${esc(p.id)}">${esc(p.id)}</button>`;
@@ -367,6 +378,7 @@ function renderJadeLizardDetailHtml(card, settings) {
         <div class="muted" style="margin-top:3px;">${esc((d.reasons || [])[0] || "")}</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        ${symBtns}
         ${presetBtns}
         <button type="button" class="${isEnter ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="jade_lizard">Log Trade</button>
         <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>

@@ -748,6 +748,11 @@ function dispatchDataAction(el, e) {
       saveStrategyBoardSettings({ jl_preset: preset });
       break;
     }
+    case "set-jl-symbol": {
+      const sym = el.dataset.symbol || "XSP";
+      saveStrategyBoardSettings({ jl_symbol: sym });
+      break;
+    }
     case "save-haa-settings": {
       const presetEl = document.getElementById("sbHaaPreset");
       const ibkrEl = document.getElementById("sbHaaIbkrUsd");

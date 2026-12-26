@@ -792,6 +792,7 @@ def sync_armed_setups(
     wl_path = raw_wl if raw_wl.is_absolute() else (profiles_path.resolve().parent.parent / raw_wl)
 
     positions = load_positions(positions_path)
+    prev_profile = db.get_meta("active_profile") or ""
     valid_keys: set[str] = set()
     jdb_section: dict[str, Any] = {}
 
@@ -853,6 +854,17 @@ def sync_armed_setups(
             board_settings = {}
     except (ValueError, TypeError):
         board_settings = {}
+    if profile_override is None:
+        bs_dirty = False
+        if prev_profile and prev_profile != prof_name:
+            board_settings["haa_ibkr_usd"] = account
+            board_settings["jl_symbol"] = "^GSPC" if account >= 100_000.0 else "XSP"
+            bs_dirty = True
+        elif account < 35_000.0 and str(board_settings.get("jl_symbol", "")).upper() == "^GSPC":
+            board_settings["jl_symbol"] = "XSP"
+            bs_dirty = True
+        if bs_dirty:
+            db.set_meta("strategy_board_settings_json", json.dumps(board_settings, allow_nan=False))
     board = build_strategy_board(
         db.list_signals(prof_name),
         macro_summary,
