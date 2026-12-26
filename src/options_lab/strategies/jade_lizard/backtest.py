@@ -33,6 +33,78 @@ from options_lab.strategies.timeflies.backtest import (
 )
 
 
+@dataclasses.dataclass(frozen=True)
+class JadeLizardPreset:
+    """Named, backtest-validated parameter bundle for Defined-Risk Jade Lizard."""
+
+    name: str
+    label: str
+    dte: int
+    exit_dte: int
+    call_width_pct: float
+    min_iv_pct: float
+    max_iv_cap_pct: float
+    require_above_ma200: bool
+    summary: str
+
+
+JADE_LIZARD_PRESETS: dict[str, JadeLizardPreset] = {
+    "standard": JadeLizardPreset(
+        name="standard",
+        label="Standard (42->21 DTE, 1.0% Call)",
+        dte=42,
+        exit_dte=21,
+        call_width_pct=0.010,
+        min_iv_pct=0.0,
+        max_iv_cap_pct=35.0,
+        require_above_ma200=True,
+        summary="Conservative 42->21 DTE default: ultra-low 5.8% MTM DD, PF 6.48, +4.2% CAGR on $20k XSP.",
+    ),
+    "mid_28dte": JadeLizardPreset(
+        name="mid_28dte",
+        label="Mid-Cycle (28->10 DTE, 0.8% Call)",
+        dte=28,
+        exit_dte=10,
+        call_width_pct=0.008,
+        min_iv_pct=0.0,
+        max_iv_cap_pct=35.0,
+        require_above_ma200=True,
+        summary="Balanced 28->10 DTE sweet spot: PF 10.52 (8.74 harsh 2x slip), +6.4% CAGR, 7.8% DD.",
+    ),
+    "fast_21dte": JadeLizardPreset(
+        name="fast_21dte",
+        label="Fast-Cycle (21->7 DTE, 0.6% Call)",
+        dte=21,
+        exit_dte=7,
+        call_width_pct=0.006,
+        min_iv_pct=0.0,
+        max_iv_cap_pct=35.0,
+        require_above_ma200=True,
+        summary="High-velocity 21->7 DTE $20k compounder: PF 6.49 (5.58 harsh), +12.9% CAGR (+10.7% harsh), 7.9% DD.",
+    ),
+    "high_iv": JadeLizardPreset(
+        name="high_iv",
+        label="High-IV Handover (42->21 DTE, IV 18-45%, No MA200)",
+        dte=42,
+        exit_dte=21,
+        call_width_pct=0.012,
+        min_iv_pct=18.0,
+        max_iv_cap_pct=45.0,
+        require_above_ma200=False,
+        summary="Vol-spike / bear-bounce overlay active when IV is 18-45% & VRP >= 0 (PF 2.50, +2.8% CAGR, 16.5% DD).",
+    ),
+}
+
+
+def get_jade_lizard_preset(name: str) -> JadeLizardPreset:
+    """Resolve a Jade Lizard preset by name (case-insensitive)."""
+    key = name.strip().lower()
+    if key not in JADE_LIZARD_PRESETS:
+        valid = ", ".join(JADE_LIZARD_PRESETS.keys())
+        raise ValueError(f"Unknown Jade Lizard preset '{name}'. Valid presets: {valid}")
+    return JADE_LIZARD_PRESETS[key]
+
+
 @dataclasses.dataclass
 class JadeLizardConfig:
     symbol: str = "XSP"
@@ -56,6 +128,21 @@ class JadeLizardConfig:
     commission_per_contract: float = 1.15      # Realistic IBKR index option fee
     slip_per_leg_usd: float = 1.50             # Conservative half-spread slippage per leg per side
     years: int = 12
+
+    @classmethod
+    def from_preset(cls, preset_name: str = "standard", **overrides: Any) -> JadeLizardConfig:
+        """Build a `JadeLizardConfig` from a named preset with optional field overrides."""
+        preset = get_jade_lizard_preset(preset_name)
+        kwargs: dict[str, Any] = {
+            "dte": preset.dte,
+            "exit_dte": preset.exit_dte,
+            "call_width_pct": preset.call_width_pct,
+            "min_iv": preset.min_iv_pct / 100.0,
+            "max_iv_cap": preset.max_iv_cap_pct / 100.0,
+            "require_above_ma200": preset.require_above_ma200,
+        }
+        kwargs.update({k: v for k, v in overrides.items() if v is not None})
+        return cls(**kwargs)
 
 
 def strike_for_call_delta(

@@ -24,8 +24,10 @@ from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_realized_vol
 from options_lab.core.paths import resolve_workspace_root
 from options_lab.strategies.jade_lizard.backtest import (
+    JADE_LIZARD_PRESETS,
     JadeLizardConfig,
     build_jade_lizard_structure,
+    get_jade_lizard_preset,
     run_jade_lizard_backtest,
 )
 from options_lab.strategies.timeflies.backtest import load_symbol_and_vol_series
@@ -35,6 +37,7 @@ from options_lab.strategies.timeflies.backtest import load_symbol_and_vol_series
 class JadeLizardAdvisorConfig:
     account_size: float = 20_000.0
     symbol: str = "XSP"                        # "XSP" for $20k EU accounts, "^GSPC" (SPX) for >=$100k
+    preset: str = "standard"                   # standard | mid_28dte | fast_21dte | high_iv
     max_bpr_per_tranche_pct: float = 0.15      # 15% BPR per tranche ($3,000 on $20k)
     max_concurrent_trades: int = 3
     dte: int = 42
@@ -43,6 +46,7 @@ class JadeLizardAdvisorConfig:
     long_put_delta: float = 0.10
     short_call_delta: float = 0.25
     call_width_pct: float = 0.010              # ~1.0% of spot call spread width
+    min_iv_floor_pct: float = 0.0              # Optional IV floor (e.g. 18.0 for high_iv preset)
     max_iv_cap_pct: float = 35.0
     require_positive_vrp: bool = True
     require_above_ma200: bool = True
@@ -50,6 +54,22 @@ class JadeLizardAdvisorConfig:
     commission_per_contract: float = 1.15
     slip_per_leg_usd: float = 1.50
     years_backtest: int = 12
+
+    @classmethod
+    def from_preset(cls, preset_name: str = "standard", **overrides: Any) -> JadeLizardAdvisorConfig:
+        """Build a `JadeLizardAdvisorConfig` from a named preset with optional explicit overrides."""
+        preset = get_jade_lizard_preset(preset_name)
+        kwargs: dict[str, Any] = {
+            "preset": preset.name,
+            "dte": preset.dte,
+            "exit_dte": preset.exit_dte,
+            "call_width_pct": preset.call_width_pct,
+            "min_iv_floor_pct": preset.min_iv_pct,
+            "max_iv_cap_pct": preset.max_iv_cap_pct,
+            "require_above_ma200": preset.require_above_ma200,
+        }
+        kwargs.update({k: v for k, v in overrides.items() if v is not None})
+        return cls(**kwargs)
 
 
 def run_jade_lizard_advisor(
@@ -87,6 +107,7 @@ def run_jade_lizard_advisor(
         long_put_delta=acfg.long_put_delta,
         short_call_delta=acfg.short_call_delta,
         call_width_pct=acfg.call_width_pct,
+        min_iv=acfg.min_iv_floor_pct / 100.0,
         max_iv_cap=acfg.max_iv_cap_pct / 100.0,
         require_positive_vrp=acfg.require_positive_vrp,
         require_above_ma200=acfg.require_above_ma200,
@@ -115,6 +136,9 @@ def run_jade_lizard_advisor(
     if atm_iv_pct > acfg.max_iv_cap_pct:
         verdict = "STAND_DOWN_HIGH_IV"
         reasons.append(f"ATM IV {atm_iv_pct:.1f}% > {acfg.max_iv_cap_pct:.0f}% cap")
+    elif acfg.min_iv_floor_pct > 0.0 and atm_iv_pct < acfg.min_iv_floor_pct:
+        verdict = "STAND_DOWN_LOW_IV"
+        reasons.append(f"ATM IV {atm_iv_pct:.1f}% < {acfg.min_iv_floor_pct:.0f}% floor (wait for vol expansion)")
     elif acfg.require_positive_vrp and vrp_pts < 0.0:
         verdict = "STAND_DOWN_NEG_VRP"
         reasons.append(f"Negative VRP ({vrp_pts:+.1f} pts < 0) — options underpriced vs realized vol")
@@ -135,17 +159,22 @@ def run_jade_lizard_advisor(
         reasons.append(f"RT fee+slip ${rt_cost:.0f} = {fee_drag_pct:.1f}% of TP > {acfg.max_fee_drag_pct:.0f}% guard")
     else:
         verdict = "ENTER_JADE_LIZARD"
+        trend_note = "Above SMA200" if acfg.require_above_ma200 else "MA200 unconstrained"
         reasons.append(
             f"Zero upside risk passed (Credit ${st['net_credit_usd']:,.0f} >= Call Width ${st['call_width_usd']:,.0f}, "
-            f"+${st['upside_profit_cushion_usd']:,.0f} upside cushion) · VRP {vrp_pts:+.1f} pts · Above SMA200"
+            f"+${st['upside_profit_cushion_usd']:,.0f} upside cushion) · VRP {vrp_pts:+.1f} pts · {trend_note}"
         )
 
     bt_summary = run_jade_lizard_backtest(bars, vol_map, {"strike_step": step}, bt_cfg) if include_backtest else None
+    preset_obj = JADE_LIZARD_PRESETS.get(acfg.preset)
+    preset_label = preset_obj.label if preset_obj else acfg.preset
 
     return {
         "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
         "as_of": as_of.isoformat(),
         "symbol": acfg.symbol,
+        "preset": acfg.preset,
+        "preset_label": preset_label,
         "account_size": acfg.account_size,
         "tranche_budget_usd": round(tranche_budget, 2),
         "regime": {
@@ -155,7 +184,9 @@ def run_jade_lizard_advisor(
             "atm_iv_pct": atm_iv_pct,
             "rvol_20d_pct": rvol_pct,
             "vrp_pts": vrp_pts,
+            "min_iv_floor_pct": acfg.min_iv_floor_pct,
             "max_iv_cap_pct": acfg.max_iv_cap_pct,
+            "require_above_ma200": acfg.require_above_ma200,
         },
         "proposal": {
             "strategy": "JADE_LIZARD",
@@ -200,10 +231,14 @@ def render_jade_lizard_markdown(report: dict[str, Any]) -> str:
         else f"**FAIL** (`-${p['upside_max_risk_usd']:,.0f}` upside risk)"
     )
 
+    preset_label = report.get("preset_label") or report.get("preset", "standard")
+    min_iv_f = float(reg.get("min_iv_floor_pct", 0.0))
+    iv_band = f"`{min_iv_f:.0f}%–{reg['max_iv_cap_pct']:.0f}%`" if min_iv_f > 0.0 else f"`<= {reg['max_iv_cap_pct']:.0f}%`"
+
     lines = [
         f"# Defined-Risk Jade Lizard — Weekly Action Plan (`{report['as_of']}`)",
         "",
-        f"*Generated: `{report['generated_at']}` | Underlying: **`{report['symbol']}`** | Account: **`${report['account_size']:,.0f}`** | Tranche Cap: **`${report['tranche_budget_usd']:,.0f}`** (`<= 3` staggered tranches)*",
+        f"*Generated: `{report['generated_at']}` | Preset: **`{preset_label}`** | Underlying: **`{report['symbol']}`** | Account: **`${report['account_size']:,.0f}`** | Tranche Cap: **`${report['tranche_budget_usd']:,.0f}`** (`<= 3` staggered tranches)*",
         "",
         "> **Scope Note:** Standalone CLI strategy (not wired into the live Web Desk). Always submit as a single **4-leg defined-risk combo limit order** (never naked short put on `$20k`).",
         "",
@@ -211,9 +246,9 @@ def render_jade_lizard_markdown(report: dict[str, Any]) -> str:
         "",
         "## 1. Current Market & Volatility Regime",
         "",
-        "| Underlying | Spot | `SMA200` Trend | ATM IV | 20d RVol | **VRP (`IV − RV`)** | IV Cap | Zero-Upside-Risk Check |",
+        "| Underlying | Spot | `SMA200` Trend | ATM IV | 20d RVol | **VRP (`IV − RV`)** | IV Band | Zero-Upside-Risk Check |",
         "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
-        f"| **`{report['symbol']}`** | `{reg['spot']:,.2f}` | `{trend_tag}` ({sma_str}) | `{reg['atm_iv_pct']:.1f}%` | `{reg['rvol_20d_pct']:.1f}%` | **`{reg['vrp_pts']:+.1f} pts`** | `<= {reg['max_iv_cap_pct']:.0f}%` | {upside_tag} |",
+        f"| **`{report['symbol']}`** | `{reg['spot']:,.2f}` | `{trend_tag}` ({sma_str}) | `{reg['atm_iv_pct']:.1f}%` | `{reg['rvol_20d_pct']:.1f}%` | **`{reg['vrp_pts']:+.1f} pts`** | {iv_band} | {upside_tag} |",
         "",
         "---",
         "",
@@ -248,20 +283,123 @@ def render_jade_lizard_markdown(report: dict[str, Any]) -> str:
             "## 4. Live Execution Checklist (EU Trader)",
             "1. **Verify Live Zero-Upside-Risk Rule:** In IBKR OptionTrader, confirm `Net Combo Mid Credit >= Call Spread Width` before transmitting (never introduce upside risk).",
             "2. **4-Leg Defined-Risk Only:** Always include the `~10Δ` protective Long Put (`+1 LP`) so BPR is strictly capped inside `<= 15%` of account equity.",
-            "3. **Exit Discipline:** Place a GTC closing combo limit at `50%` credit profit, monitor `-2×` credit stop loss, and close cleanly at `21 DTE` (`hard_exit_date`) regardless of PnL.",
+            f"3. **Exit Discipline:** Place a GTC closing combo limit at `50%` credit profit, monitor `-2×` credit stop loss, and close cleanly at `{p['exit_dte']} DTE` (`hard_exit_date`) regardless of PnL.",
         ]
     )
     return "\n".join(lines) + "\n"
 
 
+def run_jade_lizard_preset_comparison(
+    bars: list[Bar],
+    vol_map: dict[dt.date, float],
+    profile: dict[str, Any],
+    *,
+    symbol: str = "XSP",
+    account_size: float = 20_000.0,
+    max_bpr_per_tranche_pct: float = 0.15,
+    include_backtest: bool = True,
+) -> dict[str, Any]:
+    """Run all 4 named Jade Lizard presets side-by-side on the same market history."""
+    reports: list[dict[str, Any]] = []
+    for preset_name in JADE_LIZARD_PRESETS:
+        acfg = JadeLizardAdvisorConfig.from_preset(
+            preset_name,
+            symbol=symbol,
+            account_size=account_size,
+            max_bpr_per_tranche_pct=max_bpr_per_tranche_pct,
+        )
+        reports.append(run_jade_lizard_advisor(bars, vol_map, profile, acfg, include_backtest=include_backtest))
+
+    first = reports[0]
+    return {
+        "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "as_of": first["as_of"],
+        "symbol": symbol,
+        "preset": "all",
+        "account_size": account_size,
+        "tranche_budget_usd": first["tranche_budget_usd"],
+        "regime": first["regime"],
+        "presets": reports,
+    }
+
+
+def render_jade_lizard_comparison_markdown(comp: dict[str, Any]) -> str:
+    reg = comp["regime"]
+    sma_str = f"`{reg['sma200']:,.2f}`" if reg["sma200"] is not None else "`n/a`"
+    trend_tag = "ABOVE" if reg["above_ma200"] else "BELOW"
+    lines = [
+        f"# Defined-Risk Jade Lizard — All-Presets Comparison (`{comp['as_of']}`)",
+        "",
+        f"*Generated: `{comp['generated_at']}` | Underlying: **`{comp['symbol']}`** | Account: **`${comp['account_size']:,.0f}`** | Tranche Cap: **`${comp['tranche_budget_usd']:,.0f}`** (`<= 3` staggered tranches)*",
+        "",
+        f"**Regime:** Spot `{reg['spot']:,.2f}` | `SMA200` `{trend_tag}` ({sma_str}) | ATM IV `{reg['atm_iv_pct']:.1f}%` | 20d RVol `{reg['rvol_20d_pct']:.1f}%` | **VRP `{reg['vrp_pts']:+.1f} pts`**",
+        "",
+        "---",
+        "",
+        "## 1. Live Weekly Tickets Across Presets",
+        "",
+        "| Preset | DTE -> Exit | Verdict (`Lots`) | Credit / Call W | BPR | Fee Drag | Reference 4-Leg Combo Ticket |",
+        "| :--- | :-: | :--- | :-: | :-: | :-: | :--- |",
+    ]
+    for r in comp["presets"]:
+        p = r["proposal"]
+        dte_s = f"`{p['dte']} -> {p['exit_dte']}`"
+        upside = "OK" if p["no_upside_risk"] else "FAIL"
+        lines.append(
+            f"| **`{r['preset']}`** | {dte_s} | `{p['verdict']}` (`{p['lots']}x`) | "
+            f"`+${p['net_credit_usd']:,.0f}` / `${p['call_width_usd']:,.0f}` ({upside}) | "
+            f"`${p['bpr_total_usd']:,.0f}` | `{p['fee_drag_pct']:.1f}%` | `{p['ticket_str']}` |"
+        )
+
+    has_bt = any(r.get("backtest_12y") for r in comp["presets"])
+    if has_bt:
+        lines.extend(
+            [
+                "",
+                "---",
+                "",
+                "## 2. 12-Year Backtest Comparison (Net of IBKR Fees & Slippage)",
+                "",
+                "| Preset | Trades | Win Rate | Profit Factor | Net CAGR | Total Return | MTM Max DD | Sharpe | Avg Hold | Total Costs |",
+                "| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |",
+            ]
+        )
+        for r in comp["presets"]:
+            bt = r.get("backtest_12y")
+            if not bt:
+                continue
+            lines.append(
+                f"| **`{r['preset']}`** | `{bt['trades']}` | `{bt['win_rate_pct']:.1f}%` | **`{bt['profit_factor']}`** | "
+                f"`{bt['cagr_pct']:+.1f}%` | `{bt['total_return_pct']:+.1f}%` | `{bt['max_dd_pct']:.1f}%` | "
+                f"`{bt['sharpe']:.2f}` | `{bt['avg_hold_days']:.1f}d` | `${bt['total_costs_usd']:,.0f}` |"
+            )
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "",
+            "## 3. Preset Guide",
+        ]
+    )
+    for preset in JADE_LIZARD_PRESETS.values():
+        lines.append(f"- **`--preset {preset.name}`** (*{preset.label}*): {preset.summary}")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     root = resolve_workspace_root()
+    preset_choices = [*JADE_LIZARD_PRESETS.keys(), "all"]
     p = argparse.ArgumentParser(description="Defined-Risk Jade Lizard — Standalone Weekly Action Plan (CLI)")
+    p.add_argument("--preset", default="standard", choices=preset_choices, help="Named strategy preset (or 'all' to compare all 4)")
     p.add_argument("--symbol", default="XSP", choices=["XSP", "^GSPC"], help="XSP ($20k EU) or ^GSPC (SPX $100k+)")
     p.add_argument("--account", type=float, default=20_000.0)
     p.add_argument("--tranche-pct", type=float, default=0.15, help="Max BPR % per weekly tranche (default 0.15)")
-    p.add_argument("--call-width-pct", type=float, default=0.010, help="Spot-scaled call spread width fraction (default 0.010)")
-    p.add_argument("--max-iv", type=float, default=35.0, help="Max ATM IV cap pct (default 35.0)")
+    p.add_argument("--dte", type=int, default=None, help="Override entry DTE (default from preset)")
+    p.add_argument("--exit-dte", type=int, default=None, help="Override mechanical exit DTE (default from preset)")
+    p.add_argument("--call-width-pct", type=float, default=None, help="Override spot-scaled call width fraction (default from preset)")
+    p.add_argument("--min-iv", type=float, default=None, help="Override min ATM IV floor pct (default from preset)")
+    p.add_argument("--max-iv", type=float, default=None, help="Override max ATM IV cap pct (default from preset)")
     p.add_argument("--allow-below-ma200", action="store_true", help="Allow entries even below SMA200")
     p.add_argument("--refresh-cache", action="store_true")
     p.add_argument("--no-backtest", action="store_true")
@@ -271,14 +409,47 @@ def main(argv: list[str] | None = None) -> int:
 
     cache_dir = root / "data" / "cache"
     bars, vol_map, prof = load_symbol_and_vol_series(args.symbol, 12, cache_dir, args.refresh_cache)
-    acfg = JadeLizardAdvisorConfig(
-        account_size=args.account,
-        symbol=args.symbol,
-        max_bpr_per_tranche_pct=args.tranche_pct,
-        call_width_pct=args.call_width_pct,
-        max_iv_cap_pct=args.max_iv,
-        require_above_ma200=(not args.allow_below_ma200),
-    )
+
+    if args.preset == "all":
+        comp = run_jade_lizard_preset_comparison(
+            bars,
+            vol_map,
+            prof,
+            symbol=args.symbol,
+            account_size=args.account,
+            max_bpr_per_tranche_pct=args.tranche_pct,
+            include_backtest=(not args.no_backtest),
+        )
+        md = render_jade_lizard_comparison_markdown(comp)
+        args.md_out.parent.mkdir(parents=True, exist_ok=True)
+        args.md_out.write_text(md, encoding="utf-8")
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(json.dumps(comp, indent=2), encoding="utf-8")
+
+        reg = comp["regime"]
+        print(f"\n=== DEFINED-RISK JADE LIZARD ALL-PRESETS ({comp['as_of']}, {comp['symbol']}, ${comp['account_size']:,.0f}) ===")
+        print(f"Regime : Spot {reg['spot']:,.2f} | SMA200 {reg['sma200']} | IV {reg['atm_iv_pct']:.1f}% | VRP {reg['vrp_pts']:+.1f} pts")
+        for r in comp["presets"]:
+            prop = r["proposal"]
+            bt = r.get("backtest_12y")
+            bt_s = f" | 12y: {bt['trades']}t PF {bt['profit_factor']} CAGR {bt['cagr_pct']:+.1f}% DD {bt['max_dd_pct']:.1f}%" if bt else ""
+            print(f"  - {r['preset']:<10}: {prop['verdict']:<27} ({prop['lots']}x) | BPR ${prop['bpr_total_usd']:,.0f}{bt_s}")
+        print(f"Saved  : {args.md_out} & {args.json_out}")
+        return 0
+
+    overrides: dict[str, Any] = {
+        "account_size": args.account,
+        "symbol": args.symbol,
+        "max_bpr_per_tranche_pct": args.tranche_pct,
+        "dte": args.dte,
+        "exit_dte": args.exit_dte,
+        "call_width_pct": args.call_width_pct,
+        "min_iv_floor_pct": args.min_iv,
+        "max_iv_cap_pct": args.max_iv,
+    }
+    if args.allow_below_ma200:
+        overrides["require_above_ma200"] = False
+    acfg = JadeLizardAdvisorConfig.from_preset(args.preset, **overrides)
     rep = run_jade_lizard_advisor(bars, vol_map, prof, acfg, include_backtest=(not args.no_backtest))
     md = render_jade_lizard_markdown(rep)
 
@@ -289,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
 
     reg = rep["regime"]
     prop = rep["proposal"]
-    print(f"\n=== DEFINED-RISK JADE LIZARD WEEKLY PLAN ({rep['as_of']}, {rep['symbol']}, ${rep['account_size']:,.0f}) ===")
+    print(f"\n=== DEFINED-RISK JADE LIZARD [{rep['preset'].upper()}] ({rep['as_of']}, {rep['symbol']}, ${rep['account_size']:,.0f}) ===")
     print(f"Regime  : Spot {reg['spot']:,.2f} | SMA200 {reg['sma200']} | IV {reg['atm_iv_pct']:.1f}% | VRP {reg['vrp_pts']:+.1f} pts")
     print(f"Verdict : {prop['verdict']} ({prop['lots']}x) | {prop['ticket_str']}")
     print(f"Metrics : Credit +${prop['net_credit_usd']:,.0f} (Call W ${prop['call_width_usd']:,.0f}) | BPR ${prop['bpr_total_usd']:,.0f} | TP +${prop['tp_total_usd']:,.0f} | SL -${abs(prop['sl_total_usd']):,.0f}")

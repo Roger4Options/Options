@@ -7,18 +7,33 @@
 ## 1. Command Usage
 
 ```bash
-# Default $20,000 EU account on XSP (Mini-SPX)
+# Default $20,000 EU account on XSP (standard 42->21 DTE preset)
 python run.py jade-lizard --symbol XSP --account 20000
 
-# Refresh Yahoo Finance history cache first (recommended on Fridays)
-python run.py jade-lizard --symbol XSP --account 20000 --refresh-cache
+# Compare ALL 4 presets side-by-side (standard, mid_28dte, fast_21dte, high_iv)
+python run.py jade-lizard --preset all --symbol XSP --account 20000
+
+# Run a specific preset (e.g. fast 21->7 DTE or balanced 28->10 DTE)
+python run.py jade-lizard --preset fast_21dte --symbol XSP --account 20000
+python run.py jade-lizard --preset mid_28dte --symbol XSP --account 20000 --refresh-cache
 
 # Larger account ($100,000+) on full-size SPX (^GSPC) with 25% tranche BPR
-python run.py jade-lizard --symbol ^GSPC --account 100000 --max-bpr-pct 0.25
+python run.py jade-lizard --preset standard --symbol ^GSPC --account 100000 --tranche-pct 0.25
 
 # Fast ticket only (skip the 12-year backtest table)
-python run.py jade-lizard --symbol XSP --account 20000 --no-backtest
+python run.py jade-lizard --preset all --symbol XSP --account 20000 --no-backtest
 ```
+
+### Available Presets (`--preset`)
+| Preset | DTE -> Exit | Call Width | IV Band | `SMA200` Filter | Best For |
+| :--- | :-: | :-: | :-: | :-: | :--- |
+| **`standard`** *(default)* | `42 -> 21` | `1.0%` | `<= 35%` | Required | Ultra-low drawdown (`5.8%` DD, `PF 6.48`) |
+| **`mid_28dte`** | `28 -> 10` | `0.8%` | `<= 35%` | Required | Highest Sharpe/PF balance (`PF 10.52`, `+6.4%` CAGR, `7.8%` DD) |
+| **`fast_21dte`** | `21 -> 7` | `0.6%` | `<= 35%` | Required | Highest `$20k` velocity (`+12.9%` CAGR / `+10.7%` harsh, `7.9%` DD) |
+| **`high_iv`** | `42 -> 21` | `1.2%` | `18%–45%` | Off | Elevated-vol / bear-bounce overlay (`PF 2.50`, active when `MA200` pauses) |
+| **`all`** | All 4 | — | — | — | Generates a side-by-side comparison table of tickets & 12y stats |
+
+Any preset can still be customized with explicit override flags (`--dte`, `--exit-dte`, `--call-width-pct`, `--min-iv`, `--max-iv`, `--allow-below-ma200`).
 
 ---
 
@@ -33,7 +48,7 @@ python run.py jade-lizard --symbol XSP --account 20000 --no-backtest
 ### Section 2 — Weekly Proposal & IBKR 4-Leg Combo Ticket
 - **Verdict Codes:**
   - `ENTER_JADE_LIZARD` — All regime, zero-upside-risk, budget, and fee-drag checks passed.
-  - `STAND_DOWN_NEG_VRP` / `STAND_DOWN_BELOW_MA200` / `STAND_DOWN_HIGH_IV` / `STAND_DOWN_NO_UPSIDE_CREDIT` — Regime gate is closed; stay in cash.
+  - `STAND_DOWN_NEG_VRP` / `STAND_DOWN_BELOW_MA200` / `STAND_DOWN_HIGH_IV` / `STAND_DOWN_LOW_IV` / `STAND_DOWN_NO_UPSIDE_CREDIT` — Regime gate is closed; stay in cash.
   - `SKIP_BPR_TOO_LARGE` — 1-lot BPR exceeds your `--max-bpr-pct` tranche budget.
   - `STAND_DOWN_FEE_TRAP` — Round-trip commissions + slippage exceed `25%` of the `+50%` take-profit target.
 - **Order Ticket Format:** `SELL 672P / BUY 629P + SELL 748C / BUY 755C (2027-01-22)`

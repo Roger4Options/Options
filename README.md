@@ -20,7 +20,7 @@ python run.py app --profile small_20k
 # Generate a weekly Markdown action plan in reports/
 python run.py plan --profile small_20k --refresh-cache
 
-# Run the full offline test suite (152 Python tests)
+# Run the full offline test suite (154 Python tests)
 python run.py test
 ```
 
@@ -34,7 +34,7 @@ Then run via the installed entry point or module:
 ```bash
 poetry run options-lab app --profile small_20k
 poetry run python -m options_lab profiles
-poetry run pytest                                           # 152 Python tests (offline)
+poetry run pytest                                           # 154 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
 node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 9 JS unit tests
@@ -51,7 +51,7 @@ node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 9 JS unit 
 | **Sleeve 3 · Connors `RSI(2)+IBS`** *(Web + CLI)* | Daily EOD / Weekly bull-dip overlay (`Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25`, `2.7–3.2d` avg hold) | 1-leg CME Micro Futures (`MES`, `MYM`, `MGC`, `MNQ`, `M2K`) | 15y (`$20k` net): `SPY/MES` `PF 2.36` (`76.7%` WR, `6.8%` DD), `DIA/MYM` `PF 2.27`, `GLD/MGC` `PF 1.95` | [Mean-Reversion Guide](docs/guides/strategies_and_instruments.md#3-connors-rsi2--ibs-mean-reversion-explained-sleeve-3--web-app--cli) · [Docs](docs/mean_reversion/backtest_results_and_interpretation.md) |
 | **VIX Panic Curl** *(CLI)* | Post-panic IV-crush handover (`^VIX >= 25` curling `-5%` off 5d peak while TimeFlies is OFF) | `B1` `XSP` 10-pt Put Spread or `B2` `1x MES` bounce | 15y (`$20k` net): `B1` `PF 1.54` (`85.6%` WR, `+5.0%` CAGR); `B2` `PF 1.44` (`$315` 15y fees) | [VIX Curl Guide](docs/guides/strategies_and_instruments.md#4-vix-panic-curl-explained-standalone-cli--high-iv-handover) · [Docs](docs/vix_curl/backtest_results_and_interpretation.md) |
 | **DataDrivenOptions (`DDO`)** *(CLI)* | Weekly index options (`DDO_CPS`, `DDO_BWBF`, `DDO_1122`) | European index spreads (`^GSPC` / `XSP`) | 12y research & `$20k` sizing comparison | [How to Read](docs/guides/how_to_read_ddo_action_plan.md) · [Docs](docs/ddo/backtest_results_and_interpretation.md) |
-| **Defined-Risk Jade Lizard** *(CLI)* | Selective `42 -> 21 DTE` zero-upside-risk premium (`Credit >= Call Width`, `VRP >= 0`, `Close > SMA200`) | 4-leg `XSP` / `^GSPC` (Short Put Spread + Narrow Call Spread) | 12y (`$20k` `XSP` net): `67` trades, `PF 6.48` (`86.6%` WR, `+4.2%` CAGR, `5.8%` DD, Sharpe `2.16`); `$100k` `^GSPC` `PF 9.36` (`+8.1%` CAGR) | [How to Read](docs/guides/how_to_read_jade_lizard_action_plan.md) · [Docs](docs/jade_lizard/backtest_results_and_interpretation.md) |
+| **Defined-Risk Jade Lizard** *(CLI)* | Selective zero-upside-risk premium (`Credit >= Call Width`, `VRP >= 0`, `Close > SMA200`; presets: `standard`, `mid_28dte`, `fast_21dte`, `high_iv`) | 4-leg `XSP` / `^GSPC` (Short Put Spread + Narrow Call Spread) | 12y (`$20k` `XSP` net): `standard` `PF 6.48` (`+4.2%` CAGR, `5.8%` DD); `mid_28dte` `PF 10.52` (`+6.4%`); `fast_21dte` `PF 6.49` (`+12.9%` CAGR, `7.9%` DD) | [How to Read](docs/guides/how_to_read_jade_lizard_action_plan.md) · [Docs](docs/jade_lizard/backtest_results_and_interpretation.md) |
 
 > **Full walkthroughs:** See [Strategies, Signal Tiers & Execution Instruments](docs/guides/strategies_and_instruments.md) for JDB Tier 1/Tier 2/Monthly priority rules, instrument mode selection (`auto`/`options`/`mes`/`emini`/`both`/`jdb_original`), and CME futures contract specs — and [Trading & Strategy Glossary](docs/guides/glossary.md) for every plain-English term (`Secular`, `VRP`, `IBS`, `Golden Pocket`, `1R`, `Cake+Cherry`, `GBp`, exit codes).
 
@@ -96,7 +96,7 @@ python run.py timeflies --profile small_20k_rut --refresh-cache
 python run.py mr --account 20000                                   # Connors RSI(2)+IBS -> reports/rsi2_ibs_action_plan.md
 python run.py vix-curl --account 20000                             # VIX Panic Curl -> reports/vix_curl_action_plan.md
 python run.py ddo --symbol ^GSPC --account 20000                   # DataDrivenOptions -> reports/ddo_weekly_action_plan.md
-python run.py jade-lizard --symbol XSP --account 20000             # Defined-Risk Jade Lizard -> reports/jade_lizard_action_plan.md
+python run.py jade-lizard --preset all --symbol XSP --account 20000  # Defined-Risk Jade Lizard (presets: standard|mid_28dte|fast_21dte|high_iv|all)
 ```
 
 ### Global Discovery, `@JDB_trading` Feed, Positions & Quote Audit
@@ -108,7 +108,7 @@ python run.py jdb-feed add --text '$PLTR 50% fib short @ 165 SL 180 Tgt 110' --a
 python run.py jdb-feed sync                                        # Sync X API v2 / RSS -> reports/jdb_feed_comparison.md
 python run.py positions list                                       # View live ledger (also: positions add / close)
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
-python run.py test                                                 # Run all 152 offline Python tests
+python run.py test                                                 # Run all 154 offline Python tests
 ```
 
 ---
@@ -146,7 +146,7 @@ Options/
 │       └── static/                  # discovery, jdb_feed, jdb_feed_parser, events, visualizer, scheduler, notifier, web, http_router
 │           ├── index.html & styles.css
 │           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed,portfolio,modals}.js
-└── tests/                           # 152 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
+└── tests/                           # 154 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
 ```
 
 ---

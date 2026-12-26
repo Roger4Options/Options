@@ -21,7 +21,7 @@ Usage:
   options-lab jdb --profile jdb_original_100k        # Explicit Standalone JDB
   options-lab timeflies --profile small_20k_rut
   options-lab ddo --symbol ^GSPC --account 20000     # Standalone DataDrivenOptions Top-3 weekly plan
-  options-lab jade-lizard --symbol XSP --account 20000 # Standalone Defined-Risk Jade Lizard weekly plan
+  options-lab jade-lizard --preset all --symbol XSP --account 20000  # Standalone Defined-Risk Jade Lizard presets
   options-lab mr --account 20000                     # Standalone Connors RSI(2)+IBS CME Micro Scanner
   options-lab vix-curl --account 20000               # Standalone VIX Panic Curl (XSP Put Spread / MES) Scanner
   options-lab discover --universe global_all         # Global Opportunity Discovery (~193 US+EU/UK + live Yahoo screener)

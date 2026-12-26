@@ -1,38 +1,35 @@
-# Defined-Risk Jade Lizard — Weekly Action Plan (`2026-12-11`)
+# Defined-Risk Jade Lizard — All-Presets Comparison (`2026-12-11`)
 
-*Generated: `2026-12-25T14:22:44` | Underlying: **`XSP`** | Account: **`$20,000`** | Tranche Cap: **`$3,000`** (`<= 3` staggered tranches)*
+*Generated: `2026-12-26T11:44:15` | Underlying: **`XSP`** | Account: **`$20,000`** | Tranche Cap: **`$3,000`** (`<= 3` staggered tranches)*
 
-> **Scope Note:** Standalone CLI strategy (not wired into the live Web Desk). Always submit as a single **4-leg defined-risk combo limit order** (never naked short put on `$20k`).
-
----
-
-## 1. Current Market & Volatility Regime
-
-| Underlying | Spot | `SMA200` Trend | ATM IV | 20d RVol | **VRP (`IV − RV`)** | IV Cap | Zero-Upside-Risk Check |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`XSP`** | `706.62` | `BELOW` (`737.41`) | `23.2%` | `27.8%` | **`-4.6 pts`** | `<= 35%` | **ZERO RISK** (`+$62` upside cushion) |
+**Regime:** Spot `706.62` | `SMA200` `BELOW` (`737.41`) | ATM IV `23.2%` | 20d RVol `27.8%` | **VRP `-4.6 pts`**
 
 ---
 
-## 2. Weekly Proposal & IBKR 4-Leg Combo Ticket
+## 1. Live Weekly Tickets Across Presets
 
-- **Verdict:** **`STAND_DOWN_NEG_VRP`** — Negative VRP (-4.6 pts < 0) — options underpriced vs realized vol
-- **Order Ticket (`0x` active / `1x` ref):** `SELL 672P / BUY 629P + SELL 748C / BUY 755C (2027-01-22)`
-- **Expiry & Exit:** `2027-01-22` (`42 DTE`) · Hard Exit **`2026-12-31`** (`21 DTE`)
-- **Credit, BPR & Targets:** Net Credit **`+$762`** (Call Width `$700`) | BPR **`$3,538`** | Downside BE **`664.38`** | TP (`50%`): **`+$381`** | SL (`2×`): **`-$1,524`** | Fee Drag: `5.6%`
-- **Per-Lot Greeks:** Delta `+10.6` · Theta **`+$9.61/day`** · Vega `-41.18/1%IV`
+| Preset | DTE -> Exit | Verdict (`Lots`) | Credit / Call W | BPR | Fee Drag | Reference 4-Leg Combo Ticket |
+| :--- | :-: | :--- | :-: | :-: | :-: | :--- |
+| **`standard`** | `42 -> 21` | `STAND_DOWN_NEG_VRP` (`0x`) | `+$762` / `$700` (OK) | `$3,538` | `5.6%` | `SELL 672P / BUY 629P + SELL 748C / BUY 755C (2027-01-22)` |
+| **`mid_28dte`** | `28 -> 10` | `STAND_DOWN_NEG_VRP` (`0x`) | `+$626` / `$600` (OK) | `$2,774` | `6.8%` | `SELL 677P / BUY 643P + SELL 741C / BUY 747C (2027-01-08)` |
+| **`fast_21dte`** | `20 -> 7` | `STAND_DOWN_NEG_VRP` (`0x`) | `+$522` / `$400` (OK) | `$2,378` | `8.1%` | `SELL 681P / BUY 652P + SELL 735C / BUY 739C (2026-12-31)` |
+| **`high_iv`** | `42 -> 21` | `STAND_DOWN_NEG_VRP` (`0x`) | `+$783` / `$800` (FAIL) | `$3,517` | `5.4%` | `SELL 672P / BUY 629P + SELL 748C / BUY 756C (2027-01-22)` |
 
 ---
 
-## 3. 12-Year Backtest Context (Same Account & Guards, Net of IBKR Fees & Slippage)
+## 2. 12-Year Backtest Comparison (Net of IBKR Fees & Slippage)
 
-| Period | Trades | Win Rate | Profit Factor | Net CAGR | Total Return | MTM Max DD | Sharpe | Avg Hold | Total Costs |
+| Preset | Trades | Win Rate | Profit Factor | Net CAGR | Total Return | MTM Max DD | Sharpe | Avg Hold | Total Costs |
 | :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| `2015-01-09 -> 2026-12-11 (11.9y)` | `67` | `86.6%` | **`6.48`** | `+4.2%` | `+63.9%` | `5.8%` | `2.16` | `16.0d` | `$1,929` |
+| **`standard`** | `67` | `86.6%` | **`6.48`** | `+4.2%` | `+63.9%` | `5.8%` | `2.16` | `16.0d` | `$1,929` |
+| **`mid_28dte`** | `73` | `87.7%` | **`10.52`** | `+6.4%` | `+109.8%` | `7.8%` | `3.17` | `13.4d` | `$3,456` |
+| **`fast_21dte`** | `135` | `91.1%` | **`6.49`** | `+12.9%` | `+324.3%` | `7.9%` | `3.31` | `9.9d` | `$14,670` |
+| **`high_iv`** | `64` | `82.8%` | **`2.5`** | `+2.8%` | `+39.4%` | `16.5%` | `0.86` | `16.2d` | `$1,929` |
 
 ---
 
-## 4. Live Execution Checklist (EU Trader)
-1. **Verify Live Zero-Upside-Risk Rule:** In IBKR OptionTrader, confirm `Net Combo Mid Credit >= Call Spread Width` before transmitting (never introduce upside risk).
-2. **4-Leg Defined-Risk Only:** Always include the `~10Δ` protective Long Put (`+1 LP`) so BPR is strictly capped inside `<= 15%` of account equity.
-3. **Exit Discipline:** Place a GTC closing combo limit at `50%` credit profit, monitor `-2×` credit stop loss, and close cleanly at `21 DTE` (`hard_exit_date`) regardless of PnL.
+## 3. Preset Guide
+- **`--preset standard`** (*Standard (42->21 DTE, 1.0% Call)*): Conservative 42->21 DTE default: ultra-low 5.8% MTM DD, PF 6.48, +4.2% CAGR on $20k XSP.
+- **`--preset mid_28dte`** (*Mid-Cycle (28->10 DTE, 0.8% Call)*): Balanced 28->10 DTE sweet spot: PF 10.52 (8.74 harsh 2x slip), +6.4% CAGR, 7.8% DD.
+- **`--preset fast_21dte`** (*Fast-Cycle (21->7 DTE, 0.6% Call)*): High-velocity 21->7 DTE $20k compounder: PF 6.49 (5.58 harsh), +12.9% CAGR (+10.7% harsh), 7.9% DD.
+- **`--preset high_iv`** (*High-IV Handover (42->21 DTE, IV 18-45%, No MA200)*): Vol-spike / bear-bounce overlay active when IV is 18-45% & VRP >= 0 (PF 2.50, +2.8% CAGR, 16.5% DD).

@@ -19,12 +19,16 @@ from options_lab import cli  # noqa: E402
 from options_lab.core.data import Bar  # noqa: E402
 from options_lab.strategies.jade_lizard.advisor import (  # noqa: E402
     JadeLizardAdvisorConfig,
+    render_jade_lizard_comparison_markdown,
     render_jade_lizard_markdown,
     run_jade_lizard_advisor,
+    run_jade_lizard_preset_comparison,
 )
 from options_lab.strategies.jade_lizard.backtest import (  # noqa: E402
+    JADE_LIZARD_PRESETS,
     JadeLizardConfig,
     build_jade_lizard_structure,
+    get_jade_lizard_preset,
     run_jade_lizard_backtest,
 )
 from options_lab.strategies.timeflies.backtest import generate_synthetic_rut_daily_bars  # noqa: E402
@@ -213,6 +217,92 @@ class TestJadeLizardStrategy(unittest.TestCase):
             payload = json.loads(json_out.read_text(encoding="utf-8"))
             self.assertEqual(payload["symbol"], "XSP")
             self.assertIn("proposal", payload)
+
+    def test_presets_config_overrides_low_iv_guard_and_comparison(self) -> None:
+        self.assertEqual(set(JADE_LIZARD_PRESETS.keys()), {"standard", "mid_28dte", "fast_21dte", "high_iv"})
+        fast = get_jade_lizard_preset("FAST_21DTE")
+        self.assertEqual((fast.dte, fast.exit_dte, fast.call_width_pct), (21, 7, 0.006))
+        with self.assertRaises(ValueError):
+            get_jade_lizard_preset("unknown_preset")
+
+        bt_cfg = JadeLizardConfig.from_preset("mid_28dte", symbol="^GSPC", dte=30)
+        self.assertEqual(bt_cfg.symbol, "^GSPC")
+        self.assertEqual(bt_cfg.dte, 30)  # explicit override wins over preset 28
+        self.assertEqual(bt_cfg.exit_dte, 10)
+        self.assertAlmostEqual(bt_cfg.call_width_pct, 0.008)
+
+        # high_iv preset must trigger STAND_DOWN_LOW_IV when ATM IV < 18%
+        up = _make_trend_bars(240, start_px=500.0, slope=0.001)
+        acfg_hi = JadeLizardAdvisorConfig.from_preset("high_iv")
+        self.assertFalse(acfg_hi.require_above_ma200)
+        self.assertAlmostEqual(acfg_hi.min_iv_floor_pct, 18.0)
+        rep_lo = run_jade_lizard_advisor(
+            up, {b.date: 0.14 for b in up}, {"strike_step": 1.0}, acfg_hi, include_backtest=False
+        )
+        self.assertEqual(rep_lo["proposal"]["verdict"], "STAND_DOWN_LOW_IV")
+
+        # All-presets comparison engine & markdown renderer
+        iv_ok = {b.date: 0.24 for b in up}
+        comp = run_jade_lizard_preset_comparison(
+            up, iv_ok, {"strike_step": 1.0}, account_size=25_000.0, include_backtest=False
+        )
+        self.assertEqual(comp["preset"], "all")
+        self.assertEqual([r["preset"] for r in comp["presets"]], ["standard", "mid_28dte", "fast_21dte", "high_iv"])
+        md = render_jade_lizard_comparison_markdown(comp)
+        self.assertIn("All-Presets Comparison", md)
+        for pname in JADE_LIZARD_PRESETS:
+            self.assertIn(pname, md)
+
+    def test_cli_jade_lizard_preset_all_and_single_override_offline(self) -> None:
+        up = _make_trend_bars(240, start_px=500.0, slope=0.001)
+        iv_ok = {b.date: 0.24 for b in up}
+        with tempfile.TemporaryDirectory() as tmp:
+            md_all = Path(tmp) / "all.md"
+            json_all = Path(tmp) / "all.json"
+            md_fast = Path(tmp) / "fast.md"
+            json_fast = Path(tmp) / "fast.json"
+            with mock.patch(
+                "options_lab.strategies.jade_lizard.advisor.load_symbol_and_vol_series",
+                return_value=(up, iv_ok, {"strike_step": 1.0}),
+            ):
+                rc1 = cli.main(
+                    [
+                        "jade-lizard",
+                        "--preset",
+                        "all",
+                        "--symbol",
+                        "XSP",
+                        "--account",
+                        "20000",
+                        "--no-backtest",
+                        "--md-out",
+                        str(md_all),
+                        "--json-out",
+                        str(json_all),
+                    ]
+                )
+                rc2 = cli.main(
+                    [
+                        "jade-lizard",
+                        "--preset",
+                        "fast_21dte",
+                        "--dte",
+                        "24",
+                        "--no-backtest",
+                        "--md-out",
+                        str(md_fast),
+                        "--json-out",
+                        str(json_fast),
+                    ]
+                )
+            self.assertEqual(rc1, 0)
+            self.assertEqual(rc2, 0)
+            p_all = json.loads(json_all.read_text(encoding="utf-8"))
+            self.assertEqual(p_all["preset"], "all")
+            self.assertEqual(len(p_all["presets"]), 4)
+            p_fast = json.loads(json_fast.read_text(encoding="utf-8"))
+            self.assertEqual(p_fast["preset"], "fast_21dte")
+            self.assertEqual(p_fast["proposal"]["exit_dte"], 7)
 
 
 if __name__ == "__main__":
