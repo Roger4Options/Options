@@ -1,6 +1,6 @@
 # Hybrid Asset Allocation (HAA) — Monthly Collateral Action Plan (`2026-12-24`)
 
-*Generated: `2026-12-26T12:44:42` | Preset: **`HAA-Balanced (Canonical Keller 2023, TIP Canary, Top-4)`** | Month: **`2026-12`** | Currency: **`PLN`***
+*Generated: `2026-12-26T13:24:53` | Preset: **`HAA-Balanced (Canonical Keller 2023, TIP Canary, Top-4)`** | Month: **`2026-12`** | Currency: **`PLN`***
 
 > **Scope Note:** Standalone monthly CLI strategy (not wired into the live Web Desk). Rebalance **once per month** on the final trading day EOD using EU UCITS ETFs — ideal for tax-free wrappers like **IKE (0% Belka tax)** or IBKR base collateral.
 
@@ -21,7 +21,7 @@
 
 | US Signal ETF | **EU UCITS Ticker** | Target Weight | **Target Allocation (PLN)** | Momentum Score | Product Description |
 | :---: | :---: | :-: | :-: | :-: | :--- |
-| `BIL` | **`IB01 / XEON`** | `100.0%` | **`190,000 PLN`** | `+1.69%` | iShares $ Treasury 0-1yr / Xtrackers EUR Overnight |
+| `BIL` | **`IB01 / XEON`** | `100.0%` | **`190,000 PLN`** | `+1.69%` | iShares $ Treasury 0-1yr Acc (TER 0.07%, IE00BGSF1X88; alt Amundi 0.05% / XEON 0.10%) |
 
 ### Ranked Offensive & Defensive Scoreboard
 

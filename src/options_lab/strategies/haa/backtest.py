@@ -30,27 +30,27 @@ from typing import Any, Literal
 
 from options_lab.core.data import Bar
 
-# Canonical US Signal ETF -> Liquid EU UCITS Twin (100% PRIIPs-compliant on IBKR EU)
+# Canonical US Signal ETF -> Best TCO (Tracking Difference + Liquidity + TER) EU UCITS Twin (AtlasETF.pl)
 EU_UCITS_MAP: dict[str, tuple[str, str]] = {
-    "SPY": ("CSPX", "iShares Core S&P 500 UCITS (Acc)"),
-    "QQQ": ("EQQQ / CNDX", "Invesco / iShares Nasdaq-100 UCITS"),
-    "IWM": ("ZPRR / IUSN", "SPDR Russell 2000 / MSCI World Small Cap UCITS"),
-    "EFA": ("IWDA / SWRD", "iShares / SPDR MSCI World UCITS"),
-    "VEA": ("IWDA / SWRD", "iShares / SPDR MSCI World UCITS"),
-    "EEM": ("EIMI", "iShares Core MSCI EM IMI UCITS"),
-    "VWO": ("EIMI", "iShares Core MSCI EM IMI UCITS"),
-    "VGK": ("VEUR / IMEU", "Vanguard / iShares FTSE Developed Europe UCITS"),
-    "EWJ": ("IJPA", "iShares Core MSCI Japan IMI UCITS"),
-    "VNQ": ("IUSP", "iShares US Property Yield UCITS"),
-    "DBC": ("CMOD", "Invesco Bloomberg Commodity UCITS"),
-    "GLD": ("SGLD / IGLN", "Invesco / iShares Physical Gold ETC"),
-    "IEF": ("IDTM / IBTM", "iShares $ Treasury Bond 7-10yr UCITS"),
-    "TLT": ("IDTL / DTLA", "iShares $ Treasury Bond 20+yr UCITS"),
-    "BIL": ("IB01 / XEON", "iShares $ Treasury 0-1yr / Xtrackers EUR Overnight"),
-    "AGG": ("EUNA / AGGU", "iShares Core Global Aggregate Bond UCITS"),
-    "TIP": ("ITPS", "iShares $ TIPS UCITS (Signal Canary Only in HAA)"),
-    "LQD": ("LQDE", "iShares $ Corp Bond UCITS"),
-    "HYG": ("IHYU", "iShares $ High Yield Corp Bond UCITS"),
+    "SPY": ("SPXS / SPYL", "Invesco S&P 500 Swap (TER 0.05%, best TD via 0% US WHT, IE00B3YCGJ38) or SPYL Physical (0.03%, IE000XZSV718)"),
+    "QQQ": ("XNAS / SXRV", "Xtrackers Nasdaq-100 Acc (TER 0.20%, IE00BMFKG444; deepest liquid alt: iShares SXRV/CNDX 0.33%)"),
+    "IWM": ("ZPRR", "SPDR Russell 2000 US Small Cap Acc (TER 0.30%, >3B EUR AUM, tightest spread, IE00BJ38QD84)"),
+    "EFA": ("EXUS", "Xtrackers MSCI World ex-USA Acc (TER 0.15%, IE0006WW1TQ4, liquid true ex-US twin)"),
+    "VEA": ("EXUS", "Xtrackers MSCI World ex-USA Acc (TER 0.15%, IE0006WW1TQ4, liquid true ex-US twin)"),
+    "EEM": ("IS3N / EIMI", "iShares Core MSCI EM IMI Acc (TER 0.18%, >20B EUR AUM, tight TD + spread, IE00BKM4GZ66)"),
+    "VWO": ("IS3N / EIMI", "iShares Core MSCI EM IMI Acc (TER 0.18%, >20B EUR AUM, tight TD + spread, IE00BKM4GZ66)"),
+    "VGK": ("VEUR / IMEU", "Vanguard / iShares FTSE Developed Europe UCITS (TER 0.10%-0.12%, high AUM)"),
+    "EWJ": ("IJPA", "iShares Core MSCI Japan IMI UCITS Acc (TER 0.15%, high AUM)"),
+    "VNQ": ("IUSP / TRET", "iShares US Property Yield Acc (TER 0.40%, IE00BKPT2R27) or VanEck TRET Global REIT (0.25%)"),
+    "DBC": ("CMOD", "Invesco Bloomberg Commodity Swap Acc (TER 0.19%, >2B EUR AUM, IE00BD6FTQ80)"),
+    "GLD": ("SGLD / EGLN", "Invesco / iShares Physical Gold ETC (TER 0.12%, >15B EUR AUM, IE00B579F325 / IE00B4ND3602)"),
+    "IEF": ("SXRM / CBU7", "iShares $ Treasury 7-10yr Acc (TER 0.07%, >5B EUR AUM, tight spread, IE00B3VWN518)"),
+    "TLT": ("DTLA", "iShares $ Treasury 20+yr Acc (TER 0.07%, >5B EUR AUM, tight spread, IE00BFM6TC58)"),
+    "BIL": ("IB01 / XEON", "iShares $ Treasury 0-1yr Acc (0.07%, >15B AUM, IE00BGSF1X88) or XEON EUR (0.10%, LU0290358497)"),
+    "AGG": ("EUNA / AGGU", "iShares Core Global Aggregate Bond UCITS Acc (TER 0.10%, high AUM)"),
+    "TIP": ("ITPS", "iShares $ TIPS UCITS Acc (TER 0.10%; Signal Canary Only in HAA)"),
+    "LQD": ("LQDE", "iShares $ Corp Bond UCITS (TER 0.20%, high AUM)"),
+    "HYG": ("IHYU", "iShares $ High Yield Corp Bond UCITS (TER 0.50%, high AUM)"),
 }
 
 
