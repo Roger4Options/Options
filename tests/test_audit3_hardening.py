@@ -210,8 +210,8 @@ class TestAudit3Hardening(unittest.TestCase):
         from options_lab.core.indicators import compute_bollinger, compute_rsi
         from options_lab.core.paths import resolve_user_data_dir
         from options_lab.core.pricing import bs_price_and_greeks, round_exchange_strike
-        from options_lab.strategies.ddo.advisor import DDOAdvisorConfig, run_ddo_weekly_advisor
-        from options_lab.strategies.ddo.backtest import DDOBacktestConfig, run_ddo_backtest
+        from options_lab.strategies.jade_lizard.advisor import JadeLizardAdvisorConfig, run_jade_lizard_advisor
+        from options_lab.strategies.jade_lizard.backtest import JadeLizardConfig, run_jade_lizard_backtest
         from options_lab.strategies.vix_curl.backtest import VixCurlConfig, run_vix_curl_b1_backtest
 
         # Pricing NaN & option_type validation
@@ -225,12 +225,12 @@ class TestAudit3Hardening(unittest.TestCase):
         self.assertEqual(compute_rsi([100.0] * 5, period=0), [None] * 5)
         self.assertEqual(compute_bollinger([100.0] * 5, period=0)[0], [None] * 5)
 
-        # Short/empty bars in DDO & VIX Curl return complete schema without crashing
-        ddo_res = run_ddo_backtest([], {}, {"strike_step": 5.0}, DDOBacktestConfig())
-        self.assertEqual(ddo_res["trades"], 0)
-        self.assertTrue(math.isfinite(ddo_res["profit_factor"]))
+        # Short/empty bars in Jade Lizard & VIX Curl return complete schema without crashing
+        jl_res = run_jade_lizard_backtest([], {}, {"strike_step": 1.0}, JadeLizardConfig())
+        self.assertEqual(jl_res["trades"], 0)
+        self.assertTrue(math.isfinite(jl_res["profit_factor"]))
         with self.assertRaises(ValueError):
-            run_ddo_weekly_advisor([], {}, {"strike_step": 5.0}, DDOAdvisorConfig(), include_backtest=False)
+            run_jade_lizard_advisor([], {}, {"strike_step": 1.0}, JadeLizardAdvisorConfig(), include_backtest=False)
         vc_res = run_vix_curl_b1_backtest([], [], VixCurlConfig())
         for req_k in ("cagr_pct", "total_return_pct", "max_dd_pct", "sharpe", "avg_hold_days", "total_costs_usd"):
             self.assertIn(req_k, vc_res)

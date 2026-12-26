@@ -1,4 +1,4 @@
-"""Golden regression snapshot tests locking exact backtest metrics across all 7 strategies (13 variants)."""
+"""Golden regression snapshot tests locking exact backtest metrics across all 6 strategies (10 variants)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ if str(SRC_DIR) not in sys.path:
 
 from options_lab.core.data import Bar  # noqa: E402
 from options_lab.strategies import get_strategy  # noqa: E402
-from options_lab.strategies.ddo.backtest import DDOBacktestConfig  # noqa: E402
 from options_lab.strategies.haa.backtest import HAAConfig, generate_synthetic_haa_bars  # noqa: E402
 from options_lab.strategies.jade_lizard.backtest import JadeLizardConfig  # noqa: E402
 from options_lab.strategies.jdb.backtest import StrategyConfig, generate_jdb_synthetic_weekly_bars  # noqa: E402
@@ -114,36 +113,6 @@ GOLDEN_BACKTEST_SNAPSHOTS: dict[str, dict[str, Any]] = {
         "max_drawdown_pct": 3.4,
         "final_equity": 22320.0,
     },
-    "ddo_cps": {
-        "strategy_id": "ddo",
-        "trades": 73,
-        "win_rate_pct": 95.9,
-        "profit_factor": 4.02,
-        "total_return_pct": 83.5,
-        "cagr_pct": 52.7,
-        "max_drawdown_pct": 17.2,
-        "final_equity": 36701.12,
-    },
-    "ddo_bwbf": {
-        "strategy_id": "ddo",
-        "trades": 73,
-        "win_rate_pct": 97.3,
-        "profit_factor": 16.08,
-        "total_return_pct": 101.0,
-        "cagr_pct": 62.7,
-        "max_drawdown_pct": 5.1,
-        "final_equity": 40193.94,
-    },
-    "ddo_1122": {
-        "strategy_id": "ddo",
-        "trades": 44,
-        "win_rate_pct": 95.5,
-        "profit_factor": 6.98,
-        "total_return_pct": 51.9,
-        "cagr_pct": 33.8,
-        "max_drawdown_pct": 7.2,
-        "final_equity": 151875.15,
-    },
     "jade_lizard": {
         "strategy_id": "jade_lizard",
         "trades": 58,
@@ -188,7 +157,7 @@ GOLDEN_BACKTEST_SNAPSHOTS: dict[str, dict[str, Any]] = {
 
 
 class TestBacktestGoldenSnapshots(unittest.TestCase):
-    def test_all_thirteen_strategy_backtests_match_exact_golden_snapshots(self) -> None:
+    def test_all_ten_strategy_backtests_match_exact_golden_snapshots(self) -> None:
         jdb_bars = generate_jdb_synthetic_weekly_bars()
         tf_bars, tf_iv = generate_synthetic_rut_daily_bars(400)
         spy_bars, vix_bars = _make_deterministic_spy_vix_bars()
@@ -212,24 +181,6 @@ class TestBacktestGoldenSnapshots(unittest.TestCase):
             ),
             "vix_curl_b2": get_strategy("vix_curl").run_backtest(
                 spy_bars, symbol="SPY", vix_bars=vix_bars, variant="b2", config=VixCurlConfig()
-            ),
-            "ddo_cps": get_strategy("ddo").run_backtest(
-                tf_bars,
-                vol_map=tf_iv,
-                profile={"strike_step": 5.0},
-                config=DDOBacktestConfig(strategy="DDO_CPS", symbol="SYN_RUT"),
-            ),
-            "ddo_bwbf": get_strategy("ddo").run_backtest(
-                tf_bars,
-                vol_map=tf_iv,
-                profile={"strike_step": 5.0},
-                config=DDOBacktestConfig(strategy="DDO_BWBF", symbol="SYN_RUT"),
-            ),
-            "ddo_1122": get_strategy("ddo").run_backtest(
-                tf_bars,
-                vol_map=tf_iv,
-                profile={"strike_step": 5.0},
-                config=DDOBacktestConfig(strategy="DDO_1122", symbol="SYN_RUT", initial_capital=100_000.0),
             ),
             "jade_lizard": get_strategy("jade_lizard").run_backtest(
                 tf_bars,

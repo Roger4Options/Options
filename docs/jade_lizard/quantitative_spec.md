@@ -11,7 +11,7 @@
   - `^GSPC` (`SPX`, `$100` multiplier, `$5.00` strike increments) — recommended for `>= $100,000` accounts.
 - **Volatility Series:** CBOE `^VIX` daily close divided by `100` as ATM implied volatility anchor (fallback: `1.15 * 20d realized vol` when `^VIX` is missing on a date).
 - **Skew-Adjusted Black-Scholes Surface (`surface_iv`):**
-  - Every leg is priced using `options_lab.core.pricing.bs_price` with `surface_iv(atm_iv, strike, spot, dte)` and risk-free rate `r = 0.04` (same European skew surface used by TimeFlies and DDO).
+  - Every leg is priced using `options_lab.core.pricing.bs_price` with `surface_iv(atm_iv, strike, spot, dte)` and risk-free rate `r = 0.04` (same European skew surface used by TimeFlies).
   - Reverse equity index skew naturally makes OTM puts (`25Δ`/`10Δ`) richer than equidistant OTM calls (`25Δ`), which is the exact structural edge that allows `Total Net Credit >= Call Spread Width`.
 
 ---

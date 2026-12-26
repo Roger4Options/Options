@@ -5,7 +5,7 @@ build-backend = "poetry.core.masonry.api"
 [tool.poetry]
 name = "options-lab"
 version = "1.0.0"
-description = "Cross-platform, zero-dependency Python 3.12 multi-strategy quantitative research, backtesting, and Signal-to-Entry trading desk (TimeFlies, JDB, Connors RSI(2)+IBS, VIX Panic Curl, DDO)."
+description = "Cross-platform, zero-dependency Python 3.12 multi-strategy quantitative research, backtesting, and Signal-to-Entry trading desk (TimeFlies, JDB, Connors RSI(2)+IBS, VIX Panic Curl, Jade Lizard, HAA)."
 authors = ["Options Lab Maintainers"]
 readme = "README.md"
 packages = [{ include = "options_lab", from = "src" }]

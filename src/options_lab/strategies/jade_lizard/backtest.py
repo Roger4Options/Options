@@ -24,7 +24,6 @@ from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_realized_vol
 from options_lab.core.metrics import compute_profit_factor
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
-from options_lab.strategies.ddo.backtest import _compute_net_greeks, strike_for_put_delta
 from options_lab.strategies.timeflies.backtest import (
     OptionContractLeg,
     TimeFliesConfig,
@@ -143,6 +142,59 @@ class JadeLizardConfig:
         }
         kwargs.update({k: v for k, v in overrides.items() if v is not None})
         return cls(**kwargs)
+
+
+def _compute_net_greeks(
+    legs: list[OptionContractLeg],
+    as_of: dt.date,
+    spot: float,
+    atm_iv: float,
+    surf_cfg: TimeFliesConfig,
+) -> dict[str, float]:
+    """Compute true net position Greeks (delta, gamma, theta/day, vega/1% IV) in USD per lot."""
+    net_d = net_g = net_t = net_v = 0.0
+    for leg in legs:
+        rem_days = max(1, (leg.expiry_date - as_of).days)
+        t_yr = rem_days / 365.0
+        iv = surface_iv(spot=spot, strike=leg.strike, t_years=t_yr, atm_iv_30d=atm_iv, cfg=surf_cfg)
+        _, d, g, th, vg = bs_price_and_greeks(spot, leg.strike, t_yr, surf_cfg.risk_free_rate, iv, leg.option_type)
+        mult = leg.qty * 100.0
+        net_d += d * mult
+        net_g += g * mult
+        net_t += th * mult
+        net_v += vg * mult
+    return {
+        "delta": round(net_d, 2),
+        "gamma": round(net_g, 4),
+        "theta_per_day_usd": round(net_t, 2),
+        "vega_per_1pct_iv_usd": round(net_v, 2),
+    }
+
+
+def strike_for_put_delta(
+    spot: float,
+    t_years: float,
+    rate: float,
+    atm_iv: float,
+    target_abs_delta: float,
+    step: float,
+    cfg_surface: TimeFliesConfig,
+) -> float:
+    """Solve for the exchange-rounded Put strike whose skewed-surface |delta| best matches target_abs_delta."""
+    lo_k = max(step, round_to_step(spot * 0.65, step))
+    hi_k = round_to_step(spot * 1.02, step)
+    best_k = round_to_step(spot * 0.95, step)
+    best_err = 999.0
+    k = lo_k
+    while k <= hi_k + 1e-9:
+        iv = surface_iv(spot=spot, strike=k, t_years=t_years, atm_iv_30d=atm_iv, cfg=cfg_surface)
+        _, delta, _, _, _ = bs_price_and_greeks(spot, k, t_years, rate, iv, "put")
+        err = abs(abs(delta) - target_abs_delta)
+        if err < best_err:
+            best_err = err
+            best_k = k
+        k = round(k + step, 4)
+    return round_to_step(best_k, step)
 
 
 def strike_for_call_delta(

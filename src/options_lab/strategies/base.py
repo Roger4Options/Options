@@ -1,10 +1,10 @@
 """
-Uniform Strategy Interface (`typing.Protocol`) and Registry across all 7 Options Lab strategies.
+Uniform Strategy Interface (`typing.Protocol`) and Registry across all 6 Options Lab strategies.
 
 Provides a structural contract (`StrategyAdapter`) with zero inheritance bloat so JDB,
-TimeFlies, Connors RSI(2)+IBS, VIX Panic Curl, DataDrivenOptions, Defined-Risk Jade Lizard,
-and Hybrid Asset Allocation (HAA/BAA) can be discovered, backtested, and evaluated through
-one canonical, statically typed interface.
+TimeFlies, Connors RSI(2)+IBS, VIX Panic Curl, Defined-Risk Jade Lizard, and Hybrid Asset
+Allocation (HAA/BAA) can be discovered, backtested, and evaluated through one canonical,
+statically typed interface.
 """
 
 from __future__ import annotations
@@ -247,51 +247,6 @@ class VixCurlStrategyAdapter:
         return evaluate_vix_curl_snapshot(bars, vix_bars, cfg)
 
 
-class DDOStrategyAdapter:
-    """Adapter bridging DataDrivenOptions (`run_ddo_backtest` / `run_ddo_weekly_advisor`)."""
-
-    meta: StrategyMetadata = StrategyMetadata(
-        id="ddo",
-        name="DataDrivenOptions Weekly Income (CPS / BWBF / 1-1-2-2)",
-        sleeve="ddo",
-        cadence="weekly_friday",
-        directionality="vol_harvest",
-        primary_instruments=("option_spread",),
-        desk_integrated=False,
-        description="Staggered 42-DTE Credit Put Spreads, 21-DTE Broken-Wing Butterflies, and 45-DTE 1-1-2-2 Put Ratios.",
-    )
-
-    def run_backtest(self, bars: list[Bar], **kwargs: Any) -> CanonicalBacktestSummaryDict:
-        from options_lab.strategies.ddo.backtest import DDOBacktestConfig, run_ddo_backtest
-
-        cfg: DDOBacktestConfig = kwargs.get("config") or DDOBacktestConfig()
-        vol_map: dict[dt.date, float] = kwargs.get("vol_map") or {}
-        profile: dict[str, Any] = kwargs.get("profile") or {"strike_step": 5.0}
-        raw = run_ddo_backtest(bars, vol_map, profile, cfg)
-        return {
-            "strategy_id": "ddo",
-            "symbol": str(raw.get("symbol", cfg.symbol)),
-            "trades": int(raw.get("trades", 0)),
-            "win_rate_pct": float(raw.get("win_rate_pct", 0.0)),
-            "profit_factor": raw.get("profit_factor"),
-            "total_return_pct": float(raw.get("total_return_pct", 0.0)),
-            "cagr_pct": float(raw.get("cagr_pct", 0.0)),
-            "max_drawdown_pct": float(raw.get("max_dd_pct", 0.0)),
-            "initial_capital": float(cfg.initial_capital),
-            "final_equity": float(raw.get("final_equity_usd", cfg.initial_capital)),
-            "raw": raw,
-        }
-
-    def run_advisor(self, bars: list[Bar], **kwargs: Any) -> dict[str, Any]:
-        from options_lab.strategies.ddo.advisor import DDOAdvisorConfig, run_ddo_weekly_advisor
-
-        acfg: DDOAdvisorConfig = kwargs.get("advisor_config") or DDOAdvisorConfig()
-        vol_map: dict[dt.date, float] = kwargs.get("vol_map") or {}
-        profile: dict[str, Any] = kwargs.get("profile") or {"strike_step": 5.0}
-        include_bt: bool = bool(kwargs.get("include_backtest", False))
-        return run_ddo_weekly_advisor(bars, vol_map, profile, acfg, include_backtest=include_bt)
-
-
 class JadeLizardStrategyAdapter:
     """Adapter bridging Defined-Risk Jade Lizard (`run_jade_lizard_backtest` / `run_jade_lizard_advisor`)."""
 
@@ -395,7 +350,6 @@ STRATEGY_REGISTRY: dict[StrategyId, StrategyAdapter] = {
     "timeflies": TimeFliesStrategyAdapter(),
     "mean_reversion": MeanReversionStrategyAdapter(),
     "vix_curl": VixCurlStrategyAdapter(),
-    "ddo": DDOStrategyAdapter(),
     "jade_lizard": JadeLizardStrategyAdapter(),
     "haa": HAAStrategyAdapter(),
 }

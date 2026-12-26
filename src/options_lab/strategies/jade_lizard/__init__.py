@@ -15,6 +15,7 @@ from options_lab.strategies.jade_lizard.backtest import (
     get_jade_lizard_preset,
     run_jade_lizard_backtest,
     strike_for_call_delta,
+    strike_for_put_delta,
 )
 
 __all__ = [
@@ -30,4 +31,5 @@ __all__ = [
     "run_jade_lizard_backtest",
     "run_jade_lizard_preset_comparison",
     "strike_for_call_delta",
+    "strike_for_put_delta",
 ]

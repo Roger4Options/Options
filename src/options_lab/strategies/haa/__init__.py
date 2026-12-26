@@ -1,8 +1,11 @@
 """Hybrid Asset Allocation (HAA) & BAA-G12 monthly base-collateral strategy (standalone CLI)."""
 
 from options_lab.strategies.haa.advisor import (
+    SUPPORTED_CURRENCIES,
     HAAAdvisorConfig,
+    format_currency,
     load_haa_universe_bars,
+    normalize_currency,
     render_haa_comparison_markdown,
     render_haa_markdown,
     run_haa_advisor,
@@ -29,10 +32,13 @@ __all__ = [
     "HAAConfig",
     "HAAPreset",
     "HAA_PRESETS",
+    "SUPPORTED_CURRENCIES",
     "evaluate_haa_allocation",
+    "format_currency",
     "generate_synthetic_haa_bars",
     "get_haa_preset",
     "load_haa_universe_bars",
+    "normalize_currency",
     "render_haa_comparison_markdown",
     "render_haa_markdown",
     "run_haa_advisor",

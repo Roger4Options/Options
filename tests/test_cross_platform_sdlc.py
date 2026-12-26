@@ -54,15 +54,17 @@ class TestCrossPlatformSDLC(unittest.TestCase):
 
         # No hardcoded parents[4] root assumptions left in strategy advisors
         for rel in (
-            "src/options_lab/strategies/ddo/advisor.py",
+            "src/options_lab/strategies/jade_lizard/advisor.py",
+            "src/options_lab/strategies/haa/advisor.py",
             "src/options_lab/strategies/mean_reversion/advisor.py",
             "src/options_lab/strategies/vix_curl/advisor.py",
         ):
             self.assertNotIn("parents[4]", (ROOT / rel).read_text(encoding="utf-8"))
 
-        # Standardized docs/ddo filenames matching the other 4 strategies
-        self.assertTrue((ROOT / "docs" / "ddo" / "strategy_report.md").exists())
-        self.assertTrue((ROOT / "docs" / "ddo" / "backtest_results_and_interpretation.md").exists())
+        # Standardized strategy docs filenames across standalone CLI strategies
+        for strat_doc in ("jade_lizard", "haa"):
+            self.assertTrue((ROOT / "docs" / strat_doc / "strategy_report.md").exists())
+            self.assertTrue((ROOT / "docs" / strat_doc / "backtest_results_and_interpretation.md").exists())
 
     def test_installable_cli_resolves_root_and_runs_help(self) -> None:
         resolved = resolve_workspace_root()

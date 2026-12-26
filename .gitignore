@@ -30,5 +30,6 @@ data/signals.db
 data/signals.db-*
 config/alerts.json
 config/social.json
+docs/guides/operating_cadence.md
 out/
 reports/*.json

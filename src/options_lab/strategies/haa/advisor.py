@@ -30,6 +30,29 @@ from options_lab.strategies.haa.backtest import (
     to_monthly_closes,
 )
 
+SUPPORTED_CURRENCIES: tuple[str, ...] = ("USD", "EUR", "PLN")
+
+
+def normalize_currency(currency: str) -> str:
+    """Validate and normalize display currency code (`USD`, `EUR`, or `PLN`)."""
+    code = str(currency or "USD").strip().upper()
+    if code not in SUPPORTED_CURRENCIES:
+        valid = ", ".join(SUPPORTED_CURRENCIES)
+        raise ValueError(f"Unsupported currency '{currency}'. Valid currencies: {valid}")
+    return code
+
+
+def format_currency(amount: float, currency: str = "USD", *, signed: bool = False) -> str:
+    """Format a monetary amount cleanly for USD (`$20,000`), EUR (`€20,000`), or PLN (`190,000 PLN`)."""
+    code = normalize_currency(currency)
+    sign = "+" if (signed and amount > 0) else ("-" if amount < 0 else "")
+    mag = f"{abs(amount):,.0f}"
+    if code == "USD":
+        return f"{sign}${mag}"
+    if code == "EUR":
+        return f"{sign}€{mag}"
+    return f"{sign}{mag} PLN"
+
 
 @dataclasses.dataclass
 class HAAAdvisorConfig:
@@ -38,6 +61,7 @@ class HAAAdvisorConfig:
     collateral_pct: float = 0.70                # Fraction of total account allocated to HAA base collateral
     ibkr_margin_loan_pct: float = 0.70          # Conservative IBKR margin value on UCITS ETF collateral
     preset: str = "balanced"                    # balanced | growth | baa_g12
+    currency: str = "USD"                       # USD | EUR | PLN (display & allocation sizing currency)
     fee_bps_per_side: float = 5.0
     years_history: int = 25
 
@@ -46,6 +70,8 @@ class HAAAdvisorConfig:
         preset = get_haa_preset(preset_name)
         kwargs: dict[str, Any] = {"preset": preset.name}
         kwargs.update({k: v for k, v in overrides.items() if v is not None})
+        if "currency" in kwargs:
+            kwargs["currency"] = normalize_currency(str(kwargs["currency"]))
         return cls(**kwargs)
 
 
@@ -115,12 +141,14 @@ def run_haa_advisor(
         bt_12y = run_haa_backtest(bars_map, cfg_12)
 
     preset_obj = get_haa_preset(acfg.preset)
+    ccy = normalize_currency(acfg.currency)
     return {
         "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
         "as_of": as_of.isoformat(),
         "as_of_month": f"{last_ym[0]}-{last_ym[1]:02d}",
         "preset": preset_obj.name,
         "preset_label": preset_obj.label,
+        "currency": ccy,
         "account_size": acfg.account_size,
         "monthly_deposit_usd": acfg.monthly_deposit_usd,
         "total_after_deposit_usd": total_after_deposit,
@@ -140,26 +168,37 @@ def run_haa_advisor(
 
 
 def render_haa_markdown(report: dict[str, Any]) -> str:
+    ccy = normalize_currency(str(report.get("currency", "USD")))
+
+    def fmt(v: float, signed: bool = False) -> str:
+        return format_currency(float(v), ccy, signed=signed)
     canary_rows = " | ".join(
         f"`{s}`: **`{v:+.2f}%`** ({'OK' if v > 0 else 'TRIPPED'})"
         for s, v in report["canary_scores_pct"].items()
     )
+    is_full_spot = float(report["collateral_pct"]) >= 0.999
+    margin_cell = (
+        "**100% Spot / IKE (No Margin)**"
+        if is_full_spot
+        else f"**`~{fmt(report['est_margin_power_usd'])}`**"
+    )
     lines = [
         f"# Hybrid Asset Allocation (HAA) — Monthly Collateral Action Plan (`{report['as_of']}`)",
         "",
-        f"*Generated: `{report['generated_at']}` | Preset: **`{report['preset_label']}`** | Month: **`{report['as_of_month']}`***",
+        f"*Generated: `{report['generated_at']}` | Preset: **`{report['preset_label']}`** | Month: **`{report['as_of_month']}`** | Currency: **`{ccy}`***",
         "",
-        "> **Scope Note:** Standalone monthly CLI strategy (not wired into the live Web Desk). Rebalance **once per month** on the final trading day EOD using EU UCITS ETFs — never buy US-domiciled ETFs directly from an EU retail account.",
+        "> **Scope Note:** Standalone monthly CLI strategy (not wired into the live Web Desk). Rebalance **once per month** on the final trading day EOD using EU UCITS ETFs — ideal for tax-free wrappers like **IKE (0% Belka tax)** or IBKR base collateral.",
         "",
         "---",
         "",
-        "## 1. Capital & Return-Stacking Budget",
+        "## 1. Capital & Allocation Budget",
         "",
-        "| Current Account | Monthly Deposit | Total Capital | HAA Base Collateral (`{:.0f}%`) | Free Cash Buffer | Est. IBKR Margin Power (for Options Sleeves) |".format(
-            report["collateral_pct"] * 100.0
+        "| Current Account | Monthly Deposit | Total Capital | HAA Target Basket (`{:.0f}%`) | Free Cash Buffer | {} |".format(
+            report["collateral_pct"] * 100.0,
+            "Account Mode" if is_full_spot else "Est. IBKR Margin Power (for Options Sleeves)",
         ),
         "| :-: | :-: | :-: | :-: | :-: | :-: |",
-        f"| `${report['account_size']:,.0f}` | `+${report['monthly_deposit_usd']:,.0f}` | **`${report['total_after_deposit_usd']:,.0f}`** | **`${report['haa_budget_usd']:,.0f}`** | `${report['cash_buffer_usd']:,.0f}` | **`~${report['est_margin_power_usd']:,.0f}`** |",
+        f"| `{fmt(report['account_size'])}` | `{fmt(report['monthly_deposit_usd'], signed=True)}` | **`{fmt(report['total_after_deposit_usd'])}`** | **`{fmt(report['haa_budget_usd'])}`** | `{fmt(report['cash_buffer_usd'])}` | {margin_cell} |",
         "",
         "---",
         "",
@@ -168,14 +207,14 @@ def render_haa_markdown(report: dict[str, Any]) -> str:
         f"- **Regime Verdict:** **`{report['regime']}`**",
         f"- **Canary Momentum:** {canary_rows}",
         "",
-        "| US Signal ETF | **EU UCITS Ticker (IBKR)** | Target Weight | **Target Allocation (USD)** | Momentum Score | Product Description |",
+        f"| US Signal ETF | **EU UCITS Ticker** | Target Weight | **Target Allocation ({ccy})** | Momentum Score | Product Description |",
         "| :---: | :---: | :-: | :-: | :-: | :--- |",
     ]
     for a in report["allocations"]:
         sc_s = f"`{a['momentum_pct']:+.2f}%`" if a["momentum_pct"] is not None else "`n/a`"
         lines.append(
             f"| `{a['signal_symbol']}` | **`{a['eu_ucits']}`** | `{a['weight_pct']:.1f}%` | "
-            f"**`${a['target_usd']:,.0f}`** | {sc_s} | {a['eu_name']} |"
+            f"**`{fmt(a['target_usd'])}`** | {sc_s} | {a['eu_name']} |"
         )
 
     lines.extend(["", "### Ranked Offensive & Defensive Scoreboard", ""])
@@ -192,9 +231,9 @@ def render_haa_markdown(report: dict[str, Any]) -> str:
                 "",
                 "---",
                 "",
-                "## 3. Historical Total-Return Backtest (Net of Rebalance Costs)",
+                "## 3. Historical Total-Return Backtest (USD Signal Basis, Net of Rebalance Costs)",
                 "",
-                "| Window | CAGR | Max DD | Sharpe | Calmar | Time Defensive | Green Years | `2022` | Final Equity (`$20k` base) |",
+                f"| Window | CAGR | Max DD | Sharpe | Calmar | Time Defensive | Green Years | `2022` | Final Equity (`{fmt(report['account_size'])}` base) |",
                 "| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |",
             ]
         )
@@ -206,7 +245,7 @@ def render_haa_markdown(report: dict[str, Any]) -> str:
             lines.append(
                 f"| `{bt['period']}` | **`{bt['cagr_pct']:+.1f}%`** | **`{bt['max_dd_pct']:.1f}%`** | "
                 f"`{bt['sharpe']:.2f}` | `{bt['calmar']:.2f}` | `{bt['defensive_pct']:.0f}%` | "
-                f"`{bt['green_years']}` | {y22_s} | `${bt['final_equity_usd']:,.0f}` |"
+                f"`{bt['green_years']}` | {y22_s} | `{fmt(bt['final_equity_usd'])}` |"
             )
 
     lines.extend(
@@ -214,11 +253,11 @@ def render_haa_markdown(report: dict[str, Any]) -> str:
             "",
             "---",
             "",
-            "## 4. Monthly Execution Checklist (EU IBKR Trader)",
+            "## 4. Monthly Execution Checklist (EU Trader)",
             "1. **Run on Last Trading Day EOD:** Run `python run.py haa --refresh-cache` in the final 30 minutes before U.S. close (or first European morning of the new month).",
             "2. **Buy EU UCITS Twins Only:** Translate US signal tickers using the table above (`TIP` is read as a signal only — never required to buy in HAA).",
-            "3. **Deploy Your Monthly Deposit First:** Funnel your `+$1,000` monthly contribution into under-weight target ETFs to minimize taxable selling turnover.",
-            "4. **Keep Options Overlay Disciplined:** Maintain at least `25%–30%` free cash buffer so `TimeFlies`, `Jade Lizard`, `JDB`, and `Connors RSI(2)+IBS` never risk margin liquidation.",
+            f"3. **Deploy Fresh Cash First:** Funnel any monthly contribution (`{fmt(report['monthly_deposit_usd'], signed=True)}`) into under-weight target ETFs first to minimize turnover.",
+            "4. **Wrapper Choice:** Running HAA at `100%` inside a tax-free wrapper (e.g., Polish **IKE**, `0%` Belka tax) eliminates capital-gains tax on monthly rotations.",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -230,9 +269,11 @@ def run_haa_preset_comparison(
     account_size: float = 20_000.0,
     monthly_deposit_usd: float = 1_000.0,
     collateral_pct: float = 0.70,
+    currency: str = "USD",
     include_backtest: bool = True,
 ) -> dict[str, Any]:
     """Evaluate all 3 Tactical Asset Allocation presets side-by-side (`balanced`, `growth`, `baa_g12`)."""
+    ccy = normalize_currency(currency)
     reports: list[dict[str, Any]] = []
     for pname in HAA_PRESETS:
         acfg = HAAAdvisorConfig.from_preset(
@@ -240,6 +281,7 @@ def run_haa_preset_comparison(
             account_size=account_size,
             monthly_deposit_usd=monthly_deposit_usd,
             collateral_pct=collateral_pct,
+            currency=ccy,
         )
         reports.append(run_haa_advisor(bars_map, acfg, include_backtest=include_backtest))
 
@@ -249,9 +291,11 @@ def run_haa_preset_comparison(
         "as_of": first["as_of"],
         "as_of_month": first["as_of_month"],
         "preset": "all",
+        "currency": ccy,
         "account_size": account_size,
         "monthly_deposit_usd": monthly_deposit_usd,
         "total_after_deposit_usd": first["total_after_deposit_usd"],
+        "collateral_pct": collateral_pct,
         "haa_budget_usd": first["haa_budget_usd"],
         "cash_buffer_usd": first["cash_buffer_usd"],
         "est_margin_power_usd": first["est_margin_power_usd"],
@@ -260,10 +304,16 @@ def run_haa_preset_comparison(
 
 
 def render_haa_comparison_markdown(comp: dict[str, Any]) -> str:
+    ccy = normalize_currency(str(comp.get("currency", "USD")))
+
+    def fmt(v: float) -> str:
+        return format_currency(float(v), ccy)
+    is_full_spot = float(comp.get("collateral_pct", 0.70)) >= 0.999
+    tail_hdr = "Mode: **100% Spot / IKE**" if is_full_spot else f"Est. Margin Power: **`~{fmt(comp['est_margin_power_usd'])}`**"
     lines = [
         f"# Hybrid Asset Allocation (HAA / BAA) — All-Presets Comparison (`{comp['as_of']}`)",
         "",
-        f"*Generated: `{comp['generated_at']}` | Month: **`{comp['as_of_month']}`** | Capital: **`${comp['account_size']:,.0f}` + `${comp['monthly_deposit_usd']:,.0f}` = `${comp['total_after_deposit_usd']:,.0f}`** | Base Collateral: **`${comp['haa_budget_usd']:,.0f}`** | Est. Margin Power: **`~${comp['est_margin_power_usd']:,.0f}`***",
+        f"*Generated: `{comp['generated_at']}` | Month: **`{comp['as_of_month']}`** | Currency: **`{ccy}`** | Capital: **`{fmt(comp['account_size'])}` + `{fmt(comp['monthly_deposit_usd'])}` = `{fmt(comp['total_after_deposit_usd'])}`** | HAA Basket: **`{fmt(comp['haa_budget_usd'])}`** | {tail_hdr}*",
         "",
         "---",
         "",
@@ -274,7 +324,7 @@ def render_haa_comparison_markdown(comp: dict[str, Any]) -> str:
     ]
     for r in comp["presets"]:
         can_s = ", ".join(f"`{k}` {v:+.1f}%" for k, v in r["canary_scores_pct"].items())
-        alloc_s = " + ".join(f"**{a['weight_pct']:.0f}% `{a['eu_ucits']}`** (`{a['signal_symbol']}`, `${a['target_usd']:,.0f}`)" for a in r["allocations"])
+        alloc_s = " + ".join(f"**{a['weight_pct']:.0f}% `{a['eu_ucits']}`** (`{a['signal_symbol']}`, `{fmt(a['target_usd'])}`)" for a in r["allocations"])
         lines.append(f"| **`{r['preset']}`** | **`{r['regime']}`** | {can_s} | {alloc_s} |")
 
     if any(r.get("backtest_full") for r in comp["presets"]):
@@ -311,9 +361,10 @@ def main(argv: list[str] | None = None) -> int:
     preset_choices = [*HAA_PRESETS.keys(), "all"]
     p = argparse.ArgumentParser(description="Hybrid Asset Allocation (HAA / BAA-G12) — Monthly EU Collateral Action Plan (CLI)")
     p.add_argument("--preset", default="balanced", choices=preset_choices, help="Preset: balanced (default), growth, baa_g12, or all")
-    p.add_argument("--account", type=float, default=20_000.0, help="Current account equity in USD (default 20000)")
-    p.add_argument("--deposit", type=float, default=1_000.0, help="Recurring monthly deposit in USD (default 1000)")
-    p.add_argument("--collateral-pct", type=float, default=0.70, help="Share of capital allocated to HAA base collateral (default 0.70)")
+    p.add_argument("--account", type=float, default=20_000.0, help="Current account equity (default 20000)")
+    p.add_argument("--deposit", type=float, default=1_000.0, help="Recurring monthly deposit (default 1000)")
+    p.add_argument("--collateral-pct", type=float, default=0.70, help="Share of capital allocated to HAA basket (default 0.70; use 1.0 for 100%% IKE)")
+    p.add_argument("--currency", default="USD", type=str.upper, choices=list(SUPPORTED_CURRENCIES), help="Display/sizing currency: USD, EUR, or PLN (default USD)")
     p.add_argument("--refresh-cache", action="store_true", help="Refresh Yahoo Finance history cache")
     p.add_argument("--no-backtest", action="store_true", help="Skip multi-decade historical backtest tables")
     p.add_argument("--md-out", type=Path, default=root / "reports" / "haa_monthly_action_plan.md")
@@ -321,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     cache_dir = root / "data" / "cache"
+    ccy = normalize_currency(args.currency)
     if args.preset == "all":
         all_syms = tuple(sorted({s for pr in HAA_PRESETS.values() for s in pr.required_symbols}))
         bars_map = load_haa_universe_bars(all_syms, years=25, cache_dir=cache_dir, refresh_cache=args.refresh_cache)
@@ -329,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
             account_size=args.account,
             monthly_deposit_usd=args.deposit,
             collateral_pct=args.collateral_pct,
+            currency=ccy,
             include_backtest=(not args.no_backtest),
         )
         md = render_haa_comparison_markdown(comp)
@@ -337,7 +390,8 @@ def main(argv: list[str] | None = None) -> int:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(comp, indent=2), encoding="utf-8")
 
-        print(f"\n=== HYBRID ASSET ALLOCATION (ALL PRESETS | {comp['as_of']} | ${comp['total_after_deposit_usd']:,.0f}) ===")
+        tot_s = format_currency(comp["total_after_deposit_usd"], ccy)
+        print(f"\n=== HYBRID ASSET ALLOCATION (ALL PRESETS | {comp['as_of']} | {tot_s}) ===")
         for r in comp["presets"]:
             bt = r.get("backtest_full")
             bt_s = f" | Full: CAGR {bt['cagr_pct']:+.1f}% DD {bt['max_dd_pct']:.1f}% Sharpe {bt['sharpe']:.2f}" if bt else ""
@@ -353,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         account_size=args.account,
         monthly_deposit_usd=args.deposit,
         collateral_pct=args.collateral_pct,
+        currency=ccy,
     )
     rep = run_haa_advisor(bars_map, acfg, include_backtest=(not args.no_backtest))
     md = render_haa_markdown(rep)
@@ -361,10 +416,13 @@ def main(argv: list[str] | None = None) -> int:
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
     args.json_out.write_text(json.dumps(rep, indent=2), encoding="utf-8")
 
-    picks = ", ".join(f"{a['weight_pct']:.0f}% {a['eu_ucits']} (${a['target_usd']:,.0f})" for a in rep["allocations"])
-    print(f"\n=== HAA [{rep['preset'].upper()}] MONTHLY PLAN ({rep['as_of']}, ${rep['total_after_deposit_usd']:,.0f}) ===")
-    print(f"Regime : {rep['regime']} | Collateral: ${rep['haa_budget_usd']:,.0f} | Est Margin Power: ~${rep['est_margin_power_usd']:,.0f}")
-    print(f"Basket : {picks}")
+    picks = ", ".join(f"{a['weight_pct']:.0f}% {a['eu_ucits']} ({format_currency(a['target_usd'], ccy)})" for a in rep["allocations"])
+    tot_s = format_currency(rep["total_after_deposit_usd"], ccy)
+    bud_s = format_currency(rep["haa_budget_usd"], ccy)
+    mode_s = "100% Spot / IKE" if acfg.collateral_pct >= 0.999 else f"Est Margin Power: ~{format_currency(rep['est_margin_power_usd'], ccy)}"
+    print(f"\n=== HAA [{rep['preset'].upper()}] MONTHLY PLAN ({rep['as_of']}, {tot_s}) ===")
+    print(f"Regime : {rep['regime']} | Basket: {bud_s} | {mode_s}")
+    print(f"Picks  : {picks}")
     print(f"Saved  : {args.md_out} & {args.json_out}")
     return 0
 

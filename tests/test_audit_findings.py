@@ -43,7 +43,7 @@ from options_lab.app.web import SignalAppController, _make_handler
 from options_lab.core.data import Bar, _is_cache_fresh, resample_bars
 from options_lab.core.instruments import build_jdb_original_proposal
 from options_lab.portfolio.positions import Position, add_position, close_position, summarize_open_positions
-from options_lab.strategies.ddo.backtest import build_ddo_structure, strike_for_put_delta
+from options_lab.strategies.jade_lizard.backtest import build_jade_lizard_structure, strike_for_put_delta
 from options_lab.strategies.jdb.advisor import AdvisorConfig
 from options_lab.strategies.jdb.backtest import JDBBacktester, StrategyConfig
 from options_lab.strategies.mean_reversion.backtest import RSI2IBSConfig, run_rsi2_ibs_backtest
@@ -53,8 +53,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestAuditFindings(unittest.TestCase):
-    # M1: DDO strike_for_put_delta uses real IV & greeks dict holds real Greeks
-    def test_m1_ddo_strike_responds_to_iv_and_greeks_are_real_greeks(self) -> None:
+    # M1: strike_for_put_delta uses real IV & greeks dict holds real Greeks
+    def test_m1_strike_responds_to_iv_and_greeks_are_real_greeks(self) -> None:
         cfg = TimeFliesConfig(risk_free_rate=0.045)
         k_low_iv = strike_for_put_delta(6800.0, 42 / 365.0, 0.045, 0.14, 0.20, 5.0, cfg)
         k_high_iv = strike_for_put_delta(6800.0, 42 / 365.0, 0.045, 0.28, 0.20, 5.0, cfg)
@@ -62,7 +62,7 @@ class TestAuditFindings(unittest.TestCase):
         self.assertLess(k_high_iv, k_low_iv - 200.0)
         self.assertLess(k_high_iv, 6350.0)
 
-        st = build_ddo_structure("DDO_CPS", dt.date(2026, 12, 18), 6800.0, 0.28, 5.0)
+        st = build_jade_lizard_structure(dt.date(2026, 12, 18), 6800.0, 0.28, 5.0)
         self.assertIsInstance(st["greeks"], dict)
         for key in ("delta", "gamma", "theta_per_day_usd", "vega_per_1pct_iv_usd"):
             self.assertIn(key, st["greeks"])

@@ -17,6 +17,8 @@ if str(SRC_DIR) not in sys.path:
 from options_lab import cli  # noqa: E402
 from options_lab.strategies.haa.advisor import (  # noqa: E402
     HAAAdvisorConfig,
+    format_currency,
+    normalize_currency,
     render_haa_comparison_markdown,
     render_haa_markdown,
     run_haa_advisor,
@@ -142,6 +144,55 @@ class TestHAAStrategy(unittest.TestCase):
             p2 = json.loads(j2.read_text(encoding="utf-8"))
             self.assertEqual(p2["preset"], "growth")
             self.assertEqual(p2["total_after_deposit_usd"], 26_000.0)
+
+    def test_currency_formatting_pln_eur_usd_and_ike_spot_mode(self) -> None:
+        self.assertEqual(format_currency(190_000.0, "pln"), "190,000 PLN")
+        self.assertEqual(format_currency(1_000.0, "PLN", signed=True), "+1,000 PLN")
+        self.assertEqual(format_currency(20_000.0, "EUR"), "€20,000")
+        self.assertEqual(format_currency(20_000.0, "USD"), "$20,000")
+        with self.assertRaises(ValueError):
+            normalize_currency("GBP")
+
+        bmap = generate_synthetic_haa_bars(36)
+        acfg = HAAAdvisorConfig.from_preset(
+            "balanced", account_size=190_000.0, monthly_deposit_usd=0.0, collateral_pct=1.0, currency="PLN"
+        )
+        rep = run_haa_advisor(bmap, acfg, include_backtest=False)
+        self.assertEqual(rep["currency"], "PLN")
+        md = render_haa_markdown(rep)
+        self.assertIn("190,000 PLN", md)
+        self.assertIn("100% Spot / IKE (No Margin)", md)
+        self.assertIn("Target Allocation (PLN)", md)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            md_pln, j_pln = Path(tmp) / "ike.md", Path(tmp) / "ike.json"
+            with mock.patch(
+                "options_lab.strategies.haa.advisor.load_haa_universe_bars",
+                side_effect=lambda syms, **kwargs: {s: bmap[s] for s in syms},
+            ):
+                rc = cli.main(
+                    [
+                        "haa",
+                        "--preset",
+                        "balanced",
+                        "--account",
+                        "190000",
+                        "--deposit",
+                        "0",
+                        "--collateral-pct",
+                        "1.0",
+                        "--currency",
+                        "PLN",
+                        "--no-backtest",
+                        "--md-out",
+                        str(md_pln),
+                        "--json-out",
+                        str(j_pln),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("190,000 PLN", md_pln.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(j_pln.read_text(encoding="utf-8"))["currency"], "PLN")
 
 
 if __name__ == "__main__":

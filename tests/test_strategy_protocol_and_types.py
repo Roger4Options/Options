@@ -60,10 +60,10 @@ def _synthetic_daily_bars(n: int = 260, start_px: float = 450.0) -> list[Bar]:
 
 
 class TestStrategyProtocolAndTypes(unittest.TestCase):
-    def test_all_seven_strategies_satisfy_protocol_and_frozen_metadata(self) -> None:
+    def test_all_six_strategies_satisfy_protocol_and_frozen_metadata(self) -> None:
         self.assertEqual(
             set(STRATEGY_REGISTRY.keys()),
-            {"jdb", "timeflies", "mean_reversion", "vix_curl", "ddo", "jade_lizard", "haa"},
+            {"jdb", "timeflies", "mean_reversion", "vix_curl", "jade_lizard", "haa"},
         )
         for sid, adapter in STRATEGY_REGISTRY.items():
             self.assertIsInstance(adapter, StrategyAdapter)
@@ -78,7 +78,7 @@ class TestStrategyProtocolAndTypes(unittest.TestCase):
         with self.assertRaises(KeyError):
             get_strategy("nonexistent_strategy")
 
-    def test_uniform_backtest_contract_across_all_seven_strategies(self) -> None:
+    def test_uniform_backtest_contract_across_all_six_strategies(self) -> None:
         from options_lab.strategies.haa.backtest import generate_synthetic_haa_bars
 
         daily = _synthetic_daily_bars(280, start_px=500.0)
@@ -92,7 +92,6 @@ class TestStrategyProtocolAndTypes(unittest.TestCase):
             ("timeflies", daily, {"symbol": "IWM", "iv_map": iv_map}),
             ("mean_reversion", daily, {"symbol": "SPY", "timeframe": "D"}),
             ("vix_curl", daily, {"symbol": "SPY", "vix_bars": vix_bars}),
-            ("ddo", daily, {"symbol": "XSP", "vol_map": iv_map, "profile": {"strike_step": 5.0}}),
             ("jade_lizard", daily, {"symbol": "XSP", "vol_map": iv_map, "profile": {"strike_step": 1.0}}),
             ("haa", haa_map["SPY"], {"bars_map": haa_map}),
         ]
@@ -114,8 +113,6 @@ class TestStrategyProtocolAndTypes(unittest.TestCase):
         vc_adv = get_strategy("vix_curl").run_advisor(daily, vix_bars=vix_bars)
         self.assertIn("b1", vc_adv)
         self.assertIn("status", vc_adv["b1"])
-        ddo_adv = get_strategy("ddo").run_advisor(daily, vol_map=iv_map, profile={"strike_step": 5.0})
-        self.assertIn("proposals", ddo_adv)
         jl_adv = get_strategy("jade_lizard").run_advisor(daily, vol_map=iv_map, profile={"strike_step": 1.0})
         self.assertIn("proposal", jl_adv)
         haa_adv = get_strategy("haa").run_advisor(haa_map["SPY"], bars_map=haa_map)

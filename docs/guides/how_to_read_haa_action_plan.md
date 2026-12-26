@@ -7,11 +7,14 @@
 ## 1. Command Usage
 
 ```bash
-# Default HAA-Balanced ($20,000 account + $1,000 monthly deposit, 70% base collateral)
-python run.py haa --account 20000 --deposit 1000 --refresh-cache
+# Polish IKE (190,000 PLN, 0% Belka tax, 100% spot HAA-Balanced)
+python run.py haa --preset balanced --account 190000 --deposit 0 --collateral-pct 1.0 --currency PLN --refresh-cache
 
-# Compare ALL 3 presets side-by-side (balanced, growth, baa_g12)
-python run.py haa --preset all --account 20000 --deposit 1000
+# Default IBKR USD account ($20,000 + $1,000 monthly deposit, 70% base collateral)
+python run.py haa --account 20000 --deposit 1000 --currency USD --refresh-cache
+
+# Compare ALL 3 presets side-by-side in PLN / EUR / USD
+python run.py haa --preset all --account 190000 --deposit 0 --collateral-pct 1.0 --currency PLN
 
 # Run HAA-Growth (QQQ + GLD Top-2) with 60% collateral share
 python run.py haa --preset growth --account 25000 --deposit 1000 --collateral-pct 0.60

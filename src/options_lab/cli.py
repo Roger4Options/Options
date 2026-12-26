@@ -20,7 +20,6 @@ Usage:
   options-lab barbell --profile small_20k            # Explicit Small-Account Barbell (<= $35k guardrail)
   options-lab jdb --profile jdb_original_100k        # Explicit Standalone JDB
   options-lab timeflies --profile small_20k_rut
-  options-lab ddo --symbol ^GSPC --account 20000     # Standalone DataDrivenOptions Top-3 weekly plan
   options-lab jade-lizard --preset all --symbol XSP --account 20000  # Standalone Defined-Risk Jade Lizard presets
   options-lab haa --preset all --account 20000 --deposit 1000        # Standalone HAA / BAA Monthly EU Collateral Plan
   options-lab mr --account 20000                     # Standalone Connors RSI(2)+IBS CME Micro Scanner
@@ -83,7 +82,6 @@ from options_lab.portfolio.positions import (
     close_position,
     load_positions,
 )
-from options_lab.strategies.ddo import advisor as ddo_advisor_mod
 from options_lab.strategies.haa import advisor as haa_advisor_mod
 from options_lab.strategies.jade_lizard import advisor as jade_lizard_mod
 from options_lab.strategies.jdb import advisor as jdb_advisor_mod
@@ -664,8 +662,6 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_jdb(rest)
     if cmd == "timeflies":
         return _cmd_timeflies(rest)
-    if cmd == "ddo":
-        return ddo_advisor_mod.main(rest)
     if cmd == "jade-lizard":
         return jade_lizard_mod.main(rest)
     if cmd == "haa":
