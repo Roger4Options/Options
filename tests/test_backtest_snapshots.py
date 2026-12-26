@@ -1,4 +1,4 @@
-"""Golden regression snapshot tests locking exact backtest metrics across all 6 strategies (10 variants)."""
+"""Golden regression snapshot tests locking exact backtest metrics across all 7 strategies (13 variants)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ if str(SRC_DIR) not in sys.path:
 from options_lab.core.data import Bar  # noqa: E402
 from options_lab.strategies import get_strategy  # noqa: E402
 from options_lab.strategies.ddo.backtest import DDOBacktestConfig  # noqa: E402
+from options_lab.strategies.haa.backtest import HAAConfig, generate_synthetic_haa_bars  # noqa: E402
 from options_lab.strategies.jade_lizard.backtest import JadeLizardConfig  # noqa: E402
 from options_lab.strategies.jdb.backtest import StrategyConfig, generate_jdb_synthetic_weekly_bars  # noqa: E402
 from options_lab.strategies.mean_reversion.backtest import RSI2IBSConfig  # noqa: E402
@@ -153,14 +154,45 @@ GOLDEN_BACKTEST_SNAPSHOTS: dict[str, dict[str, Any]] = {
         "max_drawdown_pct": 31.8,
         "final_equity": 173372.98,
     },
+    "haa_balanced": {
+        "strategy_id": "haa",
+        "trades": 7,
+        "win_rate_pct": 78.3,
+        "profit_factor": 1.89,
+        "total_return_pct": 6.9,
+        "cagr_pct": 3.5,
+        "max_drawdown_pct": 7.2,
+        "final_equity": 21372.17,
+    },
+    "haa_growth": {
+        "strategy_id": "haa",
+        "trades": 6,
+        "win_rate_pct": 82.6,
+        "profit_factor": 3.76,
+        "total_return_pct": 21.7,
+        "cagr_pct": 10.8,
+        "max_drawdown_pct": 7.2,
+        "final_equity": 24335.37,
+    },
+    "haa_baa_g12": {
+        "strategy_id": "haa",
+        "trades": 8,
+        "win_rate_pct": 78.3,
+        "profit_factor": 4.19,
+        "total_return_pct": 19.9,
+        "cagr_pct": 9.9,
+        "max_drawdown_pct": 5.1,
+        "final_equity": 23975.2,
+    },
 }
 
 
 class TestBacktestGoldenSnapshots(unittest.TestCase):
-    def test_all_ten_strategy_backtests_match_exact_golden_snapshots(self) -> None:
+    def test_all_thirteen_strategy_backtests_match_exact_golden_snapshots(self) -> None:
         jdb_bars = generate_jdb_synthetic_weekly_bars()
         tf_bars, tf_iv = generate_synthetic_rut_daily_bars(400)
         spy_bars, vix_bars = _make_deterministic_spy_vix_bars()
+        haa_map = generate_synthetic_haa_bars(36)
 
         actuals = {
             "jdb_linear": get_strategy("jdb").run_backtest(
@@ -204,6 +236,15 @@ class TestBacktestGoldenSnapshots(unittest.TestCase):
                 vol_map=tf_iv,
                 profile={"strike_step": 5.0},
                 config=JadeLizardConfig(symbol="SYN_RUT", initial_capital=100_000.0, max_bpr_allocation_pct=0.25),
+            ),
+            "haa_balanced": get_strategy("haa").run_backtest(
+                haa_map["SPY"], bars_map=haa_map, config=HAAConfig.from_preset("balanced")
+            ),
+            "haa_growth": get_strategy("haa").run_backtest(
+                haa_map["SPY"], bars_map=haa_map, config=HAAConfig.from_preset("growth")
+            ),
+            "haa_baa_g12": get_strategy("haa").run_backtest(
+                haa_map["SPY"], bars_map=haa_map, config=HAAConfig.from_preset("baa_g12")
             ),
         }
 

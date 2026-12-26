@@ -60,10 +60,10 @@ def _synthetic_daily_bars(n: int = 260, start_px: float = 450.0) -> list[Bar]:
 
 
 class TestStrategyProtocolAndTypes(unittest.TestCase):
-    def test_all_six_strategies_satisfy_protocol_and_frozen_metadata(self) -> None:
+    def test_all_seven_strategies_satisfy_protocol_and_frozen_metadata(self) -> None:
         self.assertEqual(
             set(STRATEGY_REGISTRY.keys()),
-            {"jdb", "timeflies", "mean_reversion", "vix_curl", "ddo", "jade_lizard"},
+            {"jdb", "timeflies", "mean_reversion", "vix_curl", "ddo", "jade_lizard", "haa"},
         )
         for sid, adapter in STRATEGY_REGISTRY.items():
             self.assertIsInstance(adapter, StrategyAdapter)
@@ -78,10 +78,13 @@ class TestStrategyProtocolAndTypes(unittest.TestCase):
         with self.assertRaises(KeyError):
             get_strategy("nonexistent_strategy")
 
-    def test_uniform_backtest_contract_across_all_six_strategies(self) -> None:
+    def test_uniform_backtest_contract_across_all_seven_strategies(self) -> None:
+        from options_lab.strategies.haa.backtest import generate_synthetic_haa_bars
+
         daily = _synthetic_daily_bars(280, start_px=500.0)
         vix_bars = [Bar(b.date, 18.0, 20.0, 17.0, 18.5 + (i % 5)) for i, b in enumerate(daily)]
         iv_map = {b.date: 0.20 for b in daily}
+        haa_map = generate_synthetic_haa_bars(36)
         required_keys = CanonicalBacktestSummaryDict.__required_keys__
 
         calls = [
@@ -91,6 +94,7 @@ class TestStrategyProtocolAndTypes(unittest.TestCase):
             ("vix_curl", daily, {"symbol": "SPY", "vix_bars": vix_bars}),
             ("ddo", daily, {"symbol": "XSP", "vol_map": iv_map, "profile": {"strike_step": 5.0}}),
             ("jade_lizard", daily, {"symbol": "XSP", "vol_map": iv_map, "profile": {"strike_step": 1.0}}),
+            ("haa", haa_map["SPY"], {"bars_map": haa_map}),
         ]
         for sid, bars, kwargs in calls:
             with self.subTest(strategy=sid):
@@ -114,6 +118,8 @@ class TestStrategyProtocolAndTypes(unittest.TestCase):
         self.assertIn("proposals", ddo_adv)
         jl_adv = get_strategy("jade_lizard").run_advisor(daily, vol_map=iv_map, profile={"strike_step": 1.0})
         self.assertIn("proposal", jl_adv)
+        haa_adv = get_strategy("haa").run_advisor(haa_map["SPY"], bars_map=haa_map)
+        self.assertIn("allocations", haa_adv)
 
     def test_strict_typeddict_payload_contracts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

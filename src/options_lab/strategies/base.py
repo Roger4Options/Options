@@ -1,9 +1,10 @@
 """
-Uniform Strategy Interface (`typing.Protocol`) and Registry across all 6 Options Lab strategies.
+Uniform Strategy Interface (`typing.Protocol`) and Registry across all 7 Options Lab strategies.
 
 Provides a structural contract (`StrategyAdapter`) with zero inheritance bloat so JDB,
-TimeFlies, Connors RSI(2)+IBS, VIX Panic Curl, DataDrivenOptions, and Defined-Risk Jade Lizard
-can be discovered, backtested, and evaluated through one canonical, statically typed interface.
+TimeFlies, Connors RSI(2)+IBS, VIX Panic Curl, DataDrivenOptions, Defined-Risk Jade Lizard,
+and Hybrid Asset Allocation (HAA/BAA) can be discovered, backtested, and evaluated through
+one canonical, statically typed interface.
 """
 
 from __future__ import annotations
@@ -341,6 +342,54 @@ class JadeLizardStrategyAdapter:
         return run_jade_lizard_advisor(bars, vol_map, profile, acfg, include_backtest=include_bt)
 
 
+class HAAStrategyAdapter:
+    """Adapter bridging Hybrid Asset Allocation (`run_haa_backtest` / `run_haa_advisor`)."""
+
+    meta: StrategyMetadata = StrategyMetadata(
+        id="haa",
+        name="Hybrid Asset Allocation (HAA / BAA-G12)",
+        sleeve="haa",
+        cadence="monthly_eom",
+        directionality="tactical_allocation",
+        primary_instruments=("ucits_etf", "us_etf"),
+        desk_integrated=False,
+        description=(
+            "Monthly TIP-canary Tactical Asset Allocation (EU UCITS base-collateral engine "
+            "with ultra-low drawdown and recurring deposit rebalance sizing; standalone CLI)."
+        ),
+    )
+
+    def run_backtest(self, bars: list[Bar], **kwargs: Any) -> CanonicalBacktestSummaryDict:
+        from options_lab.strategies.haa.backtest import HAAConfig, run_haa_backtest
+
+        cfg: HAAConfig = kwargs.get("config") or HAAConfig()
+        bars_map: dict[str, list[Bar]] = kwargs.get("bars_map") or {s: bars for s in cfg.required_symbols}
+        raw = run_haa_backtest(bars_map, cfg)
+        return {
+            "strategy_id": "haa",
+            "symbol": f"HAA_{cfg.preset.upper()}",
+            "trades": int(raw.get("rebalances", 0)),
+            "win_rate_pct": float(raw.get("win_rate_pct", 0.0)),
+            "profit_factor": raw.get("profit_factor"),
+            "total_return_pct": float(raw.get("total_return_pct", 0.0)),
+            "cagr_pct": float(raw.get("cagr_pct", 0.0)),
+            "max_drawdown_pct": float(raw.get("max_dd_pct", 0.0)),
+            "initial_capital": float(cfg.initial_capital),
+            "final_equity": float(raw.get("final_equity_usd", cfg.initial_capital)),
+            "raw": raw,
+        }
+
+    def run_advisor(self, bars: list[Bar], **kwargs: Any) -> dict[str, Any]:
+        from options_lab.strategies.haa.advisor import HAAAdvisorConfig, run_haa_advisor
+        from options_lab.strategies.haa.backtest import get_haa_preset
+
+        acfg: HAAAdvisorConfig = kwargs.get("advisor_config") or HAAAdvisorConfig()
+        preset_obj = get_haa_preset(acfg.preset)
+        bars_map: dict[str, list[Bar]] = kwargs.get("bars_map") or {s: bars for s in preset_obj.required_symbols}
+        include_bt: bool = bool(kwargs.get("include_backtest", False))
+        return run_haa_advisor(bars_map, acfg, include_backtest=include_bt)
+
+
 STRATEGY_REGISTRY: dict[StrategyId, StrategyAdapter] = {
     "jdb": JDBStrategyAdapter(),
     "timeflies": TimeFliesStrategyAdapter(),
@@ -348,6 +397,7 @@ STRATEGY_REGISTRY: dict[StrategyId, StrategyAdapter] = {
     "vix_curl": VixCurlStrategyAdapter(),
     "ddo": DDOStrategyAdapter(),
     "jade_lizard": JadeLizardStrategyAdapter(),
+    "haa": HAAStrategyAdapter(),
 }
 
 
