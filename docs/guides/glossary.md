@@ -1,6 +1,6 @@
 # Trading & Strategy Glossary (All Strategies & App Terms)
 
-A plain-English reference for every trading, options, risk, quantitative, and signal term used across **Options Lab** — covering **TimeFlies**, **JDB (`@JDB_trading`)**, **Connors `RSI(2) + IBS`**, **VIX Panic Curl**, **DataDrivenOptions (`DDO`)**, and the **Global Discovery Engine**.
+A plain-English reference for every trading, options, risk, quantitative, and signal term used across **Options Lab** — covering all 6 strategies (**HAA / BAA-G12**, **JDB (`@JDB_trading`)**, **TimeFlies**, **Connors `RSI(2) + IBS`**, **Defined-Risk Jade Lizard**, and **VIX Panic Curl**) plus the **Global Discovery Engine** and **Unified Today Board**.
 
 ---
 
@@ -12,7 +12,7 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 4. [Sleeve 1 — TimeFlies Terms](#4-sleeve-1--timeflies-terms)
 5. [Sleeve 2 — JDB (`@JDB_trading`) Terms](#5-sleeve-2--jdb-jdb_trading-terms)
 6. [Sleeve 3 — Connors `RSI(2) + IBS` Mean-Reversion Terms](#6-sleeve-3--connors-rsi2--ibs-mean-reversion-terms)
-7. [Standalone Scanners (`VIX Panic Curl` & `DDO`) Terms](#7-standalone-scanners-vix-panic-curl--ddo-terms)
+7. [HAA Collateral, Jade Lizard & VIX Panic Curl Terms](#7-haa-collateral-jade-lizard--vix-panic-curl-terms)
 8. [Global Discovery & International Exchange Terms](#8-global-discovery--international-exchange-terms)
 9. [Live App Signal States & Exit Alert Codes](#9-live-app-signal-states--exit-alert-codes)
 
@@ -62,20 +62,20 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 | **`ATM` / `ITM` / `OTM`** | **At-The-Money** (strike ≈ current price), **In-The-Money** (has intrinsic value), **Out-Of-The-Money** (pure time value; cheaper, higher leverage). | TimeFlies centers around ATM/OTM strikes; JDB Cherry ladders buy OTM strikes (`K1`/`K2`/`K3`). |
 | **`DTE` (Days to Expiration)** | Calendar days remaining until an option contract expires. | Tracked live on every open option position; drives TimeFlies `2 DTE` exit and the **Quick 50% TP** rule. |
 | **Delta (`Δ`)** | How much an option's price moves for a `$1` move in the underlying (also roughly approximates probability of expiring ITM, e.g., `25Δ` ≈ 25% chance). | TimeFlies aims near `0 Δ` (delta-neutral); `VIX Panic Curl` sells `25Δ` put spreads. |
-| **Theta (`Θ`)** | Daily time decay — how much value an option loses each day as expiration approaches. | **Positive Theta** (TimeFlies, DDO, VIX Curl) earns money as time passes; **Negative Theta** (long JDB debit spreads) pays for convexity. |
+| **Theta (`Θ`)** | Daily time decay — how much value an option loses each day as expiration approaches. | **Positive Theta** (TimeFlies, Jade Lizard, VIX Curl) earns money as time passes; **Negative Theta** (long JDB debit spreads) pays for convexity. |
 | **Gamma (`Γ`)** | How fast Delta accelerates as price moves — explodes sharply in the final 2 days before expiration ("gamma risk"). | Why TimeFlies enforces a strict **`2 DTE` exit** on Wednesday instead of holding into Friday expiration. |
-| **Vega (`ν`)** | Sensitivity of an option's price to a `1%` change in Implied Volatility (`IV`). | Short-vol trades (`VIX Panic Curl`, `DDO`) profit when IV drops (positive IV crush). |
-| **`IV` (Implied Volatility)** | The market's forward-looking forecast of annualized volatility priced into option premiums (e.g., `^VIX` for S&P 500, `^RVX` for Russell 2000). | Determines option richness and triggers TimeFlies / VIX Panic Curl entry gates. |
+| **Vega (`ν`)** | Sensitivity of an option's price to a `1%` change in Implied Volatility (`IV`). | Short-vol trades (`VIX Panic Curl`, `Jade Lizard`) profit when IV drops (positive IV crush). |
+| **`IV` (Implied Volatility)** | The market's forward-looking forecast of annualized volatility priced into option premiums (e.g., `^VIX` for S&P 500, `^RVX` for Russell 2000). | Determines option richness and triggers TimeFlies / Jade Lizard / VIX Panic Curl entry gates. |
 | **`RV` (Realized Volatility)** | Actual historical price volatility that occurred over recent sessions (typically 20-day annualized). | Compared against `IV` to compute `VRP`. |
-| **`VRP` (Volatility Risk Premium)** | **`IV - RV`** (Implied minus Realized Volatility). Positive `VRP` means options are priced richer than actual movement (tailwind for option sellers). Negative `VRP` means actual swings exceed option pricing (danger for sellers). | TimeFlies and DDO enforce a **Hard `VRP < 0` Stand-Down Guard** (`STAND DOWN — NEG VRP`). |
+| **`VRP` (Volatility Risk Premium)** | **`IV - RV`** (Implied minus Realized Volatility). Positive `VRP` means options are priced richer than actual movement (tailwind for option sellers). Negative `VRP` means actual swings exceed option pricing (danger for sellers). | TimeFlies and Jade Lizard enforce a **Hard `VRP < 0` Stand-Down Guard** (`STAND DOWN — NEG VRP`). |
 | **IV Crush** | Rapid drop in Implied Volatility after a panic or macro event passes, causing option premiums to deflate quickly. | Primary profit driver of **VIX Panic Curl** (`B1`). |
 | **Put Skew** | Downside puts costing significantly more IV than equidistant upside calls because institutions buy crash protection. | Modeled in our Black-Scholes surface (`timeflies/backtest.py`) and explains why JDB verifies put ladders don't ruin `>= 5x` R/R. |
 | **Term Structure** | How IV compares across near-term vs. longer-term expirations (**Contango** = normal, back month higher; **Backwardation** = panic, front month higher). | Modeled in TimeFlies calendar/diagonal pricing. |
 | **Cash-Settled European-Style Options** | Index options (`XSP`, `^RUT`, `^GSPC`) that **cannot be assigned early** and settle cleanly to cash at expiry (no shares delivered). | Essential for EU retail traders to avoid early-assignment surprises and US ETF PRIIPs blocks. |
 | **`PRIIPs`** | EU regulation preventing EU retail investors from directly buying US-domiciled ETFs (like `SPY`, `QQQ`, `IWM`) without a KID document. | Why Options Lab routes EU accounts into **cash-settled index options**, **EU vertical option spreads**, **CME Micro/E-Mini futures**, or **EU/UK linear shares**. |
-| **OCC Holiday-Safe Expiry Snapping** | Automatically rolling option expiration dates backward to the prior open U.S. trading day whenever a Friday falls on a U.S. market holiday (e.g., Good Friday, Christmas, New Year's). | Prevents generating invalid expiration tickets like Dec 25 across TimeFlies, DDO, and VIX Panic Curl. |
+| **OCC Holiday-Safe Expiry Snapping** | Automatically rolling option expiration dates backward to the prior open U.S. trading day whenever a Friday falls on a U.S. market holiday (e.g., Good Friday, Christmas, New Year's). | Prevents generating invalid expiration tickets like Dec 25 across TimeFlies, Jade Lizard, and VIX Panic Curl. |
 | **Vertical Debit Spread** | Buying one option and selling a further-OTM option of the same type/expiry to cut cost and cap risk (**Bull Call Spread** for longs; **Bear Put Spread** for shorts). | Primary JDB options vehicle for small accounts (`$10k–$35k`) and single stocks. |
-| **Vertical Credit Spread** | Selling a closer option and buying a further-OTM protective wing to collect upfront credit with strictly defined max loss (e.g., **Bull Put Credit Spread**). | Used in **VIX Panic Curl (`B1`)** and **DataDrivenOptions (`DDO_CPS`)**. |
+| **Vertical Credit Spread** | Selling a closer option and buying a further-OTM protective wing to collect upfront credit with strictly defined max loss (e.g., **Bull Put Credit Spread**). | Used in **VIX Panic Curl (`B1`)** and the downside/upside wings of **Defined-Risk Jade Lizard**. |
 
 ---
 
@@ -126,16 +126,19 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 
 ---
 
-## 7. Standalone Scanners (`VIX Panic Curl` & `DDO`) Terms
+## 7. HAA Collateral, Jade Lizard & VIX Panic Curl Terms
 
 | Term | Plain-English Meaning |
 | :--- | :--- |
+| **HAA (`Hybrid Asset Allocation`) & `BAA-G12`** | Dr. Wouter Keller's monthly Tactical Asset Allocation models rebalanced once per month EOD into TCO-optimized EU UCITS ETFs (`SPXS/SPYL`, `EXUS`, `IS3N/EIMI`, `SGLD/EGLN`, `SXRM/CBU7`, `IB01/XEON`), providing low-drawdown base collateral (`~70%` IBKR loan value) and external `PLN` IKE allocation. |
+| **`TIP` Canary (`13612U` / `13612W`)** | Inflation-linked Treasury bond (`TIP`) momentum gate (`MS_U = (r_1 + r_3 + r_6 + r_12) / 4`). When `TIP > 0%`, HAA stays **Offensive** in the Top-4 ETFs (`balanced`); when `TIP <= 0%`, HAA rotates `100%` into **Safe Harbor** (`max(IEF, BIL)` → `SXRM/CBU7` or `IB01/XEON`). |
+| **EU UCITS TCO (Tracking Difference + TER + Liquidity)** | Total Cost of Ownership for EU UCITS ETFs: combines headline expense ratio (`TER`), real index **Tracking Difference** (including 0% US dividend withholding tax on synthetic S&P 500 swaps like `SPXS`), and AUM/bid-ask liquidity. |
+| **Defined-Risk Jade Lizard (`option_4leg`)** | 4-leg cash-settled index credit structure (`-25Δ / +10Δ` Put Credit Spread + narrow `-25Δ` Call Credit Spread on `XSP`/`^GSPC`), with presets `fast_21dte` (`21→7 DTE`), `mid_28dte` (`28→10 DTE`), `standard` (`42→21 DTE`), and `high_iv`. |
+| **Zero-Upside-Risk Rule** | Signature Jade Lizard invariant: **`Total Net Credit >= Call Spread Width`**. Even if the index rallies sharply past the short call wing, the trade still closes at a small net profit (`$0` upside risk). |
 | **VIX Panic Spike & Curl** | Waiting for `^VIX` to first spike above panic levels (`>= 25.0` or `>= 28.0`) within the past 5 sessions and then **curl down** (`>= 5%` for `B1`, `>= 6%` for `B2`) off its 5-day peak — confirming panic exhaustion before entering. |
 | **`B1` (`XSP` Put Spread) & `B2` (`1x MES`)** | The two VIX Panic Curl vehicles: `B1` sells a 30-DTE `25Δ` 10-pt `XSP` Bull Put Credit Spread (`50%` TP / `2×` SL / `10 DTE` exit); `B2` buys `1x MES` for a relief bounce (exits at `-20%` VIX drop or `15` trading days). |
 | **TimeFlies Handover** | Because TimeFlies turns OFF when `^VIX > 25%`, VIX Panic Curl steps in during those exact high-IV windows (`67.5%` of its active days happen while TimeFlies is standing down). |
-| **`DDO_CPS` (Credit Put Spread)** | DataDrivenOptions weekly bull put credit spread selling downside OTM puts in positive-VRP environments. |
-| **`DDO_BWBF` (Broken Wing Butterfly)** | DataDrivenOptions asymmetric put/call butterfly tilted to reduce risk on one side while collecting positive theta. |
-| **`DDO_1122` (1-1-2-2 Ratio / Strangle Variant)** | Multi-leg index option structure combining a debit spread with extra OTM short options (capped with protective wings for defined margin). |
+| **Today's Playbook** | Calendar- and regime-aware strip at the top of the **Today** tab that highlights what matters right now (Month-End HAA rebalance, Thursday TimeFlies window, Friday JDB review, Daily `RSI(2)+IBS`, or `VIX >= 25` handover). |
 
 ---
 
@@ -165,7 +168,7 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 | **`FILLED`** | You clicked **Mark Filled**; the trade now lives in `data/positions.json` and is monitored for exit alerts. |
 | **`INVALIDATED`** | Setup broke its stop-loss or IV ceiling before entry and was automatically retired. |
 | **`BLOCKED_HELD` / `BLOCKED_SECTOR` / `BLOCKED_RISK` / `BLOCKED_OPEN`** | Signal triggered, but automatically blocked because you already hold that ticker, its sector is at `2/2`, your `10%` open risk budget is full, or a TimeFlies cycle is already open. |
-| **`STAND DOWN — NEG VRP`** / **`STAND_DOWN_BEAR`** | Hard regime guard active (negative Volatility Risk Premium for TimeFlies/DDO, or price `< SMA200` for Connors `RSI(2)+IBS`). |
+| **`STAND DOWN — NEG VRP`** / **`STAND_DOWN_BEAR`** | Hard regime guard active (negative Volatility Risk Premium for TimeFlies/Jade Lizard, or price `< SMA200` for Connors `RSI(2)+IBS`). |
 
 ### Open-Position Exit Alerts
 | Alert Code | Strategy | Trigger & Recommended Action |

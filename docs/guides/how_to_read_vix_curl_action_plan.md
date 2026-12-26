@@ -1,6 +1,6 @@
 # How to Read the VIX Panic Curl (`VIX Curl`) Action Plan
 
-*Applies to `reports/vix_curl_action_plan.md`, generated via `python run.py vix-curl --account 20000`.*
+*Applies to `reports/vix_curl_action_plan.md`, generated via `python run.py vix-curl --account 20000` (and the live **VIX Panic Curl** card with 30-day `^VIX` SVG chart and **Log B1 / B2** buttons in the Web Desk **Today** tab).*
 
 ## 1. Quick Daily Routine (When `^VIX` Spikes Above 25)
 1. Run `python run.py vix-curl --account 20000 --refresh-cache --no-backtest`.

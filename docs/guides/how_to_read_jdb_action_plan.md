@@ -29,18 +29,18 @@ Then read `reports/jdb_live_action_plan.md` strictly **top to bottom**:
 ## Header Line — Risk & Guardrail Settings
 
 Example line:
-> *Generated: `2026-12-12T15:08:33` | Account: `\$20,000` | Risk/Trade: `5.0%` (`\$1,000`) | Sector Cap: `Max 2/Category` | Short Gate: `QQQ < Weekly EMA20`*
+> *Generated: `2026-12-12T15:08:33` | Account: `$20,000` | Risk/Trade: `5.0%` (`$1,000`) | Sector Cap: `Max 2/Category` | Short Gate: `QQQ < Weekly EMA20`*
 
 | Field | What It Controls | Important Interaction to Watch |
 | :--- | :--- | :--- |
-| **`Account` & `Risk/Trade`** | Defines `1R = Account × Risk/Trade` (e.g., `\$20,000 × 5% = \$1,000`, or `\$20,000 × 1% = \$200`). | Every position size in Sections 3 & 4 is scaled to this exact dollar risk (`1R`). |
+| **`Account` & `Risk/Trade`** | Defines `1R = Account × Risk/Trade` (e.g., `$20,000 × 5% = $1,000`, or `$20,000 × 1% = $200`). | Every position size in Sections 3 & 4 is scaled to this exact dollar risk (`1R`). |
 | **Portfolio Open-Risk Cap (`10%` default)** | Limits total simultaneous open risk to `10%` of equity (`--max-open-risk 0.10`). | At **`1%` risk/trade**, you can hold up to **10** concurrent trades. At **`5%` risk/trade**, you can only hold **2** concurrent trades (`2 × 5% = 10%`) — which is why raising `--risk` from `1%` to `5%` cuts backtest trade count and raises `Max DD` (`31%–40%`). |
-| **Notional Cap (`50%` per trade)** | Caps any single linear stock/ETF position at `50%` of account equity (`\$10,000` on a `\$20,000` account) so tight stops never create dangerous margin leverage. | Whenever `Linear Shares` and `Cake Shares` show the **same number** (e.g., `FXI: 317.9 sh` = `\$10,000`), the 50% notional cap is active and your actual linear risk is *smaller* than `1R`. |
-| **`Instrument Mode` (`options` / `mes` / `both` / `jdb_original`)** | Selects execution vehicle: **`jdb_original`** (authentic `@JDB_trading` **2/3 Linear Cake Shares** + **1/3 3-Strike OTM Option Ladder `K1/K2/K3`**, ~12M DTE, staged hand-off & free `K3` runner), EU **Vertical Option Spreads** (`options`), **CME Micro/E-Mini Futures** (`mes`), or **`both`**. | Larger accounts (`> \$35k`) run **pure JDB** (no TimeFlies barbell) via `python run.py plan --profile jdb_original_100k` or `jdb_original_200k`. Small accounts (`<= \$35k`) use Barbell (`small_20k`) where `0x MES` auto-redirects oversized futures to EU spreads. |
+| **Notional Cap (`50%` per trade)** | Caps any single linear stock/ETF position at `50%` of account equity (`$10,000` on a `$20,000` account) so tight stops never create dangerous margin leverage. | Whenever `Linear Shares` and `Cake Shares` show the **same number** (e.g., `FXI: 317.9 sh` = `$10,000`), the 50% notional cap is active and your actual linear risk is *smaller* than `1R`. |
+| **`Instrument Mode` (`options` / `mes` / `both` / `jdb_original`)** | Selects execution vehicle: **`jdb_original`** (authentic `@JDB_trading` **2/3 Linear Cake Shares** + **1/3 3-Strike OTM Option Ladder `K1/K2/K3`**, ~12M DTE, staged hand-off & free `K3` runner), EU **Vertical Option Spreads** (`options`), **CME Micro/E-Mini Futures** (`mes`), or **`both`**. | Larger accounts (`> $35k`) run **pure JDB** (no TimeFlies barbell) via `python run.py plan --profile jdb_original_100k` or `jdb_original_200k`. Small accounts (`<= $35k`) use Barbell (`small_20k`) where `0x MES` auto-redirects oversized futures to EU spreads. |
 | **`Sector Cap`** | `Max 2/Category` prevents stacking 6 correlated semiconductor or index bets at once. | Only the top 2 highest-scoring setups per category are promoted; extra setups are deferred. |
 | **`Short Gate`** | `QQQ < Weekly EMA20` (validated causal macro filter). | Blocks all Tier 1 & Tier 2 short proposals whenever `QQQ` is above its Weekly `EMA20`. |
 
-> **Sizing Tip for `\$20,000` Accounts:** JDB expects losing streaks (*"wrong more often than right"*). Keeping `--risk` around **`1.0%–2.0%`** (`\$200–\$400` per trade) keeps historical Max Drawdown in the `13%–23%` range and avoids hitting the 2-trade open-risk ceiling.
+> **Sizing Tip for `$20,000` Accounts:** JDB expects losing streaks (*"wrong more often than right"*). Keeping `--risk` around **`1.0%–2.0%`** (`$200–$400` per trade) keeps historical Max Drawdown in the `13%–23%` range and avoids hitting the 2-trade open-risk ceiling.
 
 ---
 
@@ -116,8 +116,8 @@ These setups **already triggered** within the last 4 Weekly bars (`W`) or 2 Mont
 | **`EU Bear Put Spread (At 50% Trigger)` & `Est Spread R/R & Sizing`** | Ready-to-trade defined-risk Bear Put Debit Spread (`Buy K_long Put / Sell K_short Put`, ~180 DTE) sized for your `1R` budget — **no stock shorting or margin borrow required**. Selling the lower-strike put captures the steep equity put skew (`+4` to `+5` vol pts verified in Validation 5) to finance the long put and caps max loss strictly at the net debit paid. |
 
 ### European Trader Note: Handling High-Priced Tickers (`> 1R` for 1 Contract)
-Because 1 US equity/ETF option contract controls **100 shares**, wide spreads on high-priced tickers (`SPY`, `QQQ`, `TSM`, `AMD`, `ASML`, `MU`) can exceed `1R` (`\$1,000`) for a single contract (flagged in the table as `1x min contract costs $X (>1R=$1,000; narrow width or use 1x)`). Two clean EU fixes:
-1. **Narrow the spread width** so 1 contract fits inside your `1R` budget (e.g., on `QQQ`, instead of a `\$110`-wide `665P/555P`, use a `\$25–\$35`-wide OTM spread like `640P/610P` or `600P/570P` costing `\$600–\$900`).
+Because 1 US equity/ETF option contract controls **100 shares**, wide spreads on high-priced tickers (`SPY`, `QQQ`, `TSM`, `AMD`, `ASML`, `MU`) can exceed `1R` (`$1,000`) for a single contract (flagged in the table as `1x min contract costs $X (>1R=$1,000; narrow width or use 1x)`). Two clean EU fixes:
+1. **Narrow the spread width** so 1 contract fits inside your `1R` budget (e.g., on `QQQ`, instead of a `$110`-wide `665P/555P`, use a `$25–$35`-wide OTM spread like `640P/610P` or `600P/570P` costing `$600–$900`).
 2. **Focus on lower-priced liquid ETFs** whose full JDB spreads naturally fit inside `1R` (`IWM`, `EWN`, `EEM`, `FXI`, `EWG`, `XLE`, `TLT`, `UUP`).
 
 ### Critical Option Check Before Executing Any Trade
@@ -125,7 +125,7 @@ Before placing any spread order, plug live broker Bid/Ask quotes into [`src/opti
 ```powershell
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask --risk-usd 1000
 ```
-* **Real-market proof (`2026-12-11` Yahoo Finance Sep 2027 quotes):** Switching `SPY` from naked Cake+Cherry puts (`3.19x` FAIL) to a **Bear Put Spread (`Buy 650P / Sell 570P`)** harvested `+4.97` vol pts of put skew on the short leg and lifted real-market R/R to **`5.20x` [PASS]** (debit `\$12.91` → max profit `\$67.09`) with zero short stock.
+* **Real-market proof (`2026-12-11` Yahoo Finance Sep 2027 quotes):** Switching `SPY` from naked Cake+Cherry puts (`3.19x` FAIL) to a **Bear Put Spread (`Buy 650P / Sell 570P`)** harvested `+4.97` vol pts of put skew on the short leg and lifted real-market R/R to **`5.20x` [PASS]** (debit `$12.91` → max profit `$67.09`) with zero short stock.
 * Always use **limit orders near the combo midpoint** (never market orders on multi-leg option spreads).
 
 ---

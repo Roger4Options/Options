@@ -37,12 +37,12 @@ Fetched 30 years of daily data (`data/cache/*_30y_1d.csv`, 50/50 tickers loaded 
 
 | Run (30y Monthly, 50 Tickers) | Final Equity | Total Return | CAGR | Max DD | Trades | Win Rate | PF | Avg R | Worst R |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **30y Monthly ALL — Linear Only** | `\$141,101` | `+41.1%` | `+1.15%` | `20.9%` | 163 | `32.5%` | `1.36` | `+0.25R` | `-1.12R` |
-| **30y Monthly ALL — Cake + Cherry** | `\$237,066` | `+137.1%` | `+2.92%` | `30.0%` | 184 | `32.6%` | `1.99` | `+0.82R` | `-1.08R` |
+| **30y Monthly ALL — Linear Only** | `$141,101` | `+41.1%` | `+1.15%` | `20.9%` | 163 | `32.5%` | `1.36` | `+0.25R` | `-1.12R` |
+| **30y Monthly ALL — Cake + Cherry** | `$237,066` | `+137.1%` | `+2.92%` | `30.0%` | 184 | `32.6%` | `1.99` | `+0.82R` | `-1.08R` |
 
 * **Monthly Component Attribution (Linear / Cake+Cherry):**
-  * `C3_BB_BULL_LONG`: `56` trades (`PF 3.55`, `+\$68.8k`, `+1.25R` avg) linearly; `62` trades (`PF 6.79`, `+\$186.3k`, `+3.22R` avg, `Max +84.66R`) in Cake+Cherry.
-  * `C2_FIB50_SHORT`: `88` trades (`PF 0.88`, `-\$8.2k`) linearly; `89` trades (`PF 0.72`, `-\$20.5k`, `Max +16.98R`) in Cake+Cherry.
+  * `C3_BB_BULL_LONG`: `56` trades (`PF 3.55`, `+$68.8k`, `+1.25R` avg) linearly; `62` trades (`PF 6.79`, `+$186.3k`, `+3.22R` avg, `Max +84.66R`) in Cake+Cherry.
+  * `C2_FIB50_SHORT`: `88` trades (`PF 0.88`, `-$8.2k`) linearly; `89` trades (`PF 0.72`, `-$20.5k`, `Max +16.98R`) in Cake+Cherry.
   * `C1_MA_BREAK_SHORT` & `C3_C4_TOP_SHORT`: Net losers mechanically (`0%–11%` WR).
 * **Interpretation:** Monthly bars completely eliminate single-bar gap blow-ups (`WorstR = -1.08R` to `-1.12R` across 30 years!), and Monthly `C3_BB_BULL_LONG` is one of the highest-expectancy signals in the entire toolkit. However, mechanical Monthly shorts underperform Weekly shorts because monthly candles react too slowly to fast bear-market crashes.
 
@@ -52,11 +52,11 @@ Fetched 30 years of daily data (`data/cache/*_30y_1d.csv`, 50/50 tickers loaded 
 
 | Scenario (`15y Weekly`, Cake + Cherry) | Half-Spread | IV Mult | Final Equity | Return | CAGR | Max DD | WR | PF | Avg R |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **V2a: Baseline (Idealized)** | `5%` | `0.85x` | `\$704,420` | `+604.4%` | `+13.87%` | `17.2%` | `42.8%` | `1.85` | `+0.51R` |
-| **V2b: Moderate Realistic Friction** | `15%` | `1.15x` | `\$208,268` | `+108.3%` | `+5.00%` | `29.4%` | `39.8%` | `1.28` | `+0.18R` |
-| **V2c: Harsh Friction** | `25%` | `1.30x` | `\$120,079` | `+20.1%` | `+1.23%` | `35.1%` | `39.2%` | `1.06` | `+0.06R` |
-| **V2d: Extreme Friction** | `30%` | `1.50x` | `\$90,111` | `-9.9%` | `-0.69%` | `38.1%` | `38.4%` | `0.97` | `+0.01R` |
-| **V2e: C2 Only — Moderate Friction** | `15%` | `1.15x` | `\$83,551` | `-16.4%` | `-1.19%` | `19.7%` | `38.5%` | `0.71` | `-0.18R` |
+| **V2a: Baseline (Idealized)** | `5%` | `0.85x` | `$704,420` | `+604.4%` | `+13.87%` | `17.2%` | `42.8%` | `1.85` | `+0.51R` |
+| **V2b: Moderate Realistic Friction** | `15%` | `1.15x` | `$208,268` | `+108.3%` | `+5.00%` | `29.4%` | `39.8%` | `1.28` | `+0.18R` |
+| **V2c: Harsh Friction** | `25%` | `1.30x` | `$120,079` | `+20.1%` | `+1.23%` | `35.1%` | `39.2%` | `1.06` | `+0.06R` |
+| **V2d: Extreme Friction** | `30%` | `1.50x` | `$90,111` | `-9.9%` | `-0.69%` | `38.1%` | `38.4%` | `0.97` | `+0.01R` |
+| **V2e: C2 Only — Moderate Friction** | `15%` | `1.15x` | `$83,551` | `-16.4%` | `-1.19%` | `19.7%` | `38.5%` | `0.71` | `-0.18R` |
 
 * **Interpretation:** Roughly **80% of the baseline `+604%` Cake+Cherry return disappears** once realistic OTM put skew (`1.15x` IV) and `15%` spread drag are applied — yet the system still remains comfortably profitable (`+108.3%`, `PF 1.28`) across ALL components. Break-even friction sits around **`25%–28%` half-spread + `1.35x` IV skew**, proving you must restrict Cake+Cherry options to **liquid chains (`< 5%` half-spread)** and avoid paying elevated panic IV.
 
@@ -66,12 +66,12 @@ Fetched 30 years of daily data (`data/cache/*_30y_1d.csv`, 50/50 tickers loaded 
 
 | Scenario (`15y Weekly`, 50 Tickers) | Mode | Cap / Category | Skipped (Cat) | Final Equity | Return | CAGR | Max DD | PF | Avg R | Worst R |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **V3a: Unlimited** | Linear | `∞` | `0` | `\$153,291` | `+53.3%` | `+2.88%` | `35.9%` | `1.13` | `+0.13R` | `-8.10R` |
-| **V3b: Max 2 / Category** | Linear | `2` | `100` | `\$173,282` | `+73.3%` | `+3.73%` | `33.7%` | `1.19` | `+0.18R` | `-8.10R` |
-| **V3c: Max 1 / Category** | Linear | `1` | `251` | `\$184,893` | `+84.9%` | `+4.18%` | **`20.9%`** | **`1.32`** | **`+0.27R`** | **`-3.50R`** |
-| **V3d: Unlimited** | Cake+Cherry | `∞` | `0` | `\$704,420` | `+604.4%` | `+13.87%` | `17.2%` | `1.85` | `+0.51R` | `-5.73R` |
-| **V3e: Max 2 / Category** | Cake+Cherry | `2` | `93` | `\$598,804` | `+498.8%` | `+12.65%` | `15.5%` | `1.89` | `+0.54R` | `-5.73R` |
-| **V3f: Max 1 / Category** | Cake+Cherry | `1` | `242` | `\$478,389` | `+378.4%` | `+10.98%` | **`12.5%`** | **`2.07`** | **`+0.66R`** | `-5.73R` |
+| **V3a: Unlimited** | Linear | `∞` | `0` | `$153,291` | `+53.3%` | `+2.88%` | `35.9%` | `1.13` | `+0.13R` | `-8.10R` |
+| **V3b: Max 2 / Category** | Linear | `2` | `100` | `$173,282` | `+73.3%` | `+3.73%` | `33.7%` | `1.19` | `+0.18R` | `-8.10R` |
+| **V3c: Max 1 / Category** | Linear | `1` | `251` | `$184,893` | `+84.9%` | `+4.18%` | **`20.9%`** | **`1.32`** | **`+0.27R`** | **`-3.50R`** |
+| **V3d: Unlimited** | Cake+Cherry | `∞` | `0` | `$704,420` | `+604.4%` | `+13.87%` | `17.2%` | `1.85` | `+0.51R` | `-5.73R` |
+| **V3e: Max 2 / Category** | Cake+Cherry | `2` | `93` | `$598,804` | `+498.8%` | `+12.65%` | `15.5%` | `1.89` | `+0.54R` | `-5.73R` |
+| **V3f: Max 1 / Category** | Cake+Cherry | `1` | `242` | `$478,389` | `+378.4%` | `+10.98%` | **`12.5%`** | **`2.07`** | **`+0.66R`** | `-5.73R` |
 
 * **Interpretation:** Limiting correlated sector bets (especially `Semiconductors_AI` and `MegaCap_Growth`) is a pure risk-adjusted win: `Max 1–2 / Category` forces the portfolio to pick only the **top 1–2 highest-R/R crossroads per sector**, lifting Profit Factor, Average R, and slashing Max Drawdown.
 
@@ -83,23 +83,23 @@ Strictly causal gate: allow new short entries on week `d` **only if** the leader
 
 | Scenario (`15y Weekly`, 50 Tickers) | Mode | Trades (Reg Skipped) | Final Equity | Return | CAGR | Max DD | WR | PF | Avg R | Worst R |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **V4a: Unfiltered Baseline** | Linear | `466 (0)` | `\$153,291` | `+53.3%` | `+2.88%` | `35.9%` | `35.2%` | `1.13` | `+0.13R` | `-8.10R` |
-| **V4b: Shorts only `SOXX < EMA20`** | Linear | `276 (246)` | `\$272,964` | `+173.0%` | `+6.91%` | `24.6%` | `40.2%` | `1.52` | `+0.45R` | `-3.50R` |
-| **V4c: Shorts only `SOXX < EMA50`** | Linear | `243 (293)` | `\$261,229` | `+161.2%` | `+6.60%` | `23.4%` | `40.3%` | `1.54` | `+0.50R` | `-3.50R` |
-| **V4d: Shorts only `QQQ < EMA20`** | Linear | `250 (273)` | `\$345,514` | `+245.5%` | `+8.60%` | `25.2%` | `43.6%` | `1.72` | `+0.60R` | `-3.50R` |
-| **V4e: Shorts only `QQQ < EMA50`** | Linear | `236 (308)` | `\$278,311` | `+178.3%` | `+7.05%` | `25.7%` | `40.7%` | `1.61` | `+0.54R` | `-3.50R` |
-| **V4f: `MaxCat=2` + `QQQ < EMA20`** | Linear | `232 (273)` | **`\$347,785`** | **`+247.8%`** | **`+8.65%`** | `23.2%` | `44.4%` | **`1.77`** | **`+0.64R`** | `-3.50R` |
-| **V4g: `MaxCat=2` + `QQQ < EMA20` + Stressed Options (`15%`, `1.15x`)** | Cake+Cherry | `235 (277)` | **`\$284,771`** | **`+184.8%`** | **`+7.21%`** | **`13.6%`** | **`48.1%`** | **`1.88`** | **`+0.53R`** | **`-2.67R`** |
-| **V4h: C2 Only + `QQQ < EMA20`** | Linear | `16 (79)` | `\$103,598` | `+3.6%` | `+0.24%` | **`6.9%`** | `43.8%` | `1.36` | `+0.24R` | `-1.05R` |
-| **V4i: C2 Only + `QQQ < EMA20` + Stressed Options (`15%`, `1.15x`)** | Cake+Cherry | `16 (79)` | `\$100,993` | `+1.0%` | `+0.07%` | **`6.8%`** | `43.8%` | `1.11` | `+0.07R` | `-1.03R` |
+| **V4a: Unfiltered Baseline** | Linear | `466 (0)` | `$153,291` | `+53.3%` | `+2.88%` | `35.9%` | `35.2%` | `1.13` | `+0.13R` | `-8.10R` |
+| **V4b: Shorts only `SOXX < EMA20`** | Linear | `276 (246)` | `$272,964` | `+173.0%` | `+6.91%` | `24.6%` | `40.2%` | `1.52` | `+0.45R` | `-3.50R` |
+| **V4c: Shorts only `SOXX < EMA50`** | Linear | `243 (293)` | `$261,229` | `+161.2%` | `+6.60%` | `23.4%` | `40.3%` | `1.54` | `+0.50R` | `-3.50R` |
+| **V4d: Shorts only `QQQ < EMA20`** | Linear | `250 (273)` | `$345,514` | `+245.5%` | `+8.60%` | `25.2%` | `43.6%` | `1.72` | `+0.60R` | `-3.50R` |
+| **V4e: Shorts only `QQQ < EMA50`** | Linear | `236 (308)` | `$278,311` | `+178.3%` | `+7.05%` | `25.7%` | `40.7%` | `1.61` | `+0.54R` | `-3.50R` |
+| **V4f: `MaxCat=2` + `QQQ < EMA20`** | Linear | `232 (273)` | **`$347,785`** | **`+247.8%`** | **`+8.65%`** | `23.2%` | `44.4%` | **`1.77`** | **`+0.64R`** | `-3.50R` |
+| **V4g: `MaxCat=2` + `QQQ < EMA20` + Stressed Options (`15%`, `1.15x`)** | Cake+Cherry | `235 (277)` | **`$284,771`** | **`+184.8%`** | **`+7.21%`** | **`13.6%`** | **`48.1%`** | **`1.88`** | **`+0.53R`** | **`-2.67R`** |
+| **V4h: C2 Only + `QQQ < EMA20`** | Linear | `16 (79)` | `$103,598` | `+3.6%` | `+0.24%` | **`6.9%`** | `43.8%` | `1.36` | `+0.24R` | `-1.05R` |
+| **V4i: C2 Only + `QQQ < EMA20` + Stressed Options (`15%`, `1.15x`)** | Cake+Cherry | `16 (79)` | `$100,993` | `+1.0%` | `+0.07%` | **`6.8%`** | `43.8%` | `1.11` | `+0.07R` | `-1.03R` |
 
 ### Key Stress Years Before vs. After Macro Short Gate (`trades / SumR / PnL`)
 
 | Strategy Variant | `2017` (Low-Vol Bull) | `2022` (Bear Market) | `2024` (AI Bull) | `2025` (Chop / Whip) | `2026` (Bubble Top) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Linear Unfiltered** | `34 / -25.35R / -\$29.6k` | `33 / +15.92R / +\$16.9k` | `40 / -13.34R / -\$22.2k` | `50 / -12.01R / -\$18.2k` | `47 / +8.86R / +\$10.1k` |
-| **Linear `QQQ < EMA20`** | **`6 / -3.54R / -\$4.4k`** | **`28 / +22.48R / +\$47.1k`** | **`11 / +4.85R / +\$18.2k`** | `35 / -15.94R / -\$59.7k` | `26 / +5.17R / +\$14.6k` |
-| **Stressed CC + `Cat2` + `QQQ < EMA20`** | **`6 / +4.91R / +\$5.8k`** | `29 / +2.15R / +\$4.3k` | **`11 / +3.21R / +\$8.1k`** | `31 / -11.80R / -\$35.1k` | **`24 / +5.65R / +\$14.5k`** |
+| **Linear Unfiltered** | `34 / -25.35R / -$29.6k` | `33 / +15.92R / +$16.9k` | `40 / -13.34R / -$22.2k` | `50 / -12.01R / -$18.2k` | `47 / +8.86R / +$10.1k` |
+| **Linear `QQQ < EMA20`** | **`6 / -3.54R / -$4.4k`** | **`28 / +22.48R / +$47.1k`** | **`11 / +4.85R / +$18.2k`** | `35 / -15.94R / -$59.7k` | `26 / +5.17R / +$14.6k` |
+| **Stressed CC + `Cat2` + `QQQ < EMA20`** | **`6 / +4.91R / +$5.8k`** | `29 / +2.15R / +$4.3k` | **`11 / +3.21R / +$8.1k`** | `31 / -11.80R / -$35.1k` | **`24 / +5.65R / +$14.5k`** |
 
 * **Interpretation:** Adding a single causal macro filter (`QQQ < Weekly EMA20` or `SOXX < Weekly EMA20`) is the **highest-impact improvement** in the entire system. It removes ~273 counter-trend short whipsaws during bull markets (`2017`, `2024`), boosts pure Linear-Only CAGR to `+8.65%` (`PF 1.77`) without any option-model assumptions, and eliminates the `AMD` `-8.10R` outlier (`WorstR` drops to `-3.50R` Linear / `-2.67R` Stressed CC). Notice `2025` remained negative because Q1/Q2 2025 briefly broke `QQQ < EMA20` before staging a sharp V-recovery — showing why disciplined `1%` sizing still matters.
 

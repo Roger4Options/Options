@@ -17,7 +17,7 @@ Because Simon sleeps during U.S. market hours, he designed TimeFlies to require 
 | **Core Objective** | Generate modest, repeatable weekly income (**~`+10%`** per cycle on allocated capital) by staying delta-neutral and closing early before expiration-day gamma risk. |
 | **Entry Cadence** | Weekly — typically opened on **Thursdays** (late session) using staggered **Front (`7–14 DTE`, commonly `8 DTE`)** and **Back (`14–21 DTE`, commonly `15 DTE`)** weekly expirations. |
 | **Risk Profile** | **Defined-risk, high win rate (`70%–85%`), negative/left-tail skew** (many steady small/medium wins; risk occurs on sudden multi-sigma crash or melt-up shocks). *Direct complement to JDB's low-win-rate, right-tail convexity system.* |
-| **Capital Allocation** | Conservative **`\$3,000` cash allocated per 1-lot on `RUT`** (even though broker initial margin may display only `\$600–\$1,300`) so the account easily absorbs adverse swings without margin calls. |
+| **Capital Allocation** | Conservative **`$3,000` cash allocated per 1-lot on `RUT`** (even though broker initial margin may display only `$600–$1,300`) so the account easily absorbs adverse swings without margin calls. |
 
 ---
 
@@ -52,9 +52,9 @@ Rather than relying on rigid mechanical delta numbers, Simon visually shapes a s
 ## 3. Entry, Exit & Risk Management Rules
 
 1. **Weekly Entry:** Open late Thursday (`8 DTE` front / `15 DTE` back, or `14 / 21 DTE` slower variant).
-2. **Modest Profit Target (`+10%` of Allocated Capital):** Close the entire 5-leg trade as soon as net PnL reaches **`+10%`** of allocated capital (e.g., `+\$300` on `\$3,000` per lot on `RUT`). Never get greedy holding for the expiration needle.
+2. **Modest Profit Target (`+10%` of Allocated Capital):** Close the entire 5-leg trade as soon as net PnL reaches **`+10%`** of allocated capital (e.g., `+$300` on `$3,000` per lot on `RUT`). Never get greedy holding for the expiration needle.
 3. **Hard Anti-Gamma Time Stop:** Close all open positions **no later than Wednesday night (`2 DTE`) or Thursday morning (`1 DTE`)** before expiration Friday. Holding 5-leg short-gamma structures into 0–1 DTE causes violent, unmanageable PnL swings.
-4. **Stop-Loss Discipline:** Enforce a hard loss limit (typically **`-15%` to `-20%` of allocated capital**, e.g., `-\$450` to `-\$600` per `\$3,000` lot) so one outlier shock week cannot erase 6+ winning weeks.
+4. **Stop-Loss Discipline:** Enforce a hard loss limit (typically **`-15%` to `-20%` of allocated capital**, e.g., `-$450` to `-$600` per `$3,000` lot) so one outlier shock week cannot erase 6+ winning weeks.
 5. **Downside Defense Adjustment:** If an early aggressive selloff threatens the downside breakeven well before exit, Simon utilizes defensive adjustments (such as adding a matching protective **put calendar spread** lower down or rolling legs visually to recenter the curve).
 
 ---
@@ -66,7 +66,7 @@ Rather than relying on rigid mechanical delta numbers, Simon visually shapes a s
 3. **Downside Moves Trigger IV Expansion (Negative Spot–Vol Correlation):** Equity index selloffs normally lift `RVX`/`VIX`, allowing the back-month long put (`+vega`) to partially offset directional delta losses on the downside.
 4. **Markets Spend Most Weeks Inside `±2.5%` Ranges:** In normal regimes, weekly index ranges stay inside the wide Put-Diagonal + Call-BWB tent long enough to hit `+10%` before Wednesday `2 DTE`.
 5. **Early Exit Eliminates Tail Gamma Risk:** Taking `+10%` early and enforcing a strict `2 DTE` time stop removes the worst convexity spikes of expiration day.
-6. **Conservative Cash Backing Prevents Forced Liquidation:** Backing each lot with `\$3,000` (2–4× minimum broker margin) keeps position size small enough to survive inevitable tail shocks without margin calls.
+6. **Conservative Cash Backing Prevents Forced Liquidation:** Backing each lot with `$3,000` (2–4× minimum broker margin) keeps position size small enough to survive inevitable tail shocks without margin calls.
 
 ---
 

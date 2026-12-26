@@ -9,23 +9,23 @@ This document explains **what the backtest numbers actually mean**, **why each c
 
 ---
 
-## 1. Headline Backtest Summary (`2011–2026`, `\$100,000` Start, `1%` Risk/Trade — Audited Zero Look-Ahead & Full Cake+Cherry MTM DD)
+## 1. Headline Backtest Summary (`2011–2026`, `$100,000` Start, `1%` Risk/Trade — Audited Zero Look-Ahead & Full Cake+Cherry MTM DD)
 
 All runs below use identical portfolio caps (`max_positions=10`, `max_open_risk=10%`, `min_stop_dist=2%`, `max_notional=50%`, `10 bps` linear slippage, `5%` option spread haircut, `12M` option ladder maturity), **same-bar C2 stop-outs honestly booked as `-1R` (`SL_same_bar`)**, **cross-exchange missing-bar carry-forward**, and **full mark-to-market intra-trade Max Drawdown across both linear Cake and Black-Scholes Cherry option legs**:
 
 | Experiment | Universe / TF | Final Equity | Total Return | CAGR | MTM Max DD | Trades | Win Rate | Profit Factor |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ALL Components — Linear Only (No Regime Filter)** | 50 tickers / W | `\$104,286` | `+4.3%` | `+0.28%` | `42.6%` | 507 | `32.7%` | `1.01` |
-| **ALL Components — Cake + Cherry (No Regime Filter)** | 50 tickers / W | **`\$435,172`** | **`+335.2%`** | **`+10.29%`** | `36.0%` | 527 | `39.9%` | **`1.49`** |
-| **ALL Components — Linear (`MaxCat=2`, `QQQ < EMA20` short gate, `\$17k` start)** | 50 tickers / W | **`\$54,418`** | **`+220.1%`** | **`+8.06%`** | **`20.3%`** | 243 | `44.0%` | **`1.67`** |
-| **ALL Components — Cake + Cherry (`MaxCat=2`, `QQQ < EMA20` short gate)** | 50 tickers / W | **`\$350,306`** | **`+250.3%`** | **`+8.71%`** | **`15.4%`** | 248 | `49.6%` | **`1.99`** |
-| **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Linear | 50 tickers / W | `\$69,154` | `-30.9%` | `-2.43%` | `38.2%` | 123 | `29.3%` | `0.63` |
-| **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Cake+Cherry | 50 tickers / W | `\$76,301` | `-23.7%` | `-1.79%` | `30.3%` | 123 | `31.7%` | `0.71` |
-| **C2 Only (`MaxCat=2`, `QQQ < EMA20` short gate)** — Linear | 50 tickers / W | `\$101,761` | `+1.8%` | `+0.12%` | `10.5%` | 20 | `45.0%` | `1.15` |
-| **C2 Only (`MaxCat=2`, `QQQ < EMA20` short gate)** — Cake+Cherry | 50 tickers / W | `\$99,535` | `-0.5%` | `-0.03%` | `7.9%` | 20 | `45.0%` | `0.96` |
-| **C3 + C4 Only (Bollinger/RSI)** — Linear | 50 tickers / W | `\$136,498` | `+36.5%` | `+2.09%` | `29.2%` | 276 | `34.8%` | `1.14` |
-| **C3 + C4 Only (Bollinger/RSI)** — Cake + Cherry | 50 tickers / W | **`\$343,054`** | **`+243.1%`** | **`+8.56%`** | **`17.2%`** | 281 | `44.1%` | **`1.93`** |
-| **Monthly Timeframe (`--years 15`)** | 50 tickers / M | `\$100,000` | `0.0%` | `0.00%` | `0.0%` | **0** | — | — |
+| **ALL Components — Linear Only (No Regime Filter)** | 50 tickers / W | `$104,286` | `+4.3%` | `+0.28%` | `42.6%` | 507 | `32.7%` | `1.01` |
+| **ALL Components — Cake + Cherry (No Regime Filter)** | 50 tickers / W | **`$435,172`** | **`+335.2%`** | **`+10.29%`** | `36.0%` | 527 | `39.9%` | **`1.49`** |
+| **ALL Components — Linear (`MaxCat=2`, `QQQ < EMA20` short gate, `$17k` start)** | 50 tickers / W | **`$54,418`** | **`+220.1%`** | **`+8.06%`** | **`20.3%`** | 243 | `44.0%` | **`1.67`** |
+| **ALL Components — Cake + Cherry (`MaxCat=2`, `QQQ < EMA20` short gate)** | 50 tickers / W | **`$350,306`** | **`+250.3%`** | **`+8.71%`** | **`15.4%`** | 248 | `49.6%` | **`1.99`** |
+| **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Linear | 50 tickers / W | `$69,154` | `-30.9%` | `-2.43%` | `38.2%` | 123 | `29.3%` | `0.63` |
+| **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Cake+Cherry | 50 tickers / W | `$76,301` | `-23.7%` | `-1.79%` | `30.3%` | 123 | `31.7%` | `0.71` |
+| **C2 Only (`MaxCat=2`, `QQQ < EMA20` short gate)** — Linear | 50 tickers / W | `$101,761` | `+1.8%` | `+0.12%` | `10.5%` | 20 | `45.0%` | `1.15` |
+| **C2 Only (`MaxCat=2`, `QQQ < EMA20` short gate)** — Cake+Cherry | 50 tickers / W | `$99,535` | `-0.5%` | `-0.03%` | `7.9%` | 20 | `45.0%` | `0.96` |
+| **C3 + C4 Only (Bollinger/RSI)** — Linear | 50 tickers / W | `$136,498` | `+36.5%` | `+2.09%` | `29.2%` | 276 | `34.8%` | `1.14` |
+| **C3 + C4 Only (Bollinger/RSI)** — Cake + Cherry | 50 tickers / W | **`$343,054`** | **`+243.1%`** | **`+8.56%`** | **`17.2%`** | 281 | `44.1%` | **`1.93`** |
+| **Monthly Timeframe (`--years 15`)** | 50 tickers / M | `$100,000` | `0.0%` | `0.00%` | `0.0%` | **0** | — | — |
 
 > **Audit Note (2026-12-22):** Removing same-bar C2 look-ahead (`M2`) and marking both Cake linear legs and Cherry Black-Scholes option legs (`S13`, `N7`) reveals two distinct facts:
 > 1. **C2 Alone:** Blind C2 shorting during a 15-year secular bull market has negative expectancy (`PF 0.63` Linear / `0.71` Cake+Cherry). Adding `QQQ < Weekly EMA20` + `MaxCat=2` eliminates the bulk of bull-market whipsaws and trims C2 drawdown from `38.2% → 10.5%`, bringing **standalone C2 roughly to breakeven** (`PF 1.15` Linear / `0.96` Cake+Cherry across `20` trades) rather than a standalone profit engine.
@@ -65,11 +65,11 @@ From the audited 50-ticker 15-year weekly `ALL` run (no regime filter):
 
 | Component | Linear Trades / WR / PF / PnL | Cake + Cherry Trades / WR / PF / PnL | Interpretation |
 | :--- | :--- | :--- | :--- |
-| **`C3_BB_BULL_LONG`** | `165` / `42.4%` / `PF 1.92` / `+\$97.2k` | `171` / `52.6%` / `PF 2.53` / `+\$238.9k` | **Workhorse of a secular bull market.** Captures lower-Bollinger pullbacks into final melt-ups (e.g., `$NVDA`, `$LLY`, `$KLAC`). |
-| **`C1_MA_BREAK_LONG`** | `11` / `45.5%` / `PF 5.31` / `+\$25.4k` | `12` / `50.0%` / `PF 5.50` / `+\$49.9k` | **Rare but ultra-clean.** Post-bear-market breakouts above a long-held dominant MA (`≥40` bear bars, like `$TLT` or commodity bottoms). |
-| **`C2_FIB50_SHORT`** | `190` / `33.2%` / `PF 0.74` / `-\$37.5k` | `193` / `36.3%` / `PF 0.97` / `-\$8.5k` | **Regime-dependent bear/bubble-bust engine.** Loses money linearly when fired blindly in a 15-year bull era (`PF 0.74`), reaches roughly breakeven with Cake+Cherry (`PF 0.97`, `Max +20.32R`) or under the `QQQ < EMA20` gate (`PF 1.15` Lin / `0.96` CC), and only shines during confirmed bubble busts (`2022`). |
-| **`C3_C4_TOP_SHORT`** | `98` / `24.5%` / `PF 0.46` / `-\$46.8k` | `103` / `31.1%` / `PF 1.47` / `+\$63.2k` | **Options-dependent top-picking.** Too early/noisy for linear shorts (`PF 0.46`), which is why JDB explicitly warns beginners off Component 4 and uses low-IV options rather than tight linear stops at flat-Bollinger tops. |
-| **`C1_MA_BREAK_SHORT`** | `43` / `9.3%` / `PF 0.15` / `-\$34.0k` | `48` / `25.0%` / `PF 0.86` / `-\$8.4k` | **Weakest mechanical signal.** Initial breakdowns below `MA20/MA50` frequently snap back in violent V-recoveries before rolling over. Use C1 breakdowns primarily as the **precondition that arms C2** rather than chasing the breakdown candle itself. |
+| **`C3_BB_BULL_LONG`** | `165` / `42.4%` / `PF 1.92` / `+$97.2k` | `171` / `52.6%` / `PF 2.53` / `+$238.9k` | **Workhorse of a secular bull market.** Captures lower-Bollinger pullbacks into final melt-ups (e.g., `$NVDA`, `$LLY`, `$KLAC`). |
+| **`C1_MA_BREAK_LONG`** | `11` / `45.5%` / `PF 5.31` / `+$25.4k` | `12` / `50.0%` / `PF 5.50` / `+$49.9k` | **Rare but ultra-clean.** Post-bear-market breakouts above a long-held dominant MA (`≥40` bear bars, like `$TLT` or commodity bottoms). |
+| **`C2_FIB50_SHORT`** | `190` / `33.2%` / `PF 0.74` / `-$37.5k` | `193` / `36.3%` / `PF 0.97` / `-$8.5k` | **Regime-dependent bear/bubble-bust engine.** Loses money linearly when fired blindly in a 15-year bull era (`PF 0.74`), reaches roughly breakeven with Cake+Cherry (`PF 0.97`, `Max +20.32R`) or under the `QQQ < EMA20` gate (`PF 1.15` Lin / `0.96` CC), and only shines during confirmed bubble busts (`2022`). |
+| **`C3_C4_TOP_SHORT`** | `98` / `24.5%` / `PF 0.46` / `-$46.8k` | `103` / `31.1%` / `PF 1.47` / `+$63.2k` | **Options-dependent top-picking.** Too early/noisy for linear shorts (`PF 0.46`), which is why JDB explicitly warns beginners off Component 4 and uses low-IV options rather than tight linear stops at flat-Bollinger tops. |
+| **`C1_MA_BREAK_SHORT`** | `43` / `9.3%` / `PF 0.15` / `-$34.0k` | `48` / `25.0%` / `PF 0.86` / `-$8.4k` | **Weakest mechanical signal.** Initial breakdowns below `MA20/MA50` frequently snap back in violent V-recoveries before rolling over. Use C1 breakdowns primarily as the **precondition that arms C2** rather than chasing the breakdown candle itself. |
 
 **Key Strategic Takeaway:**
 Notice why **C2 Only (`PF 0.63` Linear / `0.71` Cake+Cherry blind; `PF 1.15` Linear / `0.96` Cake+Cherry with `QQQ < EMA20`)** is negative blind and roughly breakeven even with a simple index-MA gate across 2011–2026: **2011–2026 was overwhelmingly a secular bull market**, and a mechanical rule shorts routine mid-cycle dips in secular winners (`AMD`, `PLTR`, `MU`). In live trading, JDB overlays **macro/margin-debt peaks + leader-first bubble identification** to avoid shorting early-cycle bull markets — and in the portfolio backtest, the main benefit of `QQQ < EMA20` + `MaxCat=2` is **stopping short bleed so the long trend components (`C3_BB_BULL_LONG`, `C1_MA_BREAK_LONG`) compound cleanly (`PF 1.67` Lin / `1.99` CC)**.
@@ -82,15 +82,15 @@ Entry-year attribution on the audited 50-ticker Weekly `ALL` run (no regime filt
 
 | Entry Year | Market Regime | Linear Sum R / PnL | Cake + Cherry Sum R / PnL | Takeaway |
 | :--- | :--- | :---: | :---: | :--- |
-| **`2016`** | Post-correction breakout | `+37.57R` (`+\$39.1k`) | `+21.85R` (`+\$21.6k`) | Clean higher-TF trend launches reward both modes. |
-| **`2017`** | Ultra-low-vol grinding bull | `-29.44R` (`-\$32.8k`) | `-19.21R` (`-\$21.2k`) | **Worst regime.** Relentless low-vol grinds chop up contrarian top/retracement shorts. |
-| **`2018`** | Q4 vol shock / rate selloff | `-18.49R` (`-\$17.9k`) | `+2.57R` (`+\$3.8k`) | Sharp V-whipsaws stopped linear legs; unstopped options captured the Q4 drop. |
-| **`2020`** | COVID crash → V-melt-up | `+22.33R` (`+\$15.8k`) | `+35.15R` (`+\$37.4k`) | Large directional displacement pays off big despite March gap losses. |
-| **`2021`** | Late-cycle bubble tops → 2022 bust | `-6.09R` (`-\$6.5k`) | `+92.16R` (`+\$140.0k`) | **Massive Cake+Cherry divergence:** choppy 2021 tops stopped out linear Cakes, while 12M OTM put ladders survived into the 2022 crash (`ARKK`, `NFLX`, `META`, `SHOP`). |
-| **`2022`** | Broad bear market | `+15.92R` (`+\$14.2k`) | `+11.03R` (`+\$15.0k`) | Consistent profits across both modes (aligns with JDB calling 2022 his best year). |
-| **`2023`** | AI/semis melt-up launch | `+35.87R` (`+\$40.7k`) | `+44.94R` (`+\$136.9k`) | Lower-Bollinger bull continuation longs (`C3_BB_BULL_LONG`) captured massive upside. |
-| **`2024–2025`** | Narrow mega-cap melt-up + whipsaws | `-33.48R` (`-\$42.5k`) | `-3.15R` (`-\$5.0k`) | Linear shorts suffered from premature top calls and `AMD` gap; options buffered drawdowns. |
-| **`2026`** | Late-cycle volatility & whipsaws | `-5.17R` (`-\$6.4k`) | `+0.53R` (`-\$1.6k`) | Same-bar C2 stop-outs offset open winners without macro short gating. |
+| **`2016`** | Post-correction breakout | `+37.57R` (`+$39.1k`) | `+21.85R` (`+$21.6k`) | Clean higher-TF trend launches reward both modes. |
+| **`2017`** | Ultra-low-vol grinding bull | `-29.44R` (`-$32.8k`) | `-19.21R` (`-$21.2k`) | **Worst regime.** Relentless low-vol grinds chop up contrarian top/retracement shorts. |
+| **`2018`** | Q4 vol shock / rate selloff | `-18.49R` (`-$17.9k`) | `+2.57R` (`+$3.8k`) | Sharp V-whipsaws stopped linear legs; unstopped options captured the Q4 drop. |
+| **`2020`** | COVID crash → V-melt-up | `+22.33R` (`+$15.8k`) | `+35.15R` (`+$37.4k`) | Large directional displacement pays off big despite March gap losses. |
+| **`2021`** | Late-cycle bubble tops → 2022 bust | `-6.09R` (`-$6.5k`) | `+92.16R` (`+$140.0k`) | **Massive Cake+Cherry divergence:** choppy 2021 tops stopped out linear Cakes, while 12M OTM put ladders survived into the 2022 crash (`ARKK`, `NFLX`, `META`, `SHOP`). |
+| **`2022`** | Broad bear market | `+15.92R` (`+$14.2k`) | `+11.03R` (`+$15.0k`) | Consistent profits across both modes (aligns with JDB calling 2022 his best year). |
+| **`2023`** | AI/semis melt-up launch | `+35.87R` (`+$40.7k`) | `+44.94R` (`+$136.9k`) | Lower-Bollinger bull continuation longs (`C3_BB_BULL_LONG`) captured massive upside. |
+| **`2024–2025`** | Narrow mega-cap melt-up + whipsaws | `-33.48R` (`-$42.5k`) | `-3.15R` (`-$5.0k`) | Linear shorts suffered from premature top calls and `AMD` gap; options buffered drawdowns. |
+| **`2026`** | Late-cycle volatility & whipsaws | `-5.17R` (`-$6.4k`) | `+0.53R` (`-$1.6k`) | Same-bar C2 stop-outs offset open winners without macro short gating. |
 
 **How to interpret regime drawdowns:**
 * Expect **multi-quarter or 1-year flat/bleeding periods during low-volatility grinding bull markets** (e.g., `2017`, `2024–2025` linear). That is the exact cost of waiting for major cyclical crossroads — and explains JDB's **Assumption #10** (you cannot rely on this strategy for monthly living expenses).

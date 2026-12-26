@@ -30,7 +30,7 @@ This guide explains how to read and execute [`reports/timeflies_live_action_plan
 | **`VRP (IV - RV)`** | **Volatility Risk Premium** = `ATM IV - 20d Realized Vol`. **Positive (`+2` to `+6` pts)** means options are overpriced relative to actual index movement (ideal for TimeFlies, e.g., `^RUT +4.6`). **Negative (`-4` to `-10` pts)** means realized moves are bigger than option pricing — use extra caution or prefer the positive-VRP candidate. |
 | **`5d Move`** | Flags violent short-term swings (`>= ±3.5%`). After a sharp selloff, watch out for snap-back rallies testing the Call BWB upside breakeven (`+1.5%` to `+2.0%`). |
 | **`Cost Drag (% TP)`** | Round-trip commissions + baseline combo slippage as `%` of your `+10%` profit target. Keep **`<= 20%`** (`SPX 10.6%`, `RUT 17.9%`). |
-| **`Lots / Alloc (% Acct)`** | Respects the validated **`<= 30%` account utilization guardrail** (e.g., on `\$20,000`: max `2x RUT` = `\$6,000` or `1x SPX` = `\$6,000`; start with **`1x RUT` (`\$3,000`, `15%`)** for your first live cycles!). |
+| **`Lots / Alloc (% Acct)`** | Respects the validated **`<= 30%` account utilization guardrail** (e.g., on `$20,000`: max `2x RUT` = `$6,000` or `1x SPX` = `$6,000`; start with **`1x RUT` (`$3,000`, `15%`)** for your first live cycles!). |
 
 ---
 
@@ -40,10 +40,10 @@ This guide explains how to read and execute [`reports/timeflies_live_action_plan
 * **2-Combo IBKR Execution (Why Split Into Combo A + Combo B):**
   * **Combo A (`Put Diagonal`):** Enter as a 2-leg calendar/diagonal limit order near mid (typically a **Debit**).
   * **Combo B (`Call BWB`):** Enter as a 3-leg butterfly limit order near mid (typically a **Credit** that offsets part of Combo A's debit).
-  * Walk each limit order in `\$0.05` steps toward mid; **do not exceed `max_combo_slip_budget_per_side`** (`\$20` on `RUT`, `\$25` on `SPX`).
+  * Walk each limit order in `$0.05` steps toward mid; **do not exceed `max_combo_slip_budget_per_side`** (`$20` on `RUT`, `$25` on `SPX`).
 * **Reading the Initial Greeks:**
-  * **`Theta` (`+\$128/day` on `RUT`, `+\$279/day` on `SPX`):** Daily time decay working in your favor.
-  * **`Vega` (`+\$42` / `+\$94` per `+1%` IV):** Positive vega cushions downside drops when IV spikes.
+  * **`Theta` (`+$128/day` on `RUT`, `+$279/day` on `SPX`):** Daily time decay working in your favor.
+  * **`Vega` (`+$42` / `+$94` per `+1%` IV):** Positive vega cushions downside drops when IV spikes.
   * **`Delta` (`~ -8`):** Slight negative delta offsets the asymmetric upside BWB risk.
 * **Reading the `2-DTE` "Perfect Curve" Table:**
   * Shows estimated **net PnL and ROC per lot** across `-4%` to `+4%` spot moves by Wednesday close (`2 DTE`), incorporating realistic IV spikes on down moves and IV crush on up moves.
@@ -52,10 +52,10 @@ This guide explains how to read and execute [`reports/timeflies_live_action_plan
 
 ---
 
-## Running Both Strategies Together (`\$20,000` EU Barbell Example)
+## Running Both Strategies Together (`$20,000` EU Barbell Example)
 
-* **TimeFlies Sleeve (`\$3,000` Cash Sleeve → `<= \$1,000` Deployed Buying Power + `~\$2,000` Cash Buffer):** Do **not** deploy all `\$3,000` into Buying Power! Keep `~2/3` of the sleeve in cash as a buffer for adjustments/drawdowns:
-  * Strict `<= \$1,000` BP (`--profile small_20k` / `--timeflies-bp 1000`): runs **`1x XSP`** (`~\$623` BP, `\$2,377` cash buffer, `-\$112` stop = `-0.56%` of total equity).
-  * If willing to use `~\$1,680` BP inside the same `\$3,000` cash sleeve (`--profile small_20k_rut` / `--timeflies-bp 1700`): runs **`1x ^RUT`** (`~\$1,318` cash buffer, stronger historical VRP & lower fee drag).
-* **JDB Sleeve (Remaining `\$17,000`, `1R = \$510` at `3%`):** Directional EU Vertical Spreads and/or CME Micro Futures (`M2K`/`MES`/`MNQ`/`MGC`) from [`reports/barbell_live_action_plan.md`](../../reports/barbell_live_action_plan.md), capturing multi-week trends and crash tails.
+* **TimeFlies Sleeve (`$3,000` Cash Sleeve → `<= $1,000` Deployed Buying Power + `~$2,000` Cash Buffer):** Do **not** deploy all `$3,000` into Buying Power! Keep `~2/3` of the sleeve in cash as a buffer for adjustments/drawdowns:
+  * Strict `<= $1,000` BP (`--profile small_20k` / `--timeflies-bp 1000`): runs **`1x XSP`** (`~$623` BP, `$2,377` cash buffer, `-$112` stop = `-0.56%` of total equity).
+  * If willing to use `~$1,680` BP inside the same `$3,000` cash sleeve (`--profile small_20k_rut` / `--timeflies-bp 1700`): runs **`1x ^RUT`** (`~$1,318` cash buffer, stronger historical VRP & lower fee drag).
+* **JDB Sleeve (Remaining `$17,000`, `1R = $510` at `3%`):** Directional EU Vertical Spreads and/or CME Micro Futures (`M2K`/`MES`/`MNQ`/`MGC`) from [`reports/barbell_live_action_plan.md`](../../reports/barbell_live_action_plan.md), capturing multi-week trends and crash tails.
 * **Live Trade Tracking:** Log opened cycles with `python run.py positions add --sleeve timeflies ...` and close them at exit with `python run.py positions close --id ... --pnl ...`.

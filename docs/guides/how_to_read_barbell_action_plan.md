@@ -10,7 +10,7 @@ This guide explains every section, column, risk guardrail, and execution rule in
 
 Pick the preset from [`config/profiles.json`](../../config/profiles.json) matching your account size:
 
-> **Small-Account Barbell Rule (`<= \$35,000`):** Barbell (TimeFlies + JDB) is intentionally reserved for **small accounts (`<= \$35,000`)**. Accounts above `\$35,000` automatically route via `python run.py plan --profile ...` to **pure JDB** (`jdb_original_100k`, `jdb_original_200k`, or `jdb_mes_200k`) with zero TimeFlies sleeve (calling `run.py barbell` above `\$35k` is blocked by default unless `--force-barbell` is explicitly passed).
+> **Small-Account Barbell Rule (`<= $35,000`):** Barbell (TimeFlies + JDB) is intentionally reserved for **small accounts (`<= $35,000`)**. Accounts above `$35,000` automatically route via `python run.py plan --profile ...` to **pure JDB** (`jdb_original_100k`, `jdb_original_200k`, or `jdb_mes_200k`) with zero TimeFlies sleeve (calling `run.py barbell` above `$35k` is blocked by default unless `--force-barbell` is explicitly passed).
 
 ```powershell
 # Small EU Account Barbell ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (EU Spreads & CME Micros)
@@ -40,7 +40,7 @@ python run.py positions add --sleeve jdb --symbol IWM --category US_Indices --in
 ## Header & Account-Tier Execution Guidance
 
 Example top block:
-> *Total Account: `\$20,000` = **`\$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~\$623` deployed Buying Power + `~\$2,377` cash buffer) + **`\$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
+> *Total Account: `$20,000` = **`$3,000` (`15%`) Simon Black TimeFlies Cash Sleeve** (`~$623` deployed Buying Power + `~$2,377` cash buffer) + **`$17,000` (`85%`) JDB Sleeve (`BOTH` mode)***
 >
 > **Account-Tier Execution Guidance:** `SMALL ($10k-$35k: prioritize EU vertical spreads; use MES/M2K only when 1x stop <= 1R)`
 
@@ -48,9 +48,9 @@ The advisor automatically classifies your total equity into one of three operati
 
 | Account Tier | Total Equity | How Sleeve 1 (TimeFlies) Scales | How Sleeve 2 (JDB) Scales |
 | :--- | :---: | :--- | :--- |
-| **`SMALL`** | `< \$35k` | `1x XSP` (`~\$623` BP inside `\$3k` cash sleeve) or `1x ^RUT` (`~\$1,682` BP if `--timeflies-bp 1700`). | Prioritizes **EU Vertical Option Spreads** (`Bear Put` / `Bull Call`). Only uses CME Micros (`M2K`, `MES`) when `1x` micro stop risk `<= 1R`; blocks oversized futures (`0x MES`) automatically. |
-| **`MEDIUM`** | `\$35k–\$150k` | `1x–2x ^RUT` or `1x ^GSPC` inside `10%–20%` cash sleeve. | Multi-contract **CME Micros** (`MES`, `MNQ`, `M2K`, `MGC`) fit comfortably within `1R` alongside EU vertical spreads for single stocks. |
-| **`LARGE`** | `>= \$150k` | Multi-lot `^RUT` / `^GSPC` (`2x+` lots with wide cash buffer). | Auto-consolidates `>= 10` micro contracts into **Full E-Minis (`ES`/`NQ`/`RTY`) + micro remainder** and activates JDB's **2/3 Futures ("Cake") + 1/3 Options ("Cherry")** split. |
+| **`SMALL`** | `< $35k` | `1x XSP` (`~$623` BP inside `$3k` cash sleeve) or `1x ^RUT` (`~$1,682` BP if `--timeflies-bp 1700`). | Prioritizes **EU Vertical Option Spreads** (`Bear Put` / `Bull Call`). Only uses CME Micros (`M2K`, `MES`) when `1x` micro stop risk `<= 1R`; blocks oversized futures (`0x MES`) automatically. |
+| **`MEDIUM`** | `$35k–$150k` | `1x–2x ^RUT` or `1x ^GSPC` inside `10%–20%` cash sleeve. | Multi-contract **CME Micros** (`MES`, `MNQ`, `M2K`, `MGC`) fit comfortably within `1R` alongside EU vertical spreads for single stocks. |
+| **`LARGE`** | `>= $150k` | Multi-lot `^RUT` / `^GSPC` (`2x+` lots with wide cash buffer). | Auto-consolidates `>= 10` micro contracts into **Full E-Minis (`ES`/`NQ`/`RTY`) + micro remainder** and activates JDB's **2/3 Futures ("Cake") + 1/3 Options ("Cherry")** split. |
 
 ---
 
@@ -60,11 +60,11 @@ This table is your **portfolio risk firewall**. Pay close attention to the disti
 
 | Column | What It Means | Why It Matters |
 | :--- | :--- | :--- |
-| **`Cash Sleeve Reserved`** | Total account cash ring-fenced for each strategy (e.g., `\$3,000` for TimeFlies + `\$17,000` for JDB). | Prevents losses or margin spikes in one sleeve from stealing capital from the other. |
-| **`Deployed Buying Power`** | Actual broker margin / debit deployed in live positions (e.g., `~\$623` on `1x XSP` inside the `\$3,000` TimeFlies cash sleeve; up to `\$1,700` = `10%` of JDB sleeve). | Keeping TimeFlies deployed BP at `~20%–55%` of its cash sleeve ensures you are never forced out by intraday margin expansion. |
-| **`Cash Buffer`** | Idle reserve cash inside each sleeve (`\$2,377` for TimeFlies; `\$15,300` for JDB). | Absorbs consecutive stops, supports optional TimeFlies downside adjustment calendars, and eliminates margin-call risk. |
-| **`Risk / Stop`** | Exact dollar risk per unit: `-18%` of deployed BP on TimeFlies (`-\$112` on `XSP` = `-0.56%` of total equity) and `1R` per JDB trade (`\$510` = `2.55%` of total equity). | Guarantees **JDB's "No Big Loss"** invariant across the entire portfolio. |
-| **`Max Sleeve Risk`** | Hard worst-case ceiling if every open trade stopped simultaneously (`\$1,812` = `9.1%` of total `\$20,000`). | Keep combined max risk **`<= 10%–12%`** of total account equity. |
+| **`Cash Sleeve Reserved`** | Total account cash ring-fenced for each strategy (e.g., `$3,000` for TimeFlies + `$17,000` for JDB). | Prevents losses or margin spikes in one sleeve from stealing capital from the other. |
+| **`Deployed Buying Power`** | Actual broker margin / debit deployed in live positions (e.g., `~$623` on `1x XSP` inside the `$3,000` TimeFlies cash sleeve; up to `$1,700` = `10%` of JDB sleeve). | Keeping TimeFlies deployed BP at `~20%–55%` of its cash sleeve ensures you are never forced out by intraday margin expansion. |
+| **`Cash Buffer`** | Idle reserve cash inside each sleeve (`$2,377` for TimeFlies; `$15,300` for JDB). | Absorbs consecutive stops, supports optional TimeFlies downside adjustment calendars, and eliminates margin-call risk. |
+| **`Risk / Stop`** | Exact dollar risk per unit: `-18%` of deployed BP on TimeFlies (`-$112` on `XSP` = `-0.56%` of total equity) and `1R` per JDB trade (`$510` = `2.55%` of total equity). | Guarantees **JDB's "No Big Loss"** invariant across the entire portfolio. |
+| **`Max Sleeve Risk`** | Hard worst-case ceiling if every open trade stopped simultaneously (`$1,812` = `9.1%` of total `$20,000`). | Keep combined max risk **`<= 10%–12%`** of total account equity. |
 
 ### Section 1B — Live Open Positions & Remaining Risk Capacity (`data/positions.json`)
 
@@ -91,19 +91,19 @@ Shows how the two sleeves complement each other in today's market regime:
 
 ## Section 3 — 12-Year Historical Barbell Context (`2015–2026`)
 
-Simulates your **exact capital split** (`\$3k` TimeFlies + `\$17k` JDB) over 12 years of real historical data:
+Simulates your **exact capital split** (`$3k` TimeFlies + `$17k` JDB) over 12 years of real historical data:
 
 * **`Yearly Corr`:** Low correlation (`~0.0` to `+0.25`) confirms the two strategies actually diversify each other across calendar years.
 * **Important `XSP` vs. `^RUT` Insight on Small Accounts:**
-  * With strict `--timeflies-bp 1000`, the advisor selects **`1x XSP`** (`~\$623` BP). Because `XSP` is `1/10th` the size of `SPX`, even small combo slippage (`\$4`/side) eats a high percentage of its `+\$62` weekly profit target — which is why `XSP` shows negative 12y historical PnL under conservative slippage unless you get ultra-tight fills (`<= \$2`/side).
-  * If you want the **historically profitable index** (`^RUT`, `PF 1.38+`) while keeping the **exact same `\$3,000` cash sleeve**, pass `--timeflies-bp 1700` — that deploys `1x ^RUT` (`~\$1,682` BP) with `\$1,318` cash buffer still left untouched inside your `\$3,000` sleeve.
+  * With strict `--timeflies-bp 1000`, the advisor selects **`1x XSP`** (`~$623` BP). Because `XSP` is `1/10th` the size of `SPX`, even small combo slippage (`$4`/side) eats a high percentage of its `+$62` weekly profit target — which is why `XSP` shows negative 12y historical PnL under conservative slippage unless you get ultra-tight fills (`<= $2`/side).
+  * If you want the **historically profitable index** (`^RUT`, `PF 1.38+`) while keeping the **exact same `$3,000` cash sleeve**, pass `--timeflies-bp 1700` — that deploys `1x ^RUT` (`~$1,682` BP) with `$1,318` cash buffer still left untouched inside your `$3,000` sleeve.
 
 ---
 
 ## Section 4 — Sleeve 1: Simon Black TimeFlies Ticket
 
 ### Candidate Table
-* **`Fits ~\$X BP / \$Y Sleeve?`:** Marks `YES` only when `1x` lot Buying Power fits within your `--timeflies-bp` budget (with a small tolerance) and leaves cash buffer inside your `--timeflies-capital` sleeve. Symbols exceeding your BP target show `NO (1-lot BP $...)` and `TOO_LARGE_FOR_ACCOUNT`.
+* **`Fits ~$X BP / $Y Sleeve?`:** Marks `YES` only when `1x` lot Buying Power fits within your `--timeflies-bp` budget (with a small tolerance) and leaves cash buffer inside your `--timeflies-capital` sleeve. Symbols exceeding your BP target show `NO (1-lot BP $...)` and `TOO_LARGE_FOR_ACCOUNT`.
 * **`Verdict`:** Trade **`ENTER_PRIMARY`** (or `ENTER_ALTERNATIVE`). Never trade **`SKIP_FEE_DRAG`** (e.g., `IWM`, where commissions/slippage consume `> 40%` of profit) or **`STAND_DOWN_HIGH_IV`** (`IV > Cap`).
 * **`VRP` (`IV - 20d RVol`):** Prefer **positive VRP** (`+2` to `+6` pts, e.g., `^RUT +4.6`). Negative VRP (`XSP -4.6`) means recent realized moves exceeded implied vol — reduce size or demand cleaner mid-price fills.
 
@@ -133,9 +133,9 @@ Depending on `--jdb-instrument`, the right two columns show your exact EU-tradab
 | What You See in the Table | What It Means & What To Do |
 | :--- | :--- |
 | **`Buy 32C / Sell 50C (~180d)` *(Opts only)* · `9.1x` (`2x contracts, max loss $356`)** | Clean defined-risk EU Vertical Debit Spread fitting inside `1R`. Enter as a 2-leg combo limit order near mid; max loss is strictly capped at debit paid (no short stock, no margin call). |
-| **`1x min contract costs $1,947 (>1R=$510; narrow width or use 1x)`** | High-priced ticker where a wide JDB spread exceeds `1R` for 1 contract. Either **narrow the spread width** in your broker (e.g., `\$20–\$30` wide instead of `\$80–\$110` wide) so `1x` debit `<= 1R`, or skip it for a lower-priced ETF (`IWM`, `FXI`, `EWN`, `EWG`, `XLE`, `TLT`). |
+| **`1x min contract costs $1,947 (>1R=$510; narrow width or use 1x)`** | High-priced ticker where a wide JDB spread exceeds `1R` for 1 contract. Either **narrow the spread width** in your broker (e.g., `$20–$30` wide instead of `$80–$110` wide) so `1x` debit `<= 1R`, or skip it for a lower-priced ETF (`IWM`, `FXI`, `EWN`, `EWG`, `XLE`, `TLT`). |
 | **`CME M2K` · `SELL 1x M2K (risk $467, margin $900 = 5.3% sleeve) · E~2,804 SL~2,897 T~2,200 (6.5x)`** | **CME Micro Future fits `1R` cleanly!** 100% EU-tradable long & short with zero theta decay, zero put-skew drag, and full `6.5x` linear R/R. Always place a hard **GTC Stop-Loss** at `SL` immediately on entry. |
-| **`CME MES` · `SELL 0x MES (1x stop risk $2,367 > 1R=$510 -> use EU Option Spread instead)`** | **Small-Account Safety Lock triggered!** A single `MES` contract has a `\$2,367` weekly stop — `4.6x` larger than your `\$510` `1R`. Do **not** override this with `1x MES`; use the listed **EU Vertical Option Spread** (narrowed to `<= \$510`) instead. |
+| **`CME MES` · `SELL 0x MES (1x stop risk $2,367 > 1R=$510 -> use EU Option Spread instead)`** | **Small-Account Safety Lock triggered!** A single `MES` contract has a `$2,367` weekly stop — `4.6x` larger than your `$510` `1R`. Do **not** override this with `1x MES`; use the listed **EU Vertical Option Spread** (narrowed to `<= $510`) instead. |
 | **`SELL 1x ES + 5x MES (...) · Cake+Cherry option: 10x MES + $5,000 in OTM option spread/ladder`** | **Large-Account Auto-Scaling:** Once `>= 10` micros fit `1R`, the advisor upgrades to Full E-Mini (`ES`/`NQ`/`RTY`) + micro remainder for lower commissions, and prints JDB's **2/3 Futures (Cake) + 1/3 Options (Cherry)** split. |
 
 *(For deeper JDB component definitions and live option-quote auditing, see [`docs/guides/how_to_read_jdb_action_plan.md`](./how_to_read_jdb_action_plan.md).)*

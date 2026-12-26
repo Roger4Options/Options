@@ -14,7 +14,7 @@
 | **Full Daily MTM Drawdown** | **PASS** | Equity curve marks every open Jade Lizard to market daily via `bs_price(..., surface_iv(...))`, never hiding intra-trade adverse excursion. |
 | **OCC Holiday-Aware Expiration** | **PASS** | Advisor uses `core.calendar.snap_occ_friday_expiry(as_of, dte)` and rolls `hard_exit_date` back off weekends and NYSE holidays (e.g., Dec 25, Jan 1, Good Friday). |
 | **End-of-Series Force-Close** | **PASS** | Open positions remaining on the final bar are force-closed (`END_OF_DATA`) with full closing costs so no unrealized PnL is stranded. |
-| **Uniform `StrategyAdapter` Contract** | **PASS** | `JadeLizardStrategyAdapter` satisfies `isinstance(adapter, StrategyAdapter)` (`desk_integrated=False`, `id="jade_lizard"`) and returns `CanonicalBacktestSummaryDict`. |
+| **Uniform `StrategyAdapter` Contract** | **PASS** | `JadeLizardStrategyAdapter` satisfies `isinstance(adapter, StrategyAdapter)` (`id="jade_lizard"`, `desk_integrated=False` for intraday `armed_signals`; assessed on Slow Sync via `app/strategy_board.py`) and returns `CanonicalBacktestSummaryDict`. |
 | **Strict Static Typing & Linting** | **PASS** | Zero errors under `ruff check src tests run.py` and `mypy src` (Python `3.12` & `3.13`), zero `type: ignore`. |
 
 ---
@@ -23,4 +23,4 @@
 
 1. **Synthetic Black-Scholes Surface vs. Live Chain Quotes:** Historical backtests price legs using the `surface_iv` Black-Scholes skew curve anchored on `^VIX`. Live IBKR chains can exhibit sharper intraday call-wing skew compression or wider `XSP` bid/ask spreads during fast markets. **Always verify `Net Combo Mid Credit >= Call Spread Width` in IBKR OptionTrader before sending a live order.**
 2. **Sample Size Selectivity:** `67` trades over `11.9` years (`~5.6` trades/year) is statistically clean for a low-frequency regime filter, and `44` of `67` trades hit `+50%` TP with `0` stop-outs under `MA200`, but `0` historical stop-outs in a model does **not** mean a `-2x` credit stop-out is impossible in live trading (e.g., an overnight `-5%` gap down from above `SMA200`). Position size must remain capped at `<= 15%` BPR per tranche.
-3. **Standalone Boundary:** `desk_integrated=False` guarantees Jade Lizard never mutates `data/signals.db`, never alters Barbell sleeve budgets, and never adds alerts to the live 3-tab Web Desk.
+3. **Web Desk & CLI Boundary:** `app/strategy_board.py` evaluates Jade Lizard on Slow Sync (`fast_21dte` default + `mid_28dte` comparison, expiration payoff SVG, and manual `Log Trade` via `POST /api/positions/add`) without mutating intraday `armed_signals` or Barbell risk budgets.

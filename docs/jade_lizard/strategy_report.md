@@ -1,6 +1,6 @@
-# Defined-Risk Jade Lizard — Strategy Report (Standalone CLI)
+# Defined-Risk Jade Lizard — Strategy Report
 
-*Standalone CLI options income strategy (`options-lab jade-lizard` / `python run.py jade-lizard`) — European cash-settled, 100% defined-risk, zero-upside-risk index premium harvesting.*
+*Options income strategy assessed live in the Web Desk **Today** tab (`fast_21dte` default + `mid_28dte` side-by-side comparison, expiration payoff curve SVG, and direct **Log Trade**) and runnable standalone via CLI (`options-lab jade-lizard` / `python run.py jade-lizard`) — European cash-settled, 100% defined-risk, zero-upside-risk index premium harvesting.*
 
 ---
 
@@ -23,20 +23,19 @@ Because the `1.0%` call wing scales naturally with the index level (`~$7` on `XS
 
 ## 2. Portfolio Role & Fit vs Existing Options Lab Strategies
 
-| Dimension | TimeFlies *(Web Sleeve 1)* | `DDO_CPS` *(Standalone CLI)* | **Defined-Risk Jade Lizard *(Standalone CLI)*** |
+| Dimension | TimeFlies *(Web + CLI)* | VIX Panic Curl *(Web + CLI)* | **Defined-Risk Jade Lizard *(Web + CLI)*** |
 | :--- | :---: | :---: | :---: |
-| **Scope** | Live Web Desk + CLI | Standalone CLI | **Standalone CLI** *(not in Web Desk)* |
-| **Target DTE / Exit** | `8/15 DTE` → `2 DTE` | `42 DTE` → `21 DTE` | **`42 DTE` → `21 DTE`** |
-| **Legs / Structure** | 5 legs (Put Diag + Call BWB) | 2 legs (Short Put Spread) | **4 legs (Short Put Spread + Narrow Call Spread)** |
+| **Target DTE / Exit** | `8/15 DTE` → `2 DTE` | `30 DTE` → `10 DTE` (`B1`) | **`21 → 7` (`fast_21dte`) / `28 → 10` (`mid_28dte`) / `42 → 21` (`standard`)** |
+| **Legs / Structure** | 5 legs (Put Diag + Call BWB) | 2 legs (`XSP` Put Spread) | **4 legs (Short Put Spread + Narrow Call Spread)** |
 | **Upside Risk** | Tail-capped (BWB) | `$0` | **`$0` (guaranteed when `Credit >= Call Width`)** |
-| **Entry Activity (12y)** | `~50/yr` (near-weekly) | `~35/yr` | **`~6/yr` (`67` selective trades in `11.9y`)** |
-| **`$20k` XSP BPR / Lot** | `~$900–$1,000` | `~$1,600–$2,400` | **`~$1,600–$3,500`** |
-| **12y Net PF (`$20k` XSP)** | `1.57–1.67` (`^RUT`/`^GSPC`) | `~1.3–1.6` | **`6.48` (`86.6%` WR, `5.8%` MTM DD)** |
+| **Regime Gate** | `VRP >= 0`, `IV <= 25–30%` | `^VIX >= 25` + `-5%` curl | **`VRP >= 0`, `Close > SMA200`, `IV <= 35%`, `Credit >= Call Width`** |
+| **`$20k` XSP BPR / Lot** | `~$900–$1,000` | `~$700–$900` | **`~$1,600–$3,000`** |
+| **12y Net PF (`$20k` XSP)** | `1.57–1.67` (`^RUT`/`^GSPC`) | `1.54` (`85.6%` WR) | **`6.48` (`standard`), `10.52` (`mid_28dte`), `6.49` (`fast_21dte`, `+12.9%` CAGR)** |
 
-### Why Standalone CLI (Not Wired into the Live Web Desk)?
-1. **Low-Frequency Regime Opportunist:** With `VRP >= 0`, `Close > SMA200`, and `Credit >= Call Width` enforced simultaneously, Jade Lizard enters only `~5–8` times per year — ideal for a calm Friday CLI review rather than 5-minute intraday monitoring.
-2. **Low Capital Velocity on `$20k`:** Because `XSP` 1-lot BPR sits around `10–15%` of `$20k`, net 12-year CAGR is a conservative `+4.2%` (vs. `+8.1%` on `$100k` `^GSPC`). It shines as an **ultra-high-Sharpe (`2.16`) opportunistic cash-park**, not as a replacement for TimeFlies (`8 DTE`) or JDB (`>= 5R` trend convexity).
-3. **Zero UI Clutter:** Keeping Jade Lizard in the CLI (`python run.py jade-lizard --symbol XSP --account 20000`) preserves the clean 3-tab Web Desk while giving full uniform `StrategyAdapter` compatibility, OCC holiday snapping, fee-drag protection, and reproducible backtesting.
+### How It Integrates into the Web Desk
+1. **Clean Traffic-Light Assessment on `Today`:** `app/strategy_board.py` evaluates `fast_21dte` by default on every Slow Sync (with `mid_28dte` shown side-by-side and 1-click preset switching to `standard` or `high_iv`), keeping quiet wait days out of the main Action Queue.
+2. **Visual Payoff Verification & Direct Logging:** Clicking the **Jade Lizard** card opens its inline 4-leg expiration payoff curve SVG (visually confirming the flat/positive Zero-Upside-Risk shelf) and a **Log Trade** button that records `option_4leg` fills straight into `data/positions.json`.
+3. **Full CLI Reports Preserved:** `python run.py jade-lizard --preset all --symbol XSP --account 20000` remains available for complete 12-year Markdown & JSON comparison reports.
 
 ---
 

@@ -1,6 +1,6 @@
 # Strategies, Signal Tiers & Execution Instruments
 
-Deep walkthrough of the three live Options Lab sleeves, the standalone high-IV CLI scanners, JDB's higher-timeframe signal hierarchy, and multi-instrument execution modes.
+Deep walkthrough of all six Options Lab strategies (assessed together in the Web Desk **Today** tab and runnable individually via CLI), JDB's higher-timeframe signal hierarchy, and multi-instrument execution modes.
 
 > **Terminology reference:** New to `VRP`, `BWB`, `Golden Pocket`, `IBS`, `1R`, `Cake+Cherry`, or `EXIT_2DTE`? See the [Trading & Strategy Glossary](./glossary.md).  
 > **Back to overview:** [README.md](../../README.md) · **Web Desk & Feature Examples:** [web_app_and_features.md](./web_app_and_features.md)
@@ -83,7 +83,7 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 
 ---
 
-## 4. VIX Panic Curl Explained (Standalone CLI — High-IV Handover)
+## 4. VIX Panic Curl Explained (High-IV Handover)
 
 **Core Edge:** Volatility spikes violently during acute panic selloffs and mean-reverts sharply once forced liquidation exhausts itself. Rather than guessing the exact crash bottom, **VIX Panic Curl** waits for `^VIX` to spike above a panic threshold (`>= 25.0`, or strict `>= 28.0`) within the prior 5 sessions and then **curl down** off its 5-day peak — harvesting rapid post-panic IV crush and relief bounces.
 
@@ -100,13 +100,38 @@ Every JDB scan classifies watchlist tickers into **three distinct signal tiers**
 | **`B2`: `VIX >= 25` Curl → `1x MES` Relief Bounce** | 90 | `66.7%` | **`1.44`** | `+2.9%` | `+53.1%` | **`20.6%`** | `0.36` | `8.1d` | **`$315`** |
 | **`B2`: `VIX >= 28` Curl → `1x MES` Relief Bounce** | 56 | `62.5%` | `1.12` | `+0.8%` | `+12.3%` | `22.8%` | `0.10` | `7.9d` | **`$196`** |
 
-* **Risk Caveat & Why It Remains Standalone CLI:** Because selling post-panic puts carries positive equity beta (`+0.49` monthly corr to `SPY`), VIX Panic Curl can take drawdowns during multi-wave bear markets (`2022`, `2026`). Keep at most **1 active cycle** at a time (`1–2x XSP` spreads on `$20k`) and treat it as a tactical high-IV complement to JDB Shorts rather than an always-on sleeve.
+* **Risk Caveat & Portfolio Role:** Because selling post-panic puts carries positive equity beta (`+0.49` monthly corr to `SPY`), VIX Panic Curl can take drawdowns during multi-wave bear markets (`2022`, `2026`). Keep at most **1 active cycle** at a time (`1–2x XSP` spreads on `$20k`) and treat it as a tactical high-IV complement to JDB Shorts rather than an always-on sleeve. Assessed automatically on the Web Desk **Today** tab (with a 30-day `^VIX` panic/curl SVG chart and **Log B1 / B2** buttons) and via `python run.py vix-curl`.
 
-*Full VIX Curl & DDO Research:* [VIX Curl Report](../vix_curl/strategy_report.md) · [VIX Curl Backtest](../vix_curl/backtest_results_and_interpretation.md) · [DDO Report](../ddo/strategy_report.md) · [Small-Account $20k Study](../research/small_account_20k_backtests.md)
+*Full VIX Curl Research:* [VIX Curl Report](../vix_curl/strategy_report.md) · [VIX Curl Backtest](../vix_curl/backtest_results_and_interpretation.md) · [Small-Account $20k Study](../research/small_account_20k_backtests.md)
 
 ---
 
-## 5. JDB Execution Instrument Modes
+## 5. Defined-Risk Jade Lizard Explained (Zero-Upside-Risk Credit)
+
+**Core Edge:** Combines a defined-risk Short Put Credit Spread (`~25Δ / ~10Δ`) with a narrow Short Call Credit Spread (`~25Δ`) on cash-settled European index options (`XSP` / `^GSPC`) under one signature rule: **`Total Net Credit >= Call Spread Width`**, guaranteeing **`$0` upside risk** (all directional risk sits on the downside, guarded by `Close > SMA200`, `VRP >= 0`, and `IV <= 35%`).
+
+| Preset | Cycle | Call Width | 12y Net CAGR (`$20k` `XSP`, Harsh 2× Slip) | Profit Factor (Harsh) | Max MTM DD | Role |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`fast_21dte`** *(Web default)* | `21 → 7 DTE` | `0.6%` | **`+12.9%`** (`+10.7%`) | `6.49` (`5.58`) | `7.9%` | Highest return & velocity |
+| **`mid_28dte`** *(Web side-by-side)* | `28 → 10 DTE` | `0.8%` | `+6.4%` | **`10.52`** (`8.74`) | `7.8%` | Highest PF & calmest execution |
+| **`standard`** *(CLI default)* | `42 → 21 DTE` | `1.0%` | `+4.2%` | `6.48` | **`5.8%`** | Ultra-low drawdown baseline |
+| **`high_iv`** | `42 → 21 DTE` | `1.2%` | `+2.8%` | `2.50` | `16.5%` | Elevated-vol overlay (`IV 18–45%`, no `MA200`) |
+
+*Full Jade Lizard Research:* [Strategy Report](../jade_lizard/strategy_report.md) · [Quant Spec](../jade_lizard/quantitative_spec.md) · [Backtest Results](../jade_lizard/backtest_results_and_interpretation.md) · [How to Read](./how_to_read_jade_lizard_action_plan.md)
+
+---
+
+## 6. Hybrid Asset Allocation (`HAA` / `BAA-G12`) Explained (Monthly Collateral Base)
+
+**Core Edge:** Rebalanced **once per month** (final trading day EOD) using Dr. Wouter Keller's `13612U` Total-Return momentum and `TIP` inflation-bond canary. Holds TCO-optimized **EU UCITS ETFs** (`SPXS / SPYL`, `XNAS / SXRV`, `ZPRR`, `EXUS`, `IS3N / EIMI`, `CMOD`, `SGLD / EGLN`, `SXRM / CBU7`, `DTLA`, `IB01 / XEON`) so idle cash earns `+9.8%–10.8%` historical CAGR with only `7.8%–9.3%` max monthly drawdown (`+3.6%` in `2022`), serving as low-drawdown IBKR margin collateral (`~70%` loan value) and/or external `PLN` IKE allocation.
+
+* Assessed live in the Web Desk **Today** tab (with dual **IBKR `USD` + External IKE `PLN`** sizing, editable deposits/FX, and an inline `13612U` Momentum SVG bar chart) and via `python run.py haa --preset all --currency PLN`.
+
+*Full HAA Research:* [Strategy Report](../haa/strategy_report.md) · [Quant Spec](../haa/quantitative_spec.md) · [Backtest Results](../haa/backtest_results_and_interpretation.md) · [How to Read](./how_to_read_haa_action_plan.md)
+
+---
+
+## 7. JDB Execution Instrument Modes
 
 Choose your JDB execution vehicle via `--instrument` / `--jdb-instrument` (or inside the Web UI's **Settings → Custom Strategy** modal):
 
