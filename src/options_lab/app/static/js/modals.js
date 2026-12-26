@@ -6,6 +6,8 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
   let fillSignalKey = null;
   let manualFillMeta = null;
   let closePosIdPending = null;
+  let lastSyncedAcct = 20000;
+  let lastTierAcct = 20000;
 
   function openBellDrawer() {
     openDialog(document.getElementById("bellDrawerBackdrop"));
@@ -125,6 +127,48 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     document.getElementById("rowEnableMr").style.display = st === "mean_reversion" ? "none" : "block";
   }
 
+  function updateTierHint() {
+    const hintEl = document.getElementById("cTierHint");
+    if (!hintEl) return;
+    const acct = parseFloat(document.getElementById("cAccount").value) || 0;
+    if (acct > 0 && acct < 3000) {
+      hintEl.textContent = "Micro tier (< $3k): HAA Collateral (UCITS ETFs) fits cleanly; TimeFlies ($3k+), Jade Lizard ($3.5k+), and VIX Curl ($5k+) stay muted until funded.";
+    } else if (acct <= 35000) {
+      hintEl.textContent = "Small-Account Barbell tier (<= $35k): TimeFlies + JDB + HAA + Jade Lizard (XSP) + VIX Curl.";
+    } else if (acct < 100000) {
+      hintEl.textContent = "Pure JDB tier (> $35k): TimeFlies defaults OFF (small-account bridge only); JDB + HAA + Jade Lizard + VIX Curl stay active.";
+    } else {
+      hintEl.textContent = "Large / Institutional tier (>= $100k): Pure JDB (E-mini / Original Cake+Cherry) + HAA + Jade Lizard on SPX (^GSPC) + VIX Curl; TimeFlies OFF.";
+    }
+  }
+
+  function handleAccountTierChange(applyDefaults) {
+    const acctEl = document.getElementById("cAccount");
+    const acct = parseFloat(acctEl ? acctEl.value : "") || 0;
+    const haaEl = document.getElementById("cHaaIbkrUsd");
+    if (haaEl && acct > 0) {
+      const curHaa = parseFloat(haaEl.value);
+      if (!Number.isFinite(curHaa) || Math.abs(curHaa - lastSyncedAcct) < 1) {
+        haaEl.value = String(Math.round(acct));
+      }
+    }
+    if (applyDefaults && acct > 0) {
+      const stEl = document.getElementById("cStrategy");
+      const jlSymEl = document.getElementById("cJlSymbol");
+      if (stEl && acct > 35000 && lastTierAcct <= 35000 && stEl.value === "both") {
+        stEl.value = "jdb";
+        updateCustomVisibility();
+      }
+      if (jlSymEl) {
+        if (acct >= 100000 && lastTierAcct < 100000) jlSymEl.value = "^GSPC";
+        else if (acct < 35000 && lastTierAcct >= 35000) jlSymEl.value = "XSP";
+      }
+      lastTierAcct = acct;
+    }
+    if (acct > 0) lastSyncedAcct = acct;
+    updateTierHint();
+  }
+
   function openSettingsModal() {
     const appState = getState();
     const cap = (appState && appState.capital) || {};
@@ -161,7 +205,10 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     setVal("cHaaIkePln", sbCfg.haa_ike_pln ?? 100000);
     setVal("cHaaIkeDep", sbCfg.haa_ike_deposit_pln ?? 0);
     setVal("cUsdPlnRate", sbCfg.usd_pln_rate ?? 4.0);
+    lastSyncedAcct = parseFloat(document.getElementById("cAccount").value) || 20000;
+    lastTierAcct = lastSyncedAcct;
     updateCustomVisibility();
+    updateTierHint();
     openDialog(document.getElementById("settingsModal"));
   }
 
@@ -283,6 +330,8 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     };
 
     document.getElementById("cStrategy").onchange = updateCustomVisibility;
+    document.getElementById("cAccount").oninput = () => handleAccountTierChange(false);
+    document.getElementById("cAccount").onchange = () => handleAccountTierChange(true);
     document.getElementById("btnSettings").onclick = openSettingsModal;
     document.getElementById("activeModePill").onclick = openSettingsModal;
     document.getElementById("btnCloseSettings").onclick = closeSettingsModal;

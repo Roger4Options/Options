@@ -318,11 +318,12 @@ function renderJadeLizardDetailHtml(card, settings) {
   const d = card.details || {};
   const s = settings || {};
   if (d.error || !d.ticket) {
+    const reason = d.error || (Array.isArray(d.reasons) && d.reasons[0]) || "Click Sync All 6 to evaluate Jade Lizard.";
     return `
       <div class="sb-detail-head">
         <div>
-          <h3>Defined-Risk Jade Lizard</h3>
-          <div class="muted">${esc(d.error || "Click Sync All 6 to evaluate Jade Lizard.")}</div>
+          <h3>Defined-Risk Jade Lizard${d.verdict === "UNDERFUNDED" ? ' <span class="badge b-neutral">UNDERFUNDED</span>' : ""}</h3>
+          <div class="muted">${esc(reason)}</div>
         </div>
         <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
       </div>`;

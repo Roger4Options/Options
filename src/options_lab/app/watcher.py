@@ -650,6 +650,7 @@ def build_dashboard_snapshot(
         macro,
         raw_bcfg or None,
         acct_usd or 20_000.0,
+        capital=cap,
     )
     return {
         "active_profile": active_profile,

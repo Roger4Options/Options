@@ -235,6 +235,76 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_tier_aware_board_large_2m_micro_2k_and_disabled_sleeves(self) -> None:
+        # 1. $2,000,000 institutional Pure JDB account (MR disabled)
+        norm_2m = normalize_board_settings({}, fallback_account_usd=2_000_000.0)
+        self.assertEqual(norm_2m["haa_ibkr_usd"], 2_000_000.0)
+        self.assertEqual(norm_2m["jl_symbol"], "^GSPC")
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            haa_bars = generate_synthetic_haa_bars()
+            spx_bars, vol_map = generate_synthetic_rut_daily_bars(260)
+            spy_bars, vix_bars = _make_vix_series(45, peak=16.5, end_val=15.5)
+
+            with (
+                mock.patch("options_lab.app.strategy_board.load_haa_universe_bars", return_value=haa_bars),
+                mock.patch(
+                    "options_lab.app.strategy_board.load_symbol_and_vol_series",
+                    return_value=(spx_bars, vol_map, SYMBOL_PROFILES["^GSPC"]),
+                ),
+                mock.patch(
+                    "options_lab.app.strategy_board.load_or_fetch_yahoo_bars",
+                    side_effect=lambda sym, **kw: vix_bars if sym == "^VIX" else spy_bars,
+                ),
+            ):
+                board_2m = build_strategy_board(
+                    signals=[],
+                    macro={"regime_verdict": "BULL"},
+                    cache_dir=cache,
+                    account_usd=2_000_000.0,
+                    settings={},
+                    today=dt.date(2026, 12, 15),
+                    capital={"strategy_mode": "jdb_only", "enable_mean_reversion": False},
+                )
+            by_id = {c["id"]: c for c in board_2m["cards"]}
+            self.assertEqual(by_id["timeflies"]["status"], "INACTIVE")
+            self.assertEqual(by_id["timeflies"]["badge"], "OFF IN PROFILE")
+            self.assertIn("> $35k", by_id["timeflies"]["headline"])
+            self.assertEqual(by_id["mean_reversion"]["status"], "INACTIVE")
+            self.assertEqual(by_id["mean_reversion"]["badge"], "OFF IN PROFILE")
+            self.assertEqual(by_id["jade_lizard"]["details"]["symbol"], "^GSPC")
+            self.assertIn("4 of 6 strategies active", board_2m["playbook_headline"])
+
+            # 2. $2,000 micro account: HAA fits, options sleeves marked UNDERFUNDED
+            with (
+                mock.patch("options_lab.app.strategy_board.load_haa_universe_bars", return_value=haa_bars),
+                mock.patch(
+                    "options_lab.app.strategy_board.load_or_fetch_yahoo_bars",
+                    side_effect=lambda sym, **kw: vix_bars if sym == "^VIX" else spy_bars,
+                ),
+            ):
+                board_2k = build_strategy_board(
+                    signals=[],
+                    macro={"regime_verdict": "BULL"},
+                    cache_dir=cache,
+                    account_usd=2_000.0,
+                    settings={"jl_symbol": "XSP"},
+                    today=dt.date(2026, 12, 15),
+                    capital={"strategy_mode": "timeflies_only", "enable_mean_reversion": False},
+                )
+            by_2k = {c["id"]: c for c in board_2k["cards"]}
+            self.assertEqual(by_2k["jdb"]["status"], "INACTIVE")
+            self.assertEqual(by_2k["timeflies"]["status"], "UNDERFUNDED")
+            self.assertEqual(by_2k["timeflies"]["badge"], "MIN $3K")
+            self.assertEqual(by_2k["jade_lizard"]["status"], "UNDERFUNDED")
+            self.assertEqual(by_2k["jade_lizard"]["badge"], "MIN $3.5K")
+            self.assertEqual(by_2k["vix_curl"]["status"], "UNDERFUNDED")
+            self.assertEqual(by_2k["vix_curl"]["badge"], "MIN $5K")
+            self.assertFalse(by_2k["jade_lizard"]["action_needed"])
+            self.assertFalse(by_2k["vix_curl"]["action_needed"])
+            self.assertIn(by_2k["haa"]["status"], ("OFFENSIVE", "DEFENSIVE"))
+
 
 if __name__ == "__main__":
     unittest.main()

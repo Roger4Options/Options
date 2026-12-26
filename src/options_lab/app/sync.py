@@ -816,6 +816,7 @@ def sync_armed_setups(
         macro_summary, cap_summary = _sync_mode_timeflies_only(db, sync_ctx, valid_keys)
     else:
         macro_summary, cap_summary, jdb_section = _sync_mode_jdb_or_barbell(db, sync_ctx, positions, valid_keys)
+    cap_summary["enable_mean_reversion"] = enable_mr
 
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
     with db.transaction():
@@ -860,6 +861,7 @@ def sync_armed_setups(
         board_settings,
         refresh_cache=refresh_cache,
         max_cache_age_hours=max_cache_age_hours,
+        capital=cap_summary,
     )
     db.set_meta("strategy_board_json", json.dumps(board, allow_nan=False))
 

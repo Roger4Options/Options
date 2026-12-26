@@ -200,6 +200,34 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
       ],
     });
     assert.ok(vcSvg.includes("<svg") && vcSvg.includes("Curl Trigger") && !vcSvg.includes("NaN"));
+
+    // Verify UNDERFUNDED Jade Lizard detail drawer renders clear reason and badge
+    renderStrategyBoardView({
+      board: {
+        ...board,
+        cards: [
+          ...board.cards,
+          {
+            id: "jade_lizard",
+            name: "Jade Lizard",
+            cadence: "21→7 DTE · Credit",
+            status: "UNDERFUNDED",
+            tone: "muted",
+            badge: "MIN $3.5K",
+            headline: "Account ($2,000) below $3,500 minimum",
+            subline: "Requires >= $3,500",
+            action_needed: false,
+            detail_kind: "jade_lizard",
+            details: { verdict: "UNDERFUNDED", reasons: ["Requires >= $3,500 for 1 XSP lot"] },
+          },
+        ],
+      },
+      selectedDetailId: "jade_lizard",
+      activeSleeveFilter: null,
+    });
+    const jlUnderHtml = elements.get("strategyDetailHost").innerHTML;
+    assert.ok(jlUnderHtml.includes("UNDERFUNDED"));
+    assert.ok(jlUnderHtml.includes("Requires &gt;= $3,500 for 1 XSP lot"));
   } finally {
     globalThis.document = origDoc;
   }

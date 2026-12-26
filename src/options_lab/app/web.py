@@ -230,15 +230,22 @@ class SignalAppController:
         }
         with self._op_lock:
             sb_raw = body.get("strategy_board_settings")
-            if isinstance(sb_raw, Mapping):
-                raw_prev = self.db.get_meta("strategy_board_settings_json") or "{}"
-                try:
-                    prev = json.loads(raw_prev)
-                    if not isinstance(prev, dict):
-                        prev = {}
-                except (ValueError, TypeError):
+            raw_prev = self.db.get_meta("strategy_board_settings_json") or "{}"
+            try:
+                prev = json.loads(raw_prev)
+                if not isinstance(prev, dict):
                     prev = {}
+            except (ValueError, TypeError):
+                prev = {}
+            if isinstance(sb_raw, Mapping):
                 norm_sb = normalize_board_settings({**prev, **dict(sb_raw)}, fallback_account_usd=account)
+                self.db.set_meta("strategy_board_settings_json", json.dumps(norm_sb, allow_nan=False))
+            else:
+                merged = dict(prev)
+                merged["haa_ibkr_usd"] = account
+                if account >= 100_000.0 and "jl_symbol" not in prev:
+                    merged["jl_symbol"] = "^GSPC"
+                norm_sb = normalize_board_settings(merged, fallback_account_usd=account)
                 self.db.set_meta("strategy_board_settings_json", json.dumps(norm_sb, allow_nan=False))
             self.profile_override = override
             self.db.set_meta("profile_override_json", json.dumps(override))

@@ -59,6 +59,13 @@ DEFAULT_BOARD_SETTINGS: StrategyBoardSettingsDict = {
     "jl_symbol": "XSP",
 }
 
+MIN_TIMEFLIES_ACCOUNT_USD = 3_000.0
+MIN_JADE_LIZARD_XSP_USD = 3_500.0
+MIN_JADE_LIZARD_SPX_USD = 35_000.0
+MIN_VIX_CURL_ACCOUNT_USD = 5_000.0
+LARGE_ACCOUNT_SPX_THRESHOLD_USD = 100_000.0
+BARBELL_MAX_ACCOUNT_USD = 35_000.0
+
 
 def _safe_nonneg(val: Any, default: float, *, max_val: float = 100_000_000.0) -> float:
     try:
@@ -85,9 +92,14 @@ def normalize_board_settings(
     if jl_preset not in JADE_LIZARD_PRESETS:
         jl_preset = "fast_21dte"
 
-    jl_symbol = str(src.get("jl_symbol", DEFAULT_BOARD_SETTINGS["jl_symbol"])).strip().upper()
+    default_jl_sym = (
+        "^GSPC"
+        if (fallback_account_usd is not None and fallback_account_usd >= LARGE_ACCOUNT_SPX_THRESHOLD_USD)
+        else DEFAULT_BOARD_SETTINGS["jl_symbol"]
+    )
+    jl_symbol = str(src.get("jl_symbol") or default_jl_sym).strip().upper()
     if jl_symbol not in ("XSP", "^GSPC"):
-        jl_symbol = "XSP"
+        jl_symbol = default_jl_sym
 
     default_ibkr = (
         float(fallback_account_usd)
@@ -257,6 +269,34 @@ def _eval_jade_lizard_card(
     sym = settings["jl_symbol"]
     preset = settings["jl_preset"]
     alt_preset = "mid_28dte" if preset == "fast_21dte" else "fast_21dte"
+    min_req = MIN_JADE_LIZARD_SPX_USD if sym == "^GSPC" else MIN_JADE_LIZARD_XSP_USD
+    if account_usd < min_req:
+        sym_lbl = "SPX" if sym == "^GSPC" else sym
+        hint = (
+            "Switch Jade Lizard Underlying to XSP in Settings, or fund >= $35,000 for SPX."
+            if sym == "^GSPC"
+            else "Requires >= $3,500 for 1 XSP lot; focus on HAA Collateral (UCITS ETFs) until funded."
+        )
+        return {
+            "id": "jade_lizard",
+            "name": "Jade Lizard",
+            "cadence": "21→7 DTE · Credit",
+            "status": "UNDERFUNDED",
+            "tone": "muted",
+            "badge": f"MIN ${min_req / 1000:.1f}K" if min_req % 1000 else f"MIN ${int(min_req // 1000)}K",
+            "headline": f"Account (${account_usd:,.0f}) below ${min_req:,.0f} minimum for 1 {sym_lbl} lot",
+            "subline": hint,
+            "action_needed": False,
+            "detail_kind": "jade_lizard",
+            "details": {
+                "symbol": sym,
+                "preset": preset,
+                "verdict": "UNDERFUNDED",
+                "min_account_usd": min_req,
+                "account_usd": account_usd,
+                "reasons": [hint],
+            },
+        }
     try:
         profile = SYMBOL_PROFILES.get(sym, SYMBOL_PROFILES["XSP"])
         bars, vol_map, _loaded_prof = load_symbol_and_vol_series(
@@ -314,6 +354,8 @@ def _eval_jade_lizard_card(
             f"Preset: {preset} | IV {reg['atm_iv_pct']:.1f}% · VRP {reg['vrp_pts']:+.1f} · "
             f"{alt_preset}: {'ENTER' if alt_prop['verdict'] == 'ENTER_JADE_LIZARD' else 'WAIT'}"
         )
+        if account_usd >= LARGE_ACCOUNT_SPX_THRESHOLD_USD and sym == "XSP":
+            subline = f"Tip: >= $100k account — switch to SPX (^GSPC) in Settings | {subline}"
         return {
             "id": "jade_lizard",
             "name": "Jade Lizard",
@@ -385,6 +427,23 @@ def _eval_vix_curl_card(
             for b in vix_bars[-30:]
         ]
         vix_now = float(snap["vix_close"])
+        if account_usd < MIN_VIX_CURL_ACCOUNT_USD:
+            return (
+                {
+                    "id": "vix_curl",
+                    "name": "VIX Panic Curl",
+                    "cadence": "Event · Crisis Handover",
+                    "status": "UNDERFUNDED",
+                    "tone": "muted",
+                    "badge": "MIN $5K",
+                    "headline": f"VIX {vix_now:.1f} · Account (${account_usd:,.0f}) below $5,000 minimum",
+                    "subline": "B1 (XSP put spread) and B2 (1x MES) require >= $5,000 for disciplined crisis sizing",
+                    "action_needed": False,
+                    "detail_kind": "vix_curl",
+                    "details": snap,
+                },
+                vix_now,
+            )
         b1_st = str(snap["b1"]["status"])
         b2_st = str(snap["b2"]["status"])
         active_entry = b1_st.startswith("ENTER") or b2_st.startswith("ENTER")
@@ -438,7 +497,23 @@ def _eval_vix_curl_card(
 def _build_jdb_card(
     signals: Sequence[Mapping[str, Any]],
     macro: Mapping[str, Any],
+    *,
+    strategy_mode: str | None = None,
 ) -> StrategyCardDict:
+    if strategy_mode in ("timeflies_only", "mean_reversion_only"):
+        return {
+            "id": "jdb",
+            "name": "JDB Convexity",
+            "cadence": "Weekly / Monthly · Core",
+            "status": "INACTIVE",
+            "tone": "muted",
+            "badge": "OFF IN PROFILE",
+            "headline": f"Disabled in {strategy_mode.replace('_', ' ')} profile",
+            "subline": "Switch Active Sleeves in Settings to enable JDB Weekly/Monthly swings",
+            "action_needed": False,
+            "detail_kind": "filter",
+            "details": {"entries": 0, "approaching": 0, "armed": 0, "sleeve": "jdb"},
+        }
     jdb_sigs = [s for s in signals if s.get("sleeve") == "jdb" and s.get("state") not in ("FILLED", "DISMISSED", "INVALIDATED")]
     entries = [s for s in jdb_sigs if s.get("state") == "ENTRY_SIGNAL"]
     appr = [s for s in jdb_sigs if s.get("state") == "APPROACHING"]
@@ -470,9 +545,40 @@ def _build_jdb_card(
     }
 
 
-def _build_timeflies_card(signals: Sequence[Mapping[str, Any]], today: dt.date) -> StrategyCardDict:
+def _build_timeflies_card(
+    signals: Sequence[Mapping[str, Any]],
+    today: dt.date,
+    *,
+    account_usd: float = 20_000.0,
+    strategy_mode: str | None = None,
+) -> StrategyCardDict:
     tf_sigs = [s for s in signals if s.get("sleeve") == "timeflies" and s.get("state") not in ("DISMISSED",)]
     if not tf_sigs:
+        if account_usd < MIN_TIMEFLIES_ACCOUNT_USD:
+            return {
+                "id": "timeflies",
+                "name": "TimeFlies Income",
+                "cadence": "Weekly (Thu→Wed)",
+                "status": "UNDERFUNDED",
+                "tone": "muted",
+                "badge": "MIN $3K",
+                "headline": f"Account (${account_usd:,.0f}) below $3,000 TimeFlies minimum",
+                "subline": "1 lot of XSP 5-leg butterfly requires >= $3,000 cash sleeve",
+                "action_needed": False,
+                "detail_kind": "filter",
+                "details": {"sleeve": "timeflies", "count": 0},
+            }
+        is_large = account_usd > BARBELL_MAX_ACCOUNT_USD
+        headline = (
+            "Pure JDB tier (TimeFlies disabled > $35k)"
+            if is_large
+            else f"Disabled in {(strategy_mode or 'current').replace('_', ' ')} profile"
+        )
+        subline = (
+            "Weekly butterflies are a small-account (<= $35k) theta bridge; large accounts use JDB + HAA + SPX Jade Lizard"
+            if is_large
+            else "Switch Active Sleeves in Settings to enable weekly theta income"
+        )
         return {
             "id": "timeflies",
             "name": "TimeFlies Income",
@@ -480,8 +586,8 @@ def _build_timeflies_card(signals: Sequence[Mapping[str, Any]], today: dt.date) 
             "status": "INACTIVE",
             "tone": "muted",
             "badge": "OFF IN PROFILE",
-            "headline": "Pure JDB profile (TimeFlies disabled > $35k)",
-            "subline": "Switch to Barbell profile in Settings to enable weekly theta sleeve",
+            "headline": headline,
+            "subline": subline,
             "action_needed": False,
             "detail_kind": "filter",
             "details": {"sleeve": "timeflies", "count": 0},
@@ -520,7 +626,25 @@ def _build_timeflies_card(signals: Sequence[Mapping[str, Any]], today: dt.date) 
     }
 
 
-def _build_mr_card(signals: Sequence[Mapping[str, Any]]) -> StrategyCardDict:
+def _build_mr_card(
+    signals: Sequence[Mapping[str, Any]],
+    *,
+    enable_mr: bool = True,
+) -> StrategyCardDict:
+    if not enable_mr:
+        return {
+            "id": "mean_reversion",
+            "name": "Connors RSI(2)+IBS",
+            "cadence": "Daily EOD · 2-Day Dip",
+            "status": "INACTIVE",
+            "tone": "muted",
+            "badge": "OFF IN PROFILE",
+            "headline": "Disabled in current profile",
+            "subline": "Check '2-Day Dip Overlay (Connors RSI(2)+IBS)' in Settings to enable daily dip scanning",
+            "action_needed": False,
+            "detail_kind": "filter",
+            "details": {"sleeve": "mean_reversion", "entries": 0, "approaching": 0, "armed": 0},
+        }
     mr_sigs = [s for s in signals if s.get("sleeve") == "mean_reversion" and s.get("state") not in ("FILLED", "DISMISSED", "INVALIDATED")]
     entries = [s for s in mr_sigs if s.get("state") == "ENTRY_SIGNAL"]
     appr = [s for s in mr_sigs if s.get("state") == "APPROACHING"]
@@ -610,11 +734,25 @@ def build_todays_playbook(
         )
 
     active_names = [c["name"] for c in cards if c["action_needed"]]
+    eligible_count = sum(1 for c in cards if c["status"] not in ("INACTIVE", "UNDERFUNDED"))
+    scope_txt = "All 6 strategies assessed" if eligible_count == len(cards) else f"{eligible_count} of {len(cards)} strategies active for this account tier"
     if active_names:
         headline = f"{len(active_names)} strateg{'y' if len(active_names) == 1 else 'ies'} need attention today: {', '.join(active_names)}"
     else:
-        headline = f"{today.strftime('%A, %b %d')} — All 6 strategies assessed · Calm day, no immediate orders required"
+        headline = f"{today.strftime('%A, %b %d')} — {scope_txt} · Calm day, no immediate orders required"
     return headline, steps
+
+
+def _extract_profile_flags(capital: Mapping[str, Any] | None) -> tuple[str | None, bool]:
+    if not isinstance(capital, Mapping):
+        return None, True
+    sm_raw = capital.get("strategy_mode")
+    strategy_mode = str(sm_raw) if sm_raw else None
+    if strategy_mode == "mean_reversion_only":
+        return strategy_mode, True
+    en = capital.get("enable_mean_reversion")
+    enable_mr = True if en is None else bool(en)
+    return strategy_mode, enable_mr
 
 
 def build_strategy_board(
@@ -627,17 +765,19 @@ def build_strategy_board(
     today: dt.date | None = None,
     refresh_cache: bool = False,
     max_cache_age_hours: float | None = 20.0,
+    capital: Mapping[str, Any] | None = None,
 ) -> StrategyBoardDict:
     """Assess all 6 strategies in one unified snapshot for the Web Desk `Today` tab."""
     ref_day = today or dt.date.today()
     norm = normalize_board_settings(settings, fallback_account_usd=account_usd)
+    strategy_mode, enable_mr = _extract_profile_flags(capital)
 
     haa_card = _eval_haa_card(
         cache_dir, norm, ref_day, refresh_cache=refresh_cache, max_cache_age_hours=max_cache_age_hours
     )
-    jdb_card = _build_jdb_card(signals, macro)
-    tf_card = _build_timeflies_card(signals, ref_day)
-    mr_card = _build_mr_card(signals)
+    jdb_card = _build_jdb_card(signals, macro, strategy_mode=strategy_mode)
+    tf_card = _build_timeflies_card(signals, ref_day, account_usd=account_usd, strategy_mode=strategy_mode)
+    mr_card = _build_mr_card(signals, enable_mr=enable_mr)
     jl_card = _eval_jade_lizard_card(
         cache_dir, norm, account_usd, refresh_cache=refresh_cache, max_cache_age_hours=max_cache_age_hours
     )
@@ -667,10 +807,12 @@ def hydrate_board_with_live_signals(
     account_usd: float,
     *,
     today: dt.date | None = None,
+    capital: Mapping[str, Any] | None = None,
 ) -> StrategyBoardDict:
     """Refresh JDB / TimeFlies / MR cards from live SQLite signals while keeping cached HAA / JL / VIX Curl cards."""
     ref_day = today or dt.date.today()
     norm = normalize_board_settings(settings_raw, fallback_account_usd=account_usd)
+    strategy_mode, enable_mr = _extract_profile_flags(capital)
     stored_cards: dict[str, StrategyCardDict] = {}
     if isinstance(stored_board, Mapping) and isinstance(stored_board.get("cards"), list):
         for c in stored_board["cards"]:
@@ -693,9 +835,9 @@ def hydrate_board_with_live_signals(
         }
 
     haa_card = stored_cards.get("haa") or _placeholder("haa", "HAA Collateral", "Monthly · Base (USD + PLN)", "haa")
-    jdb_card = _build_jdb_card(signals, macro)
-    tf_card = _build_timeflies_card(signals, ref_day)
-    mr_card = _build_mr_card(signals)
+    jdb_card = _build_jdb_card(signals, macro, strategy_mode=strategy_mode)
+    tf_card = _build_timeflies_card(signals, ref_day, account_usd=account_usd, strategy_mode=strategy_mode)
+    mr_card = _build_mr_card(signals, enable_mr=enable_mr)
     jl_card = stored_cards.get("jade_lizard") or _placeholder("jade_lizard", "Jade Lizard", "21→7 DTE · Credit", "jade_lizard")
     vc_card = stored_cards.get("vix_curl") or _placeholder("vix_curl", "VIX Panic Curl", "Event · Crisis Handover", "vix_curl")
 
