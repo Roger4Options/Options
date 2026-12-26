@@ -274,7 +274,10 @@ function renderHaaDetailHtml(card, settings) {
           IKE External: <b>${esc(fmtPln(d.ike_total_pln))}</b> (~${esc(fmtUsd(d.ike_equiv_usd))})
         </div>
       </div>
-      <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button type="button" class="ghost sm" data-action="open-manual-fill" data-kind="haa">Log ETF</button>
+        <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
+      </div>
     </div>
 
     ${renderHaaMomentumSvg(d)}

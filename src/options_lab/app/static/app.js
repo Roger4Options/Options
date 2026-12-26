@@ -797,6 +797,28 @@ async function saveStrategyBoardSettings(payload) {
 
 function openStrategyBoardManualFill(kind) {
   const cards = (appState && appState.strategy_board && appState.strategy_board.cards) || [];
+  if (kind === "haa") {
+    const haa = cards.find(c => c.id === "haa");
+    const d = (haa && haa.details) || {};
+    const top = Array.isArray(d.allocations) && d.allocations.length ? d.allocations[0] : null;
+    const rawSym = top ? String(top.eu_ucits || top.signal_symbol || "SPXS").split("/")[0].trim() : "SPXS";
+    const bp = top ? Number(top.ibkr_target_usd || 0) : Number(d.ibkr_haa_usd || 0);
+    openManualFillModal({
+      symbol: rawSym || "SPXS",
+      sleeve: "haa",
+      category: "HAA_Collateral",
+      label: `HAA Collateral · ${d.regime || "Balanced"}`,
+      instrument: "etf_ucits",
+      direction: "long",
+      qty: 1,
+      buying_power_usd: bp,
+      risk_usd: Math.round(bp * 0.15),
+      entry_price: 0,
+      stop_price: 0,
+      notes: `HAA ${d.preset || "balanced"} (${d.regime || ""}): ${top ? `${top.eu_ucits} (${top.weight_pct}%)` : "UCITS ETF"}`,
+    });
+    return;
+  }
   if (kind === "jade_lizard") {
     const jl = cards.find(c => c.id === "jade_lizard");
     const d = (jl && jl.details) || {};
@@ -804,7 +826,7 @@ function openStrategyBoardManualFill(kind) {
     const reg = d.regime || {};
     openManualFillModal({
       symbol: d.symbol || "XSP",
-      sleeve: "timeflies",
+      sleeve: "jade_lizard",
       category: "Jade_Lizard",
       label: `Jade Lizard · ${d.preset || "fast_21dte"}`,
       instrument: "option_4leg",
@@ -825,7 +847,7 @@ function openStrategyBoardManualFill(kind) {
     const b1 = d.b1 || {};
     openManualFillModal({
       symbol: "XSP",
-      sleeve: "mean_reversion",
+      sleeve: "vix_curl",
       category: "VIX_Panic_Curl",
       label: "VIX Curl B1 Put Spread",
       instrument: "option_spread",
@@ -842,7 +864,7 @@ function openStrategyBoardManualFill(kind) {
     const b2 = d.b2 || {};
     openManualFillModal({
       symbol: "SPY",
-      sleeve: "mean_reversion",
+      sleeve: "vix_curl",
       category: "VIX_Panic_Curl",
       label: "VIX Curl B2 1x MES",
       instrument: "cme_micro_future",

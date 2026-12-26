@@ -10,6 +10,7 @@ import {
   renderStrategyBoardView,
   renderVixCurlSvg,
 } from "../../src/options_lab/app/static/js/strategy_board.js";
+import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -229,6 +230,81 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
     assert.ok(jlUnderHtml.includes("UNDERFUNDED"));
     assert.ok(jlUnderHtml.includes("Switch to XSP"));
     assert.ok(jlUnderHtml.includes("data-action=\"set-jl-symbol\""));
+  } finally {
+    globalThis.document = origDoc;
+  }
+});
+
+test("portfolio.js renders 6-sleeve attribution and respects active vs inactive sleeves", () => {
+  const elements = new Map();
+  const makeEl = () => ({ innerHTML: "", textContent: "", style: {} });
+  for (const id of [
+    "quickBetaStrip",
+    "quickPosSummary",
+    "quickPosPills",
+    "betaExposureBox",
+    "posCount",
+    "posUnrlHeader",
+    "posBody",
+    "journalKpis",
+    "journalCurveHost",
+    "closedBody",
+  ]) {
+    elements.set(id, makeEl());
+  }
+  const origDoc = globalThis.document;
+  globalThis.document = { getElementById: (id) => elements.get(id) };
+  try {
+    renderPortfolioAndRisk({
+      state: {
+        directional_exposure: { long_risk_usd: 500, short_risk_usd: 0, net_direction: "LONG", net_risk_usd: 500, equity_dominant_pct: 2, cap_pct: 6, cap_usd: 1200 },
+        strategy_board: {
+          cards: [
+            { id: "haa", status: "OFFENSIVE" },
+            { id: "jdb", status: "ARMED" },
+            { id: "timeflies", status: "INACTIVE" },
+            { id: "mean_reversion", status: "INACTIVE" },
+            { id: "jade_lizard", status: "ENTER_JADE_LIZARD" },
+            { id: "vix_curl", status: "STAND_DOWN_CALM" },
+          ],
+        },
+      },
+      cap: { strategy_mode: "jdb_only", enable_mean_reversion: false },
+      jrn: {
+        by_sleeve: {
+          haa: { open_count: 1, trades: 0, pnl: 0, unrealized_pnl_usd: 120 },
+          jdb: { open_count: 1, trades: 1, pnl: 450, unrealized_pnl_usd: 0 },
+          timeflies: { open_count: 0, trades: 0, pnl: 0, unrealized_pnl_usd: 0 },
+          mean_reversion: { open_count: 0, trades: 0, pnl: 0, unrealized_pnl_usd: 0 },
+          jade_lizard: { open_count: 1, trades: 0, pnl: 0, unrealized_pnl_usd: 85 },
+          vix_curl: { open_count: 0, trades: 1, pnl: 210, unrealized_pnl_usd: 0 },
+        },
+        closed_count: 2,
+        wins: 2,
+        losses: 0,
+        total_realized_pnl_usd: 660,
+        total_realized_return_pct: 3.3,
+        win_rate_pct: 100,
+        profit_factor: 99,
+        avg_r: 2.1,
+        max_drawdown_usd: 0,
+        equity_curve: [],
+        closed_trades: [],
+        open_marks: {},
+      },
+      openPos: [],
+      totUnrl: 205,
+      unrlCol: "var(--green)",
+      unrlValStr: "+$205",
+    });
+    const kpiHtml = elements.get("journalKpis").innerHTML;
+    assert.ok(kpiHtml.includes("HAA"));
+    assert.ok(kpiHtml.includes("JDB"));
+    assert.ok(kpiHtml.includes("JL"));
+    assert.ok(kpiHtml.includes("VIX"));
+    // Inactive TF & MR with 0 open / 0 closed stay uncluttered
+    assert.ok(!kpiHtml.includes("TF:"));
+    assert.ok(!kpiHtml.includes("MR:"));
   } finally {
     globalThis.document = origDoc;
   }

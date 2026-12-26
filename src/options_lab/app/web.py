@@ -536,10 +536,22 @@ class SignalAppController:
         """Log a filled position directly from Jade Lizard, VIX Curl, or HAA drawers into Portfolio."""
         with self._op_lock:
             sym = validate_symbol(str(body.get("symbol", "")))
-            raw_slv = str(body.get("sleeve", "timeflies")).strip().lower()
-            pos_sleeve: SleeveName = (
-                "timeflies" if raw_slv == "timeflies" else ("mean_reversion" if raw_slv in ("mr", "mean_reversion") else "jdb")
-            )
+            raw_slv = str(body.get("sleeve", "jade_lizard")).strip().lower()
+            slv_map: dict[str, SleeveName] = {
+                "timeflies": "timeflies",
+                "tf": "timeflies",
+                "jdb": "jdb",
+                "mean_reversion": "mean_reversion",
+                "mr": "mean_reversion",
+                "jade_lizard": "jade_lizard",
+                "jl": "jade_lizard",
+                "vix_curl": "vix_curl",
+                "vix": "vix_curl",
+                "haa": "haa",
+            }
+            if raw_slv not in slv_map:
+                raise ValueError(f"Unsupported sleeve '{raw_slv}'. Allowed: {sorted(set(slv_map.values()))}")
+            pos_sleeve: SleeveName = slv_map[raw_slv]
             inst = str(body.get("instrument", "option_4leg")).strip().lower()
             if inst not in _VALID_POSITION_INSTRUMENTS:
                 raise ValueError(f"Unsupported instrument '{inst}'. Allowed: {sorted(_VALID_POSITION_INSTRUMENTS)}")

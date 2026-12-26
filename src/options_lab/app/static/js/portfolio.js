@@ -151,6 +151,15 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     hdrEl.style.color = unrlCol;
     hdrEl.textContent = totUnrl != null ? `· Unrealized: ${unrlValStr}` : "";
   }
+  const sleeveShortLabel = (id) => ({
+    haa: "HAA",
+    jdb: "JDB",
+    timeflies: "TF",
+    mean_reversion: "MR",
+    jade_lizard: "JL",
+    vix_curl: "VIX",
+  }[String(id || "").toLowerCase()] || String(id || "").toUpperCase());
+
   document.getElementById("posBody").innerHTML = openPos.map(p => {
     const mk = marks[p.id] || {};
     const encPid = encodeURIComponent(p.id);
@@ -186,7 +195,7 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       : `<button type="button" class="danger sm" data-action="close-pos" data-id="${encPid}">Close</button>`;
     return `
     <tr style="${qtp.triggered ? "background:rgba(34,197,94,0.06);" : ""}">
-      <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(String(p.sleeve || "").toUpperCase())} · ${esc(p.entry_date)}</div></td>
+      <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(sleeveShortLabel(p.sleeve))} · ${esc(p.entry_date)}</div></td>
       <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(humanCategory(p.category))}</div></td>
       <td class="nowrap">${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(String(p.direction || "").toUpperCase())} x${esc(p.qty)}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? "b-invalid" : (mk.dte <= 14 ? "b-approach" : "b-neutral")}">${esc(mk.dte_label)}</span>` : ""}</td>
       <td class="mono right nowrap">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
@@ -199,12 +208,40 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     </tr>`;
   }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
 
-  // Performance Journal KPIs, Realized Equity Curve & Closed Trades
-  const tfStat = (jrn.by_sleeve || {}).timeflies || { trades: 0, pnl: 0 };
-  const jdbStat = (jrn.by_sleeve || {}).jdb || { trades: 0, pnl: 0 };
-  const mrStat = (jrn.by_sleeve || {}).mean_reversion || { trades: 0, pnl: 0 };
-  const mrTot = (mrStat.pnl || 0) + (mrStat.unrealized_pnl_usd || 0);
-  const showMrAttr = cap.enable_mean_reversion || (mrStat.open_count || 0) > 0 || (mrStat.trades || 0) > 0;
+  // Performance Journal KPIs, Realized Equity Curve & Closed Trades (All 6 Sleeves)
+  const bySlv = jrn.by_sleeve || {};
+  const boardCards = (state.strategy_board && Array.isArray(state.strategy_board.cards)) ? state.strategy_board.cards : [];
+  const cardStatus = Object.fromEntries(boardCards.map(c => [c.id, c.status]));
+  const allSleeves = [
+    { id: "haa", short: "HAA" },
+    { id: "jdb", short: "JDB" },
+    { id: "timeflies", short: "TF" },
+    { id: "mean_reversion", short: "MR" },
+    { id: "jade_lizard", short: "JL" },
+    { id: "vix_curl", short: "VIX" },
+  ];
+  const visibleSleeves = allSleeves.filter(m => {
+    const st = bySlv[m.id] || {};
+    const hasActivity = (st.open_count || 0) > 0 || (st.trades || 0) > 0 || Math.abs(st.pnl || 0) > 0 || Math.abs(st.unrealized_pnl_usd || 0) > 0;
+    if (hasActivity) return true;
+    const cs = cardStatus[m.id];
+    if (cs === "INACTIVE" || cs === "UNDERFUNDED") return false;
+    if (m.id === "timeflies" && (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only")) return false;
+    if (m.id === "jdb" && (cap.strategy_mode === "timeflies_only" || cap.strategy_mode === "mean_reversion_only")) return false;
+    if (m.id === "mean_reversion" && cap.enable_mean_reversion === false && cap.strategy_mode !== "mean_reversion_only") return false;
+    return true;
+  });
+  const activeSlvs = visibleSleeves.length ? visibleSleeves : allSleeves;
+  const attrPnlHtml = activeSlvs.map(m => {
+    const st = bySlv[m.id] || {};
+    const tot = (st.pnl || 0) + (st.unrealized_pnl_usd || 0);
+    const col = tot > 0 ? "var(--green)" : (tot < 0 ? "var(--red)" : "var(--text)");
+    return `<span style="white-space:nowrap;">${esc(m.short)} <span style="color:${col};">${tot >= 0 ? "+" : ""}${fmtUsd(tot)}</span></span>`;
+  }).join(" &middot; ");
+  const attrOpenSub = activeSlvs.map(m => {
+    const st = bySlv[m.id] || {};
+    return `${m.short}: ${st.open_count || 0}`;
+  }).join(" · ") + " open";
   const closedCnt = jrn.closed_count || 0;
   const realUsd = jrn.total_realized_pnl_usd || 0;
   const rCol = closedCnt === 0 ? "var(--text)" : (realUsd >= 0 ? "var(--green)" : "var(--red)");
@@ -223,8 +260,8 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     </div>
     <div class="kpi" style="--accent: var(--border-strong);">
       <div class="label">Sleeve Attribution (Realized + Open)</div>
-      <div class="value" style="font-size:14.5px;">TF ${((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0)) >= 0 ? "+" : ""}${fmtUsd((tfStat.pnl || 0) + (tfStat.unrealized_pnl_usd || 0))} · JDB ${((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0)) >= 0 ? "+" : ""}${fmtUsd((jdbStat.pnl || 0) + (jdbStat.unrealized_pnl_usd || 0))}${showMrAttr ? ` · MR ${mrTot >= 0 ? "+" : ""}${fmtUsd(mrTot)}` : ""}</div>
-      <div class="sub">TF: ${tfStat.open_count || 0} open · JDB: ${jdbStat.open_count || 0} open${showMrAttr ? ` · MR: ${mrStat.open_count || 0} open` : ""}</div>
+      <div class="value" style="font-size:13.5px;line-height:1.45;display:flex;flex-wrap:wrap;gap:4px 6px;">${attrPnlHtml}</div>
+      <div class="sub">${esc(attrOpenSub)}</div>
     </div>
     <div class="kpi" style="--accent: ${unrlCol};">
       <div class="label">Current Unrealized (All Open)</div>
@@ -237,7 +274,7 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
     return `<tr>
       <td class="mono">${esc(tr.exit_date)}</td>
-      <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(String(tr.sleeve || "").toUpperCase())})</span></td>
+      <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(sleeveShortLabel(tr.sleeve))})</span></td>
       <td>${esc(humanInstrument(tr.instrument))} x${esc(tr.qty)}</td>
       <td class="mono right">${fmtUsd(tr.risk_usd)}</td>
       <td class="mono right" style="color:${col}"><b>${tr.return_pct >= 0 ? "+" : ""}${esc(tr.return_pct)}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)})</span></td>

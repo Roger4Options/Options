@@ -13,7 +13,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 # Literal Domain Aliases
 # ---------------------------------------------------------------------------
 
-SleeveName = Literal["timeflies", "jdb", "mean_reversion"]
+SleeveName = Literal["timeflies", "jdb", "mean_reversion", "jade_lizard", "vix_curl", "haa"]
 StrategyId = Literal["jdb", "timeflies", "mean_reversion", "vix_curl", "jade_lizard", "haa"]
 Direction = Literal["long", "short", "neutral"]
 CapacityStatus = Literal["OK", "NEAR_OR_AT_CAP", "OVER_CAP"]

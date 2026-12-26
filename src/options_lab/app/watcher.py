@@ -631,7 +631,7 @@ def build_dashboard_snapshot(
             s["correlation_risk"] = {"would_breach": False, "badge": None, "warning": None}
 
     raw_alerts = db.list_alerts(limit=80)
-    global_prefixes = ("DIGEST:", "JDB_X:", "POS:", "EXIT:", "JDB-", "TF-", "MR-")
+    global_prefixes = ("DIGEST:", "JDB_X:", "POS:", "EXIT:", "JDB-", "TF-", "MR-", "JL-", "VIX-", "HAA-")
     alerts = [
         a
         for a in raw_alerts

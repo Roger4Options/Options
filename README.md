@@ -37,7 +37,7 @@ poetry run python -m options_lab profiles
 poetry run pytest                                           # 169 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
-node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 10 JS unit tests
+node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 11 JS unit tests
 ```
 
 ---

@@ -408,7 +408,7 @@ def _estimate_open_unrealized(
     bp, risk = float(pos.buying_power_usd or 0.0), float(pos.risk_usd or 0.0)
     inst = pos.instrument.lower()
 
-    if inst in ("linear_shares", "shares", "stock"):
+    if inst in ("linear_shares", "shares", "stock", "etf_ucits"):
         return _mark_linear_shares(pos, px, ep, sign, bp, risk, move_pct)
     if inst in ("cme_micro_future", "cme_emini_future"):
         fut_res = _mark_cme_future(pos, inst, px, ep, sign, bp, risk, move_pct)

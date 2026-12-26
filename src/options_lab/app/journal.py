@@ -66,9 +66,16 @@ def compute_portfolio_analytics(
     has_any_unrealized = False
     has_estimated_marks = False
     by_sleeve: dict[str, SleeveAnalyticsDict] = {
-        "timeflies": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
-        "jdb": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
-        "mean_reversion": {"trades": 0, "wins": 0, "pnl": 0.0, "open_count": 0, "open_risk_usd": 0.0, "open_bp_usd": 0.0, "unrealized_pnl_usd": 0.0},
+        slv_id: {
+            "trades": 0,
+            "wins": 0,
+            "pnl": 0.0,
+            "open_count": 0,
+            "open_risk_usd": 0.0,
+            "open_bp_usd": 0.0,
+            "unrealized_pnl_usd": 0.0,
+        }
+        for slv_id in ("haa", "jdb", "timeflies", "mean_reversion", "jade_lizard", "vix_curl")
     }
     for p in open_pos:
         unrl = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
@@ -251,7 +258,7 @@ def compute_directional_exposure(
     directional_cap_pct: float = DEFAULT_DIRECTIONAL_CAP_PCT,
 ) -> DirectionalExposureDict:
     """Compute Net Long vs. Net Short risk ($) and correlated cross-sector equity beta exposure."""
-    open_dir = [p for p in positions if p.status == "open" and p.sleeve in ("jdb", "mean_reversion")]
+    open_dir = [p for p in positions if p.status == "open" and p.sleeve in ("jdb", "mean_reversion", "vix_curl")]
     cap_base = max(float(jdb_capital), 1.0)
     cap_usd = round(cap_base * directional_cap_pct, 2)
 

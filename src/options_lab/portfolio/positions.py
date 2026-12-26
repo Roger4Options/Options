@@ -18,11 +18,21 @@ from options_lab.core.types import CapacityStatus, OpenPositionsSummaryDict, Sle
 logger = logging.getLogger(__name__)
 
 
+_SLEEVE_PREFIX: dict[str, str] = {
+    "timeflies": "TF",
+    "jdb": "JDB",
+    "mean_reversion": "MR",
+    "jade_lizard": "JL",
+    "vix_curl": "VIX",
+    "haa": "HAA",
+}
+
+
 def _normalize_sleeve(sleeve: str) -> SleeveName:
     s = str(sleeve or "").strip().lower()
-    if s == "mr":
-        return "mean_reversion"
-    if s in ("timeflies", "jdb", "mean_reversion"):
+    aliases = {"mr": "mean_reversion", "jl": "jade_lizard", "vix": "vix_curl"}
+    s = aliases.get(s, s)
+    if s in _SLEEVE_PREFIX:
         return s  # type: ignore[return-value]
     raise ValueError(f"Invalid sleeve '{sleeve}'.")
 
@@ -37,7 +47,7 @@ def _require_finite(val: float, name: str) -> float:
 @dataclasses.dataclass
 class Position:
     id: str
-    sleeve: Literal["timeflies", "jdb", "mean_reversion"]
+    sleeve: SleeveName
     status: Literal["open", "closed"]
     symbol: str
     category: str
@@ -154,7 +164,7 @@ def add_position_spec(path: Path, spec: PositionSpec) -> Position:
     with _positions_file_lock(path):
         positions = load_positions(path)
         edate = spec.entry_date or dt.date.today().isoformat()
-        prefix = "TF" if norm_sleeve == "timeflies" else ("MR" if norm_sleeve == "mean_reversion" else "JDB")
+        prefix = _SLEEVE_PREFIX.get(norm_sleeve, "JDB")
         existing_ids = {p.id for p in positions}
         base_id = f"{prefix}-{edate}-{sym_clean}"
         pid = base_id

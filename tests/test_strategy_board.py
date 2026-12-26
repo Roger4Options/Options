@@ -187,14 +187,12 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
                 self.assertEqual(jl_card["details"]["preset"], "mid_28dte")
                 self.assertEqual(jl_card["details"]["comparison"]["preset"], "fast_21dte")
 
-                # Log a Jade Lizard 4-leg fill directly via POST /api/positions/add
-                conn.request(
-                    "POST",
-                    "/api/positions/add",
-                    body=json.dumps(
+                # Log native jade_lizard, vix_curl, and haa positions via POST /api/positions/add
+                for payload, expected_prefix in [
+                    (
                         {
                             "symbol": "XSP",
-                            "sleeve": "timeflies",
+                            "sleeve": "jade_lizard",
                             "category": "Jade_Lizard",
                             "instrument": "option_4leg",
                             "direction": "neutral",
@@ -203,15 +201,56 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
                             "risk_usd": 500.0,
                             "entry_price": 600.0,
                             "notes": "Jade Lizard fast_21dte",
-                        }
+                        },
+                        "JL-",
                     ),
-                    headers=hdrs,
-                )
-                resp_add = conn.getresponse()
-                add_data = json.loads(resp_add.read().decode("utf-8"))
-                self.assertEqual(resp_add.status, 200)
-                self.assertTrue(add_data["ok"])
-                self.assertEqual(add_data["state"]["positions_summary"]["open_count"], 1)
+                    (
+                        {
+                            "symbol": "SPY",
+                            "sleeve": "vix_curl",
+                            "category": "VIX_Panic_Curl",
+                            "instrument": "option_spread",
+                            "direction": "long",
+                            "qty": 1,
+                            "buying_power_usd": 800.0,
+                            "risk_usd": 800.0,
+                            "entry_price": 550.0,
+                            "notes": "VIX Curl B1",
+                        },
+                        "VIX-",
+                    ),
+                    (
+                        {
+                            "symbol": "SPXS",
+                            "sleeve": "haa",
+                            "category": "HAA_Collateral",
+                            "instrument": "etf_ucits",
+                            "direction": "long",
+                            "qty": 10,
+                            "buying_power_usd": 5000.0,
+                            "risk_usd": 750.0,
+                            "entry_price": 500.0,
+                            "notes": "HAA Balanced SPXS",
+                        },
+                        "HAA-",
+                    ),
+                ]:
+                    conn.request("POST", "/api/positions/add", body=json.dumps(payload), headers=hdrs)
+                    resp_add = conn.getresponse()
+                    add_data = json.loads(resp_add.read().decode("utf-8"))
+                    self.assertEqual(resp_add.status, 200)
+                    self.assertTrue(add_data["ok"])
+                    self.assertTrue(add_data["result"]["position_id"].startswith(expected_prefix))
+
+                pos_sum = add_data["state"]["positions_summary"]
+                by_slv = add_data["state"]["journal"]["by_sleeve"]
+                self.assertEqual(pos_sum["open_count"], 3)
+                # Jade Lizard must NOT collide with TimeFlies open-trade cap
+                self.assertEqual(pos_sum["tf_open_count"], 0)
+                self.assertEqual(by_slv["jade_lizard"]["open_count"], 1)
+                self.assertEqual(by_slv["vix_curl"]["open_count"], 1)
+                self.assertEqual(by_slv["haa"]["open_count"], 1)
+                self.assertEqual(set(by_slv.keys()), {"haa", "jdb", "timeflies", "mean_reversion", "jade_lizard", "vix_curl"})
 
                 # Unified custom-sync persists HAA & Jade Lizard board settings atomically
                 with mock.patch.object(ctrl, "sync_now", return_value={"profile": "custom_jdb_only_20k_both"}):
