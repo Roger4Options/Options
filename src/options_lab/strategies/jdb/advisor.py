@@ -56,6 +56,12 @@ from options_lab.strategies.jdb.report import (
 from options_lab.strategies.jdb.report import (
     render_markdown_report as render_markdown_report,
 )
+from options_lab.strategies.jdb.scanner import (
+    PossibleScanRequest,
+)
+from options_lab.strategies.jdb.scanner import (
+    scan_possible_setups_now as scan_possible_setups_now,
+)
 
 
 @dataclasses.dataclass
@@ -544,311 +550,7 @@ def _scan_timeframe(
     return tier1, tier2, tier3
 
 
-def _possible_near_rr_c2(
-    sym: str,
-    cat: str,
-    c2: Component2State,
-    ma200: float,
-    last_bar: Bar,
-    scfg_relaxed: StrategyConfig,
-    acfg: AdvisorConfig,
-) -> dict[str, Any] | None:
-    fib_range = c2.peak_high - c2.trough_low
-    if fib_range <= 0:
-        return None
-    close = last_bar.close
-    entry_50 = c2.trough_low + scfg_relaxed.retracement_entry_fib * fib_range
-    stop_70 = c2.trough_low + scfg_relaxed.retracement_stop_fib * fib_range
-    if not (ma200 < entry_50 < stop_70 and close < stop_70):
-        return None
-    rr = (entry_50 - ma200) / (stop_70 - entry_50)
-    bounce_pct = ((entry_50 / close) - 1.0) * 100.0
-    if not (3.0 <= rr < acfg.min_rr and bounce_pct > -2.0):
-        return None
-    return {
-        "ticker": sym, "category": cat, "timeframe": "W",
-        "setup_type": "C2_FIB50_SHORT", "direction": "short", "status": "NEAR_RR_ARMED_C2",
-        "as_of": last_bar.date.isoformat(), "last_close": round(close, 2),
-        "trigger_level": round(entry_50, 2), "distance_pct": round(bounce_pct, 1),
-        "stop": round(stop_70, 2), "target": round(ma200, 2), "est_rr": round(rr, 2),
-        "why_possible": f"Armed C2 ({c2.reason}) with {rr:.2f}x linear R/R (just below {acfg.min_rr:.1f}x gate)",
-        "what_to_wait_for": (
-            f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> Short 2/3 Cake + 1/3 Put Ladder (K1/K2/K3)"
-            if acfg.instrument_mode == "jdb_original"
-            else f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> Bear Put Spread or CME Micro Future"
-        ),
-    }
-
-
-def _possible_c1_long(
-    sym: str,
-    cat: str,
-    tf: Literal["W", "M"],
-    eng: JDBBacktester,
-    last_t: int,
-    last_bar: Bar,
-    ma200: float,
-    scfg_relaxed: StrategyConfig,
-    acfg: AdvisorConfig,
-) -> dict[str, Any] | None:
-    close = last_bar.close
-    for ma_name in ("EMA20", "SMA20", "EMA50"):
-        ma_val = eng.mas[ma_name][last_t]
-        if ma_val is None or ma_val <= 0:
-            continue
-        dist_pct = (close / ma_val - 1.0) * 100.0
-        prev_bear_streak, _ = measure_ma_streak(eng.closes, eng.mas[ma_name], last_t - 1, "below", 1, 0.03)
-        cur_bear_streak, _ = measure_ma_streak(eng.closes, eng.mas[ma_name], last_t, "below", 1, 0.03)
-        if prev_bear_streak >= 20 and close > ma_val and ma200 > close:
-            stop = min(last_bar.low, ma_val) * (1.0 - scfg_relaxed.stop_buffer_pct)
-            rr = (ma200 - close) / max(1e-6, close - stop) if close > stop else 0.0
-            return {
-                "ticker": sym, "category": cat, "timeframe": tf,
-                "setup_type": "C1_MA_BREAK_LONG", "direction": "long", "status": "DEVELOPING_C1_LONG",
-                "as_of": last_bar.date.isoformat(), "last_close": round(close, 2),
-                "trigger_level": round(ma_val, 2), "distance_pct": round(dist_pct, 2),
-                "stop": round(stop, 2), "target": round(ma200, 2), "est_rr": round(rr, 2),
-                "why_possible": f"Just closed above {tf} {ma_name} after {prev_bear_streak} bear bars (R/R {rr:.2f}x to MA200)",
-                "what_to_wait_for": (
-                    f"Hold above {ma_val:.2f} -> Buy 2/3 Cake + 1/3 Call Ladder (K1/K2/K3)"
-                    if acfg.instrument_mode == "jdb_original"
-                    else f"Hold above {ma_val:.2f} -> Bull Call Spread or UCITS ETF"
-                ),
-            }
-        if cur_bear_streak >= 20 and -6.0 <= dist_pct <= 0.0 and ma200 > ma_val:
-            stop = min(last_bar.low, ma_val) * (1.0 - scfg_relaxed.stop_buffer_pct)
-            rr = (ma200 - ma_val) / max(1e-6, ma_val - stop) if ma_val > stop else 0.0
-            return {
-                "ticker": sym, "category": cat, "timeframe": tf,
-                "setup_type": "C1_MA_BREAK_LONG", "direction": "long", "status": "APPROACHING_C1_LONG",
-                "as_of": last_bar.date.isoformat(), "last_close": round(close, 2),
-                "trigger_level": round(ma_val, 2), "distance_pct": round(dist_pct, 2),
-                "stop": round(stop, 2), "target": round(ma200, 2), "est_rr": round(rr, 2),
-                "why_possible": f"{cur_bear_streak} {tf} bars below {ma_name}, now within {abs(dist_pct):.1f}% of breakout",
-                "what_to_wait_for": (
-                    f"{tf} close above {ma_val:.2f} -> Buy 2/3 Cake + 1/3 Call Ladder"
-                    if acfg.instrument_mode == "jdb_original"
-                    else f"{tf} close above {ma_val:.2f} -> Bull Call Spread"
-                ),
-            }
-    return None
-
-
-def _possible_c3_bollinger(
-    sym: str,
-    cat: str,
-    tf: Literal["W", "M"],
-    eng: JDBBacktester,
-    last_t: int,
-    last_bar: Bar,
-    ma200: float,
-    shorts_allowed: bool,
-    scfg_relaxed: StrategyConfig,
-    acfg: AdvisorConfig,
-) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    bb_u = eng.bb_upper[last_t]
-    bb_m = eng.bb_mid[last_t]
-    bb_l = eng.bb_lower[last_t]
-    bb_m_prev = eng.bb_mid[last_t - 4] if last_t >= 4 else None
-    bb_u_prev = eng.bb_upper[last_t - 4] if last_t >= 4 else None
-    if None in (bb_u, bb_m, bb_l, bb_m_prev, bb_u_prev):
-        return out
-    assert bb_u is not None and bb_m is not None and bb_l is not None
-    assert bb_m_prev is not None and bb_u_prev is not None
-    close = last_bar.close
-
-    dist_bbl = (close / bb_l - 1.0) * 100.0
-    if close > ma200 and bb_m > bb_m_prev and -1.0 <= dist_bbl <= 5.0:
-        stop = min(last_bar.low, bb_l) * (1.0 - scfg_relaxed.stop_buffer_pct)
-        target = close + 2.5 * (bb_u - bb_l)
-        rr = (target - close) / max(1e-6, close - stop) if close > stop else 0.0
-        if rr >= 3.0:
-            out.append(
-                {
-                    "ticker": sym, "category": cat, "timeframe": tf,
-                    "setup_type": "C3_BB_BULL_LONG", "direction": "long", "status": "NEAR_LOWER_BB_LONG",
-                    "as_of": last_bar.date.isoformat(), "last_close": round(close, 2),
-                    "trigger_level": round(bb_l, 2), "distance_pct": round(dist_bbl, 2),
-                    "stop": round(stop, 2), "target": round(target, 2), "est_rr": round(rr, 2),
-                    "why_possible": f"Uptrend (>MA200, rising BB mid) within {dist_bbl:+.1f}% of {tf} Lower BB ({bb_l:.2f})",
-                    "what_to_wait_for": (
-                        f"Wick touch of {bb_l:.2f} closing above band -> Buy 2/3 Cake + 1/3 Call Ladder"
-                        if acfg.instrument_mode == "jdb_original"
-                        else f"Wick touch of {bb_l:.2f} closing above band -> Bull Call Spread"
-                    ),
-                }
-            )
-
-    slope_u = (bb_u - bb_u_prev) / (4.0 * bb_u_prev)
-    dist_bbu = (bb_u / close - 1.0) * 100.0
-    if tf == "W" and shorts_allowed and close > ma200 and abs(slope_u) <= 0.01 and -1.0 <= dist_bbu <= 4.0:
-        neg_div = eng._has_negative_rsi_divergence(last_t)
-        stop = max(last_bar.high, bb_u) * (1.0 + scfg_relaxed.stop_buffer_pct)
-        rr = (close - ma200) / max(1e-6, stop - close) if stop > close else 0.0
-        if rr >= 3.0:
-            div_note = " + C4 neg RSI div" if neg_div else " (no C4 RSI div yet)"
-            out.append(
-                {
-                    "ticker": sym, "category": cat, "timeframe": "W",
-                    "setup_type": "C3_C4_TOP_SHORT", "direction": "short", "status": "NEAR_FLAT_UPPER_BB_SHORT",
-                    "as_of": last_bar.date.isoformat(), "last_close": round(close, 2),
-                    "trigger_level": round(bb_u, 2), "distance_pct": round(dist_bbu, 2),
-                    "stop": round(stop, 2), "target": round(ma200, 2), "est_rr": round(rr, 2),
-                    "why_possible": f"Within {dist_bbu:.1f}% of flattening W Upper BB ({bb_u:.2f}){div_note}",
-                    "what_to_wait_for": (
-                        f"Rejection wick at {bb_u:.2f} closing below band -> Short 2/3 Cake + 1/3 Put Ladder"
-                        if acfg.instrument_mode == "jdb_original"
-                        else f"Rejection wick at {bb_u:.2f} closing below band -> Bear Put Spread or CME Micro"
-                    ),
-                }
-            )
-    return out
-
-
-_POSSIBLE_STATUS_PRIORITY: dict[str, int] = {
-    "DEVELOPING_C1_LONG": 0,
-    "NEAR_LOWER_BB_LONG": 1,
-    "NEAR_FLAT_UPPER_BB_SHORT": 2,
-    "APPROACHING_C1_LONG": 3,
-    "DEFERRED_BY_SECTOR_CAP": 4,
-    "NEAR_RR_ARMED_C2": 5,
-}
-
-
-def _deduplicate_monthly_priority(possible: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Enforce Monthly (M) Dominant MA priority over Weekly (W) on the same (ticker, direction)."""
-    possible.sort(
-        key=lambda x: (
-            0 if x["timeframe"] == "M" else 1,
-            _POSSIBLE_STATUS_PRIORITY.get(x["status"], 9),
-            abs(x["distance_pct"]),
-            -x["est_rr"],
-            x["ticker"],
-        )
-    )
-    deduped: list[dict[str, Any]] = []
-    by_sd: dict[tuple[str, str], dict[str, Any]] = {}
-    for item in possible:
-        sd = (item["ticker"].upper(), item["direction"])
-        if sd in by_sd:
-            existing = by_sd[sd]
-            if existing["timeframe"] == "M" and item["timeframe"] == "W":
-                note_tag = f" [Monthly Dominant MA priority; W {item['status']} @ {item['trigger_level']} is confluence]"
-                if note_tag not in existing["why_possible"]:
-                    existing["why_possible"] += note_tag
-            continue
-        by_sd[sd] = item
-        deduped.append(item)
-    deduped.sort(
-        key=lambda x: (
-            _POSSIBLE_STATUS_PRIORITY.get(x["status"], 9),
-            0 if x["timeframe"] == "M" else 1,
-            abs(x["distance_pct"]),
-            -x["est_rr"],
-            x["ticker"],
-        )
-    )
-    return deduped
-
-
-def scan_possible_setups_now(
-    bars_weekly: dict[str, list[Bar]],
-    bars_monthly: dict[str, list[Bar]],
-    cat_map: dict[str, str],
-    hist_by_ticker: dict[str, dict[str, Any]],
-    shorts_allowed: bool,
-    acfg: AdvisorConfig,
-    tier1_tickers: set[tuple[str, str]],
-    tier2_tickers: set[str],
-    tier1_deferred: list[dict[str, Any]],
-    tier2_deferred: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """
-    Surface developing, near-trigger, and near-R/R (3.0x-4.99x) 'Possible Setups Right Now'
-    across Weekly and Monthly charts so the trader sees every emerging JDB opportunity
-    clearly distinguished from strict Tier 1 / Tier 2 picks.
-    """
-    possible: list[dict[str, Any]] = []
-    seen_keys: set[tuple[str, str, str]] = set()
-
-    def _add(item: dict[str, Any], rvol_val: float = 0.30) -> None:
-        key = (item["ticker"], item["timeframe"], item["setup_type"])
-        if key in seen_keys:
-            return
-        seen_keys.add(key)
-        ref_px = (
-            item["trigger_level"]
-            if item["status"] in ("NEAR_RR_ARMED_C2", "DEFERRED_BY_SECTOR_CAP")
-            else item["last_close"]
-        )
-        proposals = _build_execution_proposals(
-            item["ticker"], item["direction"], ref_px, item["stop"], item["target"], rvol_val, acfg
-        )
-        for pk, pv in proposals.items():
-            item.setdefault(pk, pv)
-        possible.append(item)
-
-    for item in tier1_deferred:
-        _add(
-            {
-                "ticker": item["ticker"], "category": item["category"], "timeframe": item["timeframe"],
-                "setup_type": item["component"], "direction": item["direction"],
-                "status": "DEFERRED_BY_SECTOR_CAP", "as_of": item["as_of"],
-                "last_close": item["last_close"], "trigger_level": item["signal_entry"],
-                "distance_pct": item["pct_from_entry"], "stop": item["stop"], "target": item["target"],
-                "est_rr": item["live_rr_at_close"],
-                "why_possible": f"Valid Tier 1 setup (Score {item['score']}) deferred by Max {acfg.max_per_category}/Category cap",
-                "what_to_wait_for": "Take if you prefer this ticker over a higher-scored pick in the same sector",
-            }
-        )
-    for item in tier2_deferred:
-        _add(
-            {
-                "ticker": item["ticker"], "category": item["category"], "timeframe": "W",
-                "setup_type": "C2_FIB50_SHORT", "direction": "short",
-                "status": "DEFERRED_BY_SECTOR_CAP", "as_of": item["as_of"],
-                "last_close": item["last_close"], "trigger_level": item["limit_entry_50"],
-                "distance_pct": item["bounce_needed_pct"], "stop": item["stop_70"], "target": item["target_ma200"],
-                "est_rr": item["expected_rr"],
-                "why_possible": f"Valid >=5x Armed C2 setup deferred by Max {acfg.max_per_category}/Category cap",
-                "what_to_wait_for": f"Watch for bounce to {item['limit_entry_50']} (+{item['bounce_needed_pct']:.1f}%)",
-            }
-        )
-
-    scfg_relaxed = StrategyConfig(min_rr=3.0, use_cake_cherry=False)
-    tf_maps: tuple[tuple[Literal["W", "M"], dict[str, list[Bar]]], ...] = (("W", bars_weekly), ("M", bars_monthly))
-    for tf, bars_map in tf_maps:
-        for sym, bars in bars_map.items():
-            if len(bars) < 206:
-                continue
-            eng = JDBBacktester(bars, tf, scfg_relaxed, ticker=sym)
-            c2 = Component2State()
-            last_t = len(bars) - 1
-            for t in range(len(bars)):
-                eng.evaluate_bar_signals(t, c2)
-            last_bar = bars[last_t]
-            ma200 = eng.mas["SMA200"][last_t]
-            if ma200 is None:
-                continue
-            rvol = eng.rvol[last_t]
-            cat = cat_map.get(sym, "Uncategorized")
-
-            if tf == "W" and shorts_allowed and c2.armed and sym not in tier2_tickers:
-                c2_item = _possible_near_rr_c2(sym, cat, c2, ma200, last_bar, scfg_relaxed, acfg)
-                if c2_item is not None:
-                    _add(c2_item, rvol_val=rvol)
-
-            if (sym, tf) not in tier1_tickers:
-                c1_item = _possible_c1_long(sym, cat, tf, eng, last_t, last_bar, ma200, scfg_relaxed, acfg)
-                if c1_item is not None:
-                    _add(c1_item, rvol_val=rvol)
-                for bb_item in _possible_c3_bollinger(
-                    sym, cat, tf, eng, last_t, last_bar, ma200, shorts_allowed, scfg_relaxed, acfg
-                ):
-                    _add(bb_item, rvol_val=rvol)
-
-    return _deduplicate_monthly_priority(possible)
+# Near-trigger developing setups scanner lives in `options_lab.strategies.jdb.scanner`.
 
 
 def apply_sector_cap_selection(
@@ -926,16 +628,18 @@ def run_advisor(
     t1_keys = {(p["ticker"], p["timeframe"]) for p in t1_picks}
     t2_syms = {p["ticker"] for p in t2_picks}
     possible_now = scan_possible_setups_now(
-        bars_weekly,
-        bars_monthly,
-        cat_map,
-        hist_by_ticker,
-        macro["shorts_allowed"],
-        acfg,
-        t1_keys,
-        t2_syms,
-        t1_deferred,
-        t2_deferred,
+        PossibleScanRequest(
+            bars_weekly=bars_weekly,
+            bars_monthly=bars_monthly,
+            cat_map=cat_map,
+            shorts_allowed=macro["shorts_allowed"],
+            acfg=acfg,
+            tier1_tickers=t1_keys,
+            tier2_tickers=t2_syms,
+            tier1_deferred=t1_deferred,
+            tier2_deferred=t2_deferred,
+            build_proposals_fn=_build_execution_proposals,
+        )
     )
 
     return {

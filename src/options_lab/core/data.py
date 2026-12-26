@@ -325,7 +325,7 @@ def load_or_fetch_yahoo_bars(
         bars = fetch_yahoo_bars(ticker, years=fetch_years)
         with _STALE_FALLBACKS_LOCK:
             LAST_STALE_FALLBACKS.pop(ticker.upper(), None)
-    except Exception as exc:
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
         # Graceful fallback to stale cache if Yahoo is momentarily unreachable — log explicitly!
         if cache_dir is not None:
             for fallback in (

@@ -13,9 +13,11 @@ import hashlib
 import html
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from options_lab.app.discovery import validate_symbol
+from options_lab.core.types import ParsedJdbPostDict, RssPostItemDict
 
 _HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 _CASHTAG_RE = re.compile(r"(?<![A-Za-z0-9_])\$([A-Z]{1,5}(?:\.[A-Z]{1,2}|-[A-Z])?)(?![A-Za-z0-9])")
@@ -173,7 +175,7 @@ def _extract_post_levels(clean: str, low: str) -> dict[str, float | None]:
     return {"entry": entry_px, "stop": stop_px, "target": target_px, "k1": k1_px, "rr": rr_val}
 
 
-def parse_jdb_post(text: str, known_tickers: set[str] | None = None) -> dict[str, Any]:
+def parse_jdb_post(text: str, known_tickers: set[str] | None = None) -> ParsedJdbPostDict:
     """Parse a @JDB_trading post for tickers, sentiment, direction, setup hints, and numeric levels."""
     clean = re.sub(r"\s+", " ", html.unescape(_HTML_TAG_RE.sub(" ", str(text or "")))).strip()
     low = clean.lower()
@@ -208,7 +210,11 @@ def parse_jdb_post(text: str, known_tickers: set[str] | None = None) -> dict[str
     }
 
 
-def detect_ticker_change(symbol: str, parsed: dict[str, Any], prior_posts: list[dict[str, Any]]) -> dict[str, str]:
+def detect_ticker_change(
+    symbol: str,
+    parsed: ParsedJdbPostDict | Mapping[str, Any],
+    prior_posts: Sequence[Mapping[str, Any]],
+) -> dict[str, str]:
     """Compare JDB's latest mention of `symbol` against his most recent previous post on `symbol`."""
     prev_post = next((p for p in prior_posts if symbol in (p.get("tickers") or [])), None)
     if not prev_post:
@@ -236,7 +242,7 @@ def detect_ticker_change(symbol: str, parsed: dict[str, Any], prior_posts: list[
     return {"change_type": "REITERATED", "change_note": f"Reiterated {cur_dir} stance (prev {prev_post.get('posted_at', '')[:10]})"}
 
 
-def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[dict[str, Any]]:
+def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[RssPostItemDict]:
     """Parse standard RSS 2.0 or Atom XML feed into normalized posts (DTD/entity & depth guarded)."""
     if len(xml_text) > 2 * 1024 * 1024:
         raise ValueError("RSS/Atom XML feed exceeds 2 MB safety limit.")
@@ -270,7 +276,7 @@ def parse_rss_or_atom(xml_text: str, handle: str = "JDB_trading") -> list[dict[s
     def _local(tag: str) -> str:
         return tag.rsplit("}", 1)[-1].lower()
 
-    items: list[dict[str, Any]] = []
+    items: list[RssPostItemDict] = []
     for elem in root.iter():
         if _local(elem.tag) not in ("item", "entry"):
             continue

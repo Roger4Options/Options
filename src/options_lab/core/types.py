@@ -6,6 +6,7 @@ Zero third-party dependencies — pure Python 3.12+ `typing` & `dataclasses`.
 """
 
 import dataclasses
+from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
 # ---------------------------------------------------------------------------
@@ -80,7 +81,7 @@ class CanonicalBacktestSummaryDict(TypedDict):
     max_drawdown_pct: float
     initial_capital: float
     final_equity: float
-    raw: dict[str, Any]
+    raw: Mapping[str, Any]
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +334,7 @@ class SignalRecordDict(TypedDict):
     payload: dict[str, Any]
     created_at: str
     updated_at: str
-    event_risk: NotRequired[dict[str, Any]]
+    event_risk: NotRequired["EventRiskDict"]
     max_return: NotRequired[SignalMaxReturnDict]
     simulated_pnl: NotRequired[SignalSimPnlDict]
     correlation_risk: NotRequired[CorrelationCapCheckDict]
@@ -359,18 +360,544 @@ class DashboardMetaDict(TypedDict):
 
 class DashboardSnapshotDict(TypedDict):
     active_profile: str
-    profiles: list[dict[str, Any]]
+    profiles: list["ProfileConfigDict"]
     meta: DashboardMetaDict
     capital: dict[str, Any]
     macro: dict[str, Any]
-    upcoming_macro_events: list[dict[str, Any]]
+    upcoming_macro_events: list["UpcomingMacroEventDict"]
     positions_summary: OpenPositionsSummaryDict
     directional_exposure: DirectionalExposureDict
     journal: PortfolioAnalyticsDict
     signals: list[SignalRecordDict]
     alerts: list[AlertEventDict]
     stale_cache_warnings: dict[str, str]
-    discovery_universes: NotRequired[list[dict[str, Any]]]
-    custom_tickers: NotRequired[list[dict[str, Any]]]
-    jdb_feed: NotRequired[dict[str, Any]]
+    discovery_universes: NotRequired[list["UniversePackDict"]]
+    custom_tickers: NotRequired[list["CustomTickerDict"]]
+    jdb_feed: NotRequired["JdbFeedPayloadDict"]
     active_watchlist: NotRequired[str]
+
+
+# ---------------------------------------------------------------------------
+# Account Profiles, Events & Execution Instrument Schemas
+# ---------------------------------------------------------------------------
+
+
+class ProfileConfigDict(TypedDict):
+    name: NotRequired[str]
+    is_default: NotRequired[bool]
+    strategy_mode: NotRequired[str]
+    account: float
+    timeflies_capital: NotRequired[float]
+    timeflies_bp: NotRequired[float]
+    jdb_risk: float
+    jdb_instrument: str
+    jdb_watchlist: NotRequired[str]
+    description: NotRequired[str]
+    barbell_max_account_usd: NotRequired[float]
+    enable_mean_reversion: NotRequired[bool]
+    allow_large_barbell: NotRequired[bool]
+
+
+class ProfilesFileDict(TypedDict):
+    default_profile: NotRequired[str]
+    barbell_max_account_usd: float
+    profiles: dict[str, ProfileConfigDict]
+
+
+class MacroCalendarStatusDict(TypedDict):
+    expired: bool
+    warning: str
+    valid_until: NotRequired[str | None]
+
+
+class UpcomingMacroEventDict(TypedDict):
+    date: str
+    type: str
+    label: str
+    days_away: int
+
+
+class EarningsStatusDict(TypedDict):
+    status: str
+    date: str | None
+    error: str | None
+
+
+class EventRiskDict(TypedDict):
+    has_warning: bool
+    kind: str
+    badge: str
+    note: str
+    days_away: NotRequired[int]
+
+
+class CmeFuturesSpecDict(TypedDict):
+    micro: str
+    full: str
+    ratio: int
+    price_mult: float
+    micro_pt_val: float
+    micro_margin: float
+    name: str
+
+
+class FuturesProposalDict(TypedDict, total=False):
+    supported: bool
+    contract: str | None
+    micro_symbol: str
+    full_symbol: str
+    ratio: int
+    contract_name: str
+    action: str
+    fut_entry: float
+    fut_stop: float
+    fut_target: float
+    stop_pts: float
+    risk_per_micro_usd: float
+    reward_per_micro_usd: float
+    risk_per_full_usd: float
+    reward_per_full_usd: float
+    notional_per_micro_usd: float
+    margin_per_micro_usd: float
+    margin_per_full_usd: float
+    full_pt_val: float
+    micro_contracts: int
+    full_contracts: int
+    rem_micros: int
+    fits_full_emini: bool
+    emini_risk_usd: float
+    emini_margin_usd: float
+    emini_summary: str
+    primary_future_instrument: str
+    rr: float
+    actual_risk_usd: float
+    actual_margin_usd: float
+    fits_1r: bool
+    summary: str
+    cake_cherry_note: str
+
+
+class OptionSpreadProposalDict(TypedDict, total=False):
+    supported: bool
+    strategy: str
+    spread_type: str
+    legs_label: str
+    long_strike: float
+    short_strike: float
+    width: float
+    dte: int
+    est_debit: float
+    cost_per_contract_usd: float
+    max_profit_per_contract_usd: float
+    est_max_profit: float
+    est_spread_rr: float
+    breakeven: float
+    contracts_for_1R: int
+    exact_contracts_for_1R: float
+    total_max_risk_usd: float
+    contracts_1r: int
+    cost_per_spread_usd: float
+    max_loss_usd: float
+    max_gain_usd: float
+    iv_used_pct: float
+    sizing_note: str
+    summary: str
+    note: str
+
+
+class BrokerSpreadAuditDict(TypedDict, total=False):
+    direction: str
+    spread_type: str
+    legs_label: str
+    width: float
+    net_debit_mid: float
+    net_debit_nat: float
+    max_profit_mid: float
+    max_profit_nat: float
+    rr_mid: float
+    rr_nat: float
+    breakeven_nat: float
+    half_spread_pct: float
+    contracts_1r: int
+    total_cost_usd: float
+    max_gain_usd: float
+    passes_min_rr: bool
+    verdict: str
+    note: str
+
+
+class JdbOriginalProposalDict(TypedDict, total=False):
+    strategy: str
+    action: str
+    dte: int
+    cake_shares: int
+    cake_notional_usd: float
+    cake_risk_usd: float
+    cake_notional_capped: bool
+    full_linear_shares: int
+    full_linear_notional_usd: float
+    full_linear_risk_usd: float
+    linear_rr: float
+    passes_5x_staged: bool
+    recommended_vehicle: str
+    verdict_badge: str
+    strikes: dict[str, float]
+    est_asks: dict[str, float]
+    ladder_label: str
+    ladder_cost_1set_usd: float
+    ladder_sets_for_cherry: int
+    cherry_budget_usd: float
+    actual_cherry_cost_usd: float
+    staged_rr_at_target: float
+    tail_rr_plus20pct: float
+    cake_label: str
+    cherry_sizing_note: str
+    summary: str
+
+
+# ---------------------------------------------------------------------------
+# Global Discovery & Exchange Schemas
+# ---------------------------------------------------------------------------
+
+
+class ExchangeInfoDict(TypedDict):
+    exchange: str
+    quote_ccy: str
+    display_ccy: str
+    price_divisor: float
+    is_us: bool
+    linear_shares_preferred: bool
+
+
+class UniversePackDict(TypedDict):
+    id: str
+    label: str
+    path: str
+    count: int
+    exists: bool
+
+
+class CustomTickerDict(TypedDict):
+    symbol: str
+    category: str
+    notes: str
+    added_at: str
+
+
+class YahooSearchResultDict(TypedDict):
+    symbol: str
+    name: str
+    exchange: str
+    quote_type: NotRequired[str]
+    sector: NotRequired[str]
+    currency: NotRequired[str]
+
+
+class SecularSignalDict(TypedDict):
+    status: str
+    score: int
+    summary: str
+    stop_price: NotRequired[float]
+    target_price: NotRequired[float]
+    dist_52w_pct: NotRequired[float]
+    ret_1y_pct: NotRequired[float]
+    ret_6m_pct: NotRequired[float]
+    ext_ma200: NotRequired[float | None]
+    high_52w: NotRequired[float]
+    low_52w: NotRequired[float]
+    w_ema20: NotRequired[float | None]
+    w_ema50: NotRequired[float | None]
+    w_sma200: NotRequired[float | None]
+
+
+class DiscoveryCountsDict(TypedDict):
+    opportunities: int
+    secular_leaders: int
+    jdb_setups: int
+    rsi2_ibs_entries: int
+
+
+class DiscoveryItemDict(TypedDict):
+    symbol: str
+    category: str
+    notes: str
+    exchange: str
+    quote_ccy: str
+    display_ccy: str
+    as_of: str
+    close: float
+    close_display: float
+    score: int
+    primary_opportunity: str
+    direction: str
+    badges: list[str]
+    entry_price: float
+    stop_price: float
+    target_price: float
+    ret_1y_pct: float
+    ret_6m_pct: float
+    dist_52w_pct: float
+    ext_ma200: float | None
+    rsi2: float
+    ibs: float
+    above_daily_sma200: bool
+    vehicle: str
+    shares_1r: int
+    execution_ticket: str
+    summary: str
+
+
+class DiscoveryReportDict(TypedDict):
+    generated_at: str
+    universe: str
+    account_size: float
+    scanned_count: int
+    total_candidates: int
+    screener_added: int
+    error_count: int
+    errors: dict[str, str]
+    counts: DiscoveryCountsDict
+    opportunities: list[DiscoveryItemDict]
+    all_results_count: int
+
+
+# ---------------------------------------------------------------------------
+# @JDB_trading Social Feed Schemas
+# ---------------------------------------------------------------------------
+
+
+class SocialConfigDict(TypedDict, total=False):
+    handle: str
+    rss_feed_url: str
+    x_bearer_token: str
+    auto_add_to_watchlist: bool
+    max_posts: int
+    poll_interval_minutes: int
+
+
+class PublicSocialConfigDict(TypedDict):
+    handle: str
+    rss_feed_url: str
+    has_x_token: bool
+    auto_add_to_watchlist: bool
+    active_source: str
+
+
+class RssPostItemDict(TypedDict):
+    post_id: str
+    posted_at: str
+    url: str
+    text: str
+    source: str
+
+
+class ParsedJdbPostDict(TypedDict):
+    clean_text: str
+    tickers: list[str]
+    sentiment: str
+    sentiment_score: int
+    direction: str
+    post_kind: str
+    setup_hints: list[str]
+    levels: dict[str, float | None]
+
+
+class JdbComparisonDict(TypedDict, total=False):
+    symbol: str
+    change_type: str
+    change_note: str
+    jdb_direction: str
+    jdb_sentiment: str | None
+    jdb_setup_hints: list[str]
+    jdb_levels: dict[str, float | None]
+    engine_primary: str
+    engine_direction: str
+    engine_score: int
+    engine_close: float | None
+    engine_ccy: str
+    engine_exchange: str
+    engine_trigger: float | None
+    engine_stop: float | None
+    engine_target: float | None
+    engine_rr: float | None
+    engine_ticket: str
+    engine_summary: str
+    in_active_radar: bool
+    in_watchlist: bool
+    verdict: str
+    verdict_note: str
+    posted_at: str
+    post_id: str
+
+
+class JdbFeedPostDict(TypedDict):
+    post_id: str
+    handle: str
+    posted_at: str
+    ingested_at: str
+    source: str
+    url: str
+    text: str
+    tickers: list[str]
+    sentiment: str
+    sentiment_score: int
+    direction: str
+    post_kind: str
+    setup_hints: list[str]
+    levels: dict[str, float | None]
+    comparisons: list[JdbComparisonDict]
+    auto_added: list[str]
+
+
+class JdbPostsStoreDict(TypedDict):
+    updated_at: str
+    last_sync_at: str
+    last_sync_note: str
+    posts: list[JdbFeedPostDict]
+
+
+class JdbOverallSentimentDict(TypedDict):
+    label: str
+    avg_score: float
+    sample_size: int
+
+
+class JdbFeedPayloadDict(TypedDict):
+    config: PublicSocialConfigDict
+    last_sync_at: str
+    last_sync_note: str
+    post_count: int
+    overall_sentiment: JdbOverallSentimentDict
+    ticker_summary: list[JdbComparisonDict]
+    posts: list[JdbFeedPostDict]
+
+
+class RemoteFetchResultDict(TypedDict):
+    ok: bool
+    source: str
+    posts: list[RssPostItemDict]
+    note: str
+
+
+class JdbSyncResultDict(TypedDict):
+    ok: bool
+    source: str | None
+    note: str
+    new_count: int
+    new_posts: list[JdbFeedPostDict]
+
+
+# ---------------------------------------------------------------------------
+# Web Controller & HTTP Router Schemas
+# ---------------------------------------------------------------------------
+
+
+class MarkFilledResultDict(TypedDict):
+    position_id: str
+    signal_key: str
+    status: str
+
+
+class DismissSignalResultDict(TypedDict):
+    signal_key: str
+    status: str
+
+
+class ClosePositionResultDict(TypedDict):
+    position_id: str
+    realized_pnl_usd: float | None
+
+
+class ApiResponseDict(TypedDict, total=False):
+    ok: bool
+    error: str
+    result: Any
+    state: DashboardSnapshotDict
+    audit: Any
+    item: Any
+    report: Any
+    watchlist: list[CustomTickerDict]
+    tickers: list[CustomTickerDict]
+    post: JdbFeedPostDict
+    config: PublicSocialConfigDict
+    acknowledged: int
+    feed: JdbFeedPayloadDict
+    chart: Any
+    results: list[YahooSearchResultDict]
+
+
+# ---------------------------------------------------------------------------
+# HAA & Jade Lizard Strategy Schemas
+# ---------------------------------------------------------------------------
+
+
+class HaaAllocationDict(TypedDict, total=False):
+    regime: str
+    is_defensive: bool
+    canary_scores_pct: dict[str, float]
+    offensive_scores_pct: dict[str, float]
+    defensive_scores_pct: dict[str, float]
+    safe_harbor: str
+    weights: dict[str, float]
+
+
+class HaaSummaryDict(TypedDict, total=False):
+    strategy: str
+    preset: str
+    period: str
+    months: int
+    rebalances: int
+    win_rate_pct: float
+    profit_factor: float | None
+    total_return_pct: float
+    cagr_pct: float
+    max_dd_pct: float
+    sharpe: float
+    calmar: float
+    defensive_pct: float
+    green_years: str
+    yearly_returns_pct: dict[str, float]
+    total_costs_usd: float
+    initial_capital: float
+    final_equity_usd: float
+    final_equity: float
+    latest_allocation: HaaAllocationDict
+    as_of: str
+
+
+class JadeLizardClosedTradeDict(TypedDict):
+    entry_date: str
+    exit_date: str
+    hold_days: int
+    lots: int
+    bpr_usd: float
+    pnl_usd: float
+    roc_pct: float
+    exit_reason: str
+
+
+class JadeLizardSummaryDict(TypedDict, total=False):
+    strategy: str
+    preset: str
+    symbol: str
+    period: str
+    filters: dict[str, Any]
+    trades: int
+    wins: int
+    losses: int
+    win_rate_pct: float
+    profit_factor: float | None
+    total_return_pct: float
+    cagr_pct: float
+    max_dd_pct: float
+    sharpe: float
+    initial_capital: float
+    final_equity_usd: float
+    final_equity: float
+    total_costs_usd: float
+    avg_credit_usd: float
+    avg_pnl_usd: float
+    avg_hold_days: float
+    upside_risk_free_pct: float
+    exit_breakdown: dict[str, int]
+    skipped: dict[str, int]

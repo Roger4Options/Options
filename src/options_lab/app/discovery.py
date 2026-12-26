@@ -15,6 +15,7 @@ Expands Options Lab beyond a static 50-ticker list into a general global opportu
 from __future__ import annotations
 
 import concurrent.futures
+import dataclasses
 import datetime as dt
 import json
 import logging
@@ -29,6 +30,15 @@ from options_lab.core.http import safe_http_get_json
 from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
 from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.storage import atomic_write_json, file_lock
+from options_lab.core.types import (
+    CustomTickerDict,
+    DiscoveryItemDict,
+    DiscoveryReportDict,
+    ExchangeInfoDict,
+    SecularSignalDict,
+    UniversePackDict,
+    YahooSearchResultDict,
+)
 from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
 from options_lab.strategies.jdb.backtest import compute_ema, compute_rsi
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
@@ -51,20 +61,20 @@ DEFAULT_YAHOO_SCREENERS: tuple[str, ...] = (
     "most_actives",
 )
 
-_EXCHANGE_MAP: dict[str, dict[str, Any]] = {
-    ".L": {"exchange": "LSE (London)", "quote_ccy": "GBp", "display_ccy": "GBP", "price_divisor": 100.0, "is_us": False},
-    ".DE": {"exchange": "XETRA (Germany)", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
-    ".PA": {"exchange": "Euronext Paris", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
-    ".AS": {"exchange": "Euronext Amsterdam", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
-    ".MI": {"exchange": "Borsa Italiana", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
-    ".MC": {"exchange": "BME Madrid", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False},
-    ".SW": {"exchange": "SIX Swiss", "quote_ccy": "CHF", "display_ccy": "CHF", "price_divisor": 1.0, "is_us": False},
-    ".CO": {"exchange": "Nasdaq Copenhagen", "quote_ccy": "DKK", "display_ccy": "DKK", "price_divisor": 1.0, "is_us": False},
-    ".ST": {"exchange": "Nasdaq Stockholm", "quote_ccy": "SEK", "display_ccy": "SEK", "price_divisor": 1.0, "is_us": False},
-    ".OL": {"exchange": "Oslo Bors", "quote_ccy": "NOK", "display_ccy": "NOK", "price_divisor": 1.0, "is_us": False},
-    ".TO": {"exchange": "TSX (Toronto)", "quote_ccy": "CAD", "display_ccy": "CAD", "price_divisor": 1.0, "is_us": False},
-    ".HK": {"exchange": "HKEX", "quote_ccy": "HKD", "display_ccy": "HKD", "price_divisor": 1.0, "is_us": False},
-    ".T": {"exchange": "TSE (Tokyo)", "quote_ccy": "JPY", "display_ccy": "JPY", "price_divisor": 1.0, "is_us": False},
+_EXCHANGE_MAP: dict[str, ExchangeInfoDict] = {
+    ".L": {"exchange": "LSE (London)", "quote_ccy": "GBp", "display_ccy": "GBP", "price_divisor": 100.0, "is_us": False, "linear_shares_preferred": True},
+    ".DE": {"exchange": "XETRA (Germany)", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".PA": {"exchange": "Euronext Paris", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".AS": {"exchange": "Euronext Amsterdam", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".MI": {"exchange": "Borsa Italiana", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".MC": {"exchange": "BME Madrid", "quote_ccy": "EUR", "display_ccy": "EUR", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".SW": {"exchange": "SIX Swiss", "quote_ccy": "CHF", "display_ccy": "CHF", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".CO": {"exchange": "Nasdaq Copenhagen", "quote_ccy": "DKK", "display_ccy": "DKK", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".ST": {"exchange": "Nasdaq Stockholm", "quote_ccy": "SEK", "display_ccy": "SEK", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".OL": {"exchange": "Oslo Bors", "quote_ccy": "NOK", "display_ccy": "NOK", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".TO": {"exchange": "TSX (Toronto)", "quote_ccy": "CAD", "display_ccy": "CAD", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".HK": {"exchange": "HKEX", "quote_ccy": "HKD", "display_ccy": "HKD", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
+    ".T": {"exchange": "TSE (Tokyo)", "quote_ccy": "JPY", "display_ccy": "JPY", "price_divisor": 1.0, "is_us": False, "linear_shares_preferred": True},
 }
 
 # Conservative reference FX rates (USD per 1 unit of display currency; dated 2026-12)
@@ -121,12 +131,12 @@ def validate_symbol(symbol: str) -> str:
     return s
 
 
-def infer_exchange_and_currency(symbol: str) -> dict[str, Any]:
+def infer_exchange_and_currency(symbol: str) -> ExchangeInfoDict:
     """Infer exchange, quote currency (including LSE GBp pence -> GBP), and preferred EU execution vehicle."""
     s = symbol.strip().upper()
     for suffix, info in _EXCHANGE_MAP.items():
         if s.endswith(suffix):
-            return {**info, "linear_shares_preferred": True}
+            return info.copy()
     return {
         "exchange": "US (NYSE/NASDAQ)",
         "quote_ccy": "USD",
@@ -137,8 +147,8 @@ def infer_exchange_and_currency(symbol: str) -> dict[str, Any]:
     }
 
 
-def list_universe_packs(root_dir: Path) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def list_universe_packs(root_dir: Path) -> list[UniversePackDict]:
+    out: list[UniversePackDict] = []
     for key, (rel_path, label) in UNIVERSE_PACKS.items():
         if key == "global_all":
             # Dynamically composed from the 3 canonical packs (single source of truth; no duplicate static JSON)
@@ -172,7 +182,7 @@ def list_universe_packs(root_dir: Path) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
+def load_custom_tickers(path: Path) -> list[CustomTickerDict]:
     if not path.exists():
         return []
     try:
@@ -180,7 +190,7 @@ def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
         items = raw.get("tickers", raw) if isinstance(raw, dict) else raw
         if not isinstance(items, list):
             return []
-        out: list[dict[str, Any]] = []
+        out: list[CustomTickerDict] = []
         for row in items:
             if isinstance(row, dict) and row.get("symbol"):
                 out.append(
@@ -196,7 +206,7 @@ def load_custom_tickers(path: Path) -> list[dict[str, Any]]:
         return []
 
 
-def _save_custom_tickers(path: Path, tickers: list[dict[str, Any]]) -> None:
+def _save_custom_tickers(path: Path, tickers: list[CustomTickerDict]) -> None:
     payload = {
         "updated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "tickers": tickers,
@@ -204,7 +214,7 @@ def _save_custom_tickers(path: Path, tickers: list[dict[str, Any]]) -> None:
     atomic_write_json(path, payload, prefix=".custom_wl_")
 
 
-def add_custom_ticker(path: Path, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[dict[str, Any]]:
+def add_custom_ticker(path: Path, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[CustomTickerDict]:
     sym = validate_symbol(symbol)
     with file_lock(path):
         items = load_custom_tickers(path)
@@ -221,7 +231,7 @@ def add_custom_ticker(path: Path, symbol: str, category: str = "Custom_Discovery
         return items
 
 
-def remove_custom_ticker(path: Path, symbol: str) -> list[dict[str, Any]]:
+def remove_custom_ticker(path: Path, symbol: str) -> list[CustomTickerDict]:
     sym = validate_symbol(symbol)
     with file_lock(path):
         items = [x for x in load_custom_tickers(path) if x["symbol"] != sym]
@@ -234,7 +244,7 @@ def remove_custom_ticker(path: Path, symbol: str) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def search_yahoo_tickers(query: str, max_results: int = 10, timeout: float = 8.0) -> list[dict[str, Any]]:
+def search_yahoo_tickers(query: str, max_results: int = 10, timeout: float = 8.0) -> list[YahooSearchResultDict]:
     """Resolve company names or tickers globally (e.g. 'Rolls Royce' -> RR.L, RYCEY) via Yahoo Finance Search API."""
     q = re.sub(r"[\x00-\x1f\x7f]+", " ", str(query or "")).strip()[:64]
     if not q:
@@ -248,7 +258,7 @@ def search_yahoo_tickers(query: str, max_results: int = 10, timeout: float = 8.0
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
         return []
 
-    out: list[dict[str, Any]] = []
+    out: list[YahooSearchResultDict] = []
     for item in payload.get("quotes", []):
         sym = str(item.get("symbol", "")).strip().upper()
         qtype = str(item.get("quoteType", "")).upper()
@@ -314,18 +324,28 @@ def fetch_yahoo_screener_symbols(
 # ---------------------------------------------------------------------------
 
 
-def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
-    """
-    Detect multi-year secular compounders & turnarounds (e.g. Rolls-Royce RR.L, Rheinmetall RHM.DE, GE Vernova):
-      - SECULAR_BREAKOUT_LONG    : Fresh 52w/multi-year breakout above rising W-EMA20 > W-EMA50 > W-SMA200
-      - SECULAR_PULLBACK_LONG    : Strong secular winner (+30% YoY) pulling back to rising W-EMA20 / W-EMA50 support
-      - TURNAROUND_RECLAIM_LONG  : Early Stage-2 turnaround reclaiming W-SMA200 after trading below it
-      - PARABOLIC_EXTENDED_WATCH : Extreme extension (>= 1.75x W-SMA200) -> watch for future JDB C2 short setup
-    """
-    n = len(weekly_bars)
-    if n < 30:
-        return {"status": "INSUFFICIENT_DATA", "score": 0, "summary": "Fewer than 30 weekly bars"}
+@dataclasses.dataclass(frozen=True)
+class _SecularMetrics:
+    close: float
+    last_low: float
+    e20: float | None
+    e50: float | None
+    s200: float | None
+    w_atr: float
+    high_52w: float
+    low_52w: float
+    dist_52w_pct: float
+    ret_1y_pct: float
+    ret_6m_pct: float
+    ext_ma200: float | None
+    rising_20: bool
+    rising_50: bool
+    bull_stack: bool
+    was_below_200: bool
 
+
+def _compute_secular_metrics(weekly_bars: list[Bar]) -> _SecularMetrics:
+    n = len(weekly_bars)
     closes = [b.close for b in weekly_bars]
     ema20 = compute_ema(closes, 20)
     ema50 = compute_ema(closes, 50)
@@ -334,9 +354,7 @@ def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
 
     last = weekly_bars[-1]
     c = last.close
-    e20 = ema20[-1]
-    e50 = ema50[-1]
-    s200 = sma200[-1]
+    e20, e50, s200 = ema20[-1], ema50[-1], sma200[-1]
     e20_prev = ema20[-5] if n >= 25 else None
     e50_prev = ema50[-5] if n >= 55 else None
     w_atr = atr14[-1] or (c * 0.04)
@@ -345,77 +363,146 @@ def detect_secular_opportunity(weekly_bars: list[Bar]) -> dict[str, Any]:
     high_52w = max(b.high for b in win_52)
     low_52w = min(b.low for b in win_52)
     dist_52w_pct = round(((c / high_52w) - 1.0) * 100.0, 1) if high_52w > 0 else 0.0
-    ret_1y_pct = round(((c / closes[max(0, n - 53)]) - 1.0) * 100.0, 1) if n >= 53 else round(((c / closes[0]) - 1.0) * 100.0, 1)
+    base_1y = closes[max(0, n - 53)] if n >= 53 else closes[0]
+    ret_1y_pct = round(((c / base_1y) - 1.0) * 100.0, 1)
     ret_6m_pct = round(((c / closes[max(0, n - 27)]) - 1.0) * 100.0, 1) if n >= 27 else ret_1y_pct
     ext_ma200 = round(c / s200, 2) if (s200 is not None and s200 > 0) else None
 
-    rising_20 = (e20 is not None and e20_prev is not None and e20 > e20_prev)
-    rising_50 = (e50 is not None and e50_prev is not None and e50 > e50_prev)
-    above_200 = (s200 is None) or (c > s200)
-    bull_stack = above_200 and (e20 is not None) and (e50 is not None) and (c > e50) and (e20 >= e50)
+    rising_20 = e20 is not None and e20_prev is not None and e20 > e20_prev
+    rising_50 = e50 is not None and e50_prev is not None and e50 > e50_prev
+    above_200 = s200 is None or c > s200
+    bull_stack = above_200 and e20 is not None and e50 is not None and c > e50 and e20 >= e50
 
-    # Check if stock traded below W-SMA200 in the prior 26 weeks (Stage-2 turnaround reclaim)
     was_below_200 = False
     if s200 is not None and n >= 205:
-        for k in range(max(200, n - 27), n - 1):
-            s200_k = sma200[k]
-            if s200_k is not None and closes[k] < s200_k:
-                was_below_200 = True
-                break
+        was_below_200 = any(
+            sma200[k] is not None and closes[k] < float(sma200[k] or 0.0)
+            for k in range(max(200, n - 27), n - 1)
+        )
 
+    return _SecularMetrics(
+        close=c,
+        last_low=last.low,
+        e20=e20,
+        e50=e50,
+        s200=s200,
+        w_atr=w_atr,
+        high_52w=high_52w,
+        low_52w=low_52w,
+        dist_52w_pct=dist_52w_pct,
+        ret_1y_pct=ret_1y_pct,
+        ret_6m_pct=ret_6m_pct,
+        ext_ma200=ext_ma200,
+        rising_20=rising_20,
+        rising_50=rising_50,
+        bull_stack=bull_stack,
+        was_below_200=was_below_200,
+    )
+
+
+def _match_secular_breakout(m: _SecularMetrics) -> tuple[str, int, float, float, str] | None:
+    if not (m.bull_stack and m.e20 is not None and m.e50 is not None and m.rising_20 and m.rising_50):
+        return None
+    if m.dist_52w_pct < -3.5 or (m.ret_1y_pct < 25.0 and m.ret_6m_pct < 20.0):
+        return None
+    stop_px = round(min(m.close * 0.94, max(m.e20 * 0.97, m.e50 * 0.98)), 2)
+    target_px = round(m.close + 3.0 * max(m.close - stop_px, m.close * 0.05), 2)
+    bonus = 6 if (m.ext_ma200 is not None and m.ext_ma200 < 1.8) else 0
+    score = min(96, int(74 + min(15, max(0, m.ret_1y_pct / 5.0)) + bonus))
+    summary = (
+        f"Secular 52w Breakout ({m.dist_52w_pct:+.1f}% from 52wH, 1Y {m.ret_1y_pct:+.1f}%) "
+        f"above rising W-EMA20 ({m.e20:.2f}) > W-EMA50 ({m.e50:.2f})"
+    )
+    return "SECULAR_BREAKOUT_LONG", score, stop_px, target_px, summary
+
+
+def _match_secular_pullback(m: _SecularMetrics) -> tuple[str, int, float, float, str] | None:
+    if not (m.bull_stack and m.e50 is not None and m.rising_50 and m.ret_1y_pct >= 30.0):
+        return None
+    if not (-18.0 <= m.dist_52w_pct <= -3.5):
+        return None
+    near_20 = m.e20 is not None and abs(m.last_low - m.e20) / m.e20 <= 0.035 and m.close >= m.e20 * 0.97
+    near_50 = abs(m.last_low - m.e50) / m.e50 <= 0.04 and m.close >= m.e50 * 0.97
+    if not (near_20 or near_50):
+        return None
+    anchor_ma = m.e20 if (near_20 and m.e20 is not None) else m.e50
+    anchor_lbl = "W-EMA20" if (near_20 and m.e20 is not None) else "W-EMA50"
+    stop_px = round((m.e50 * 0.96) if near_20 else (m.e50 * 0.94), 2)
+    target_px = round(max(m.high_52w, m.close + 3.0 * max(m.close - stop_px, m.close * 0.04)), 2)
+    score = min(94, int(72 + min(16, m.ret_1y_pct / 5.0)))
+    summary = (
+        f"Secular Leader Pullback to {anchor_lbl} ({anchor_ma:.2f}) | "
+        f"1Y {m.ret_1y_pct:+.1f}%, {m.dist_52w_pct:+.1f}% off 52wH"
+    )
+    return "SECULAR_PULLBACK_LONG", score, stop_px, target_px, summary
+
+
+def _match_turnaround_reclaim(m: _SecularMetrics) -> tuple[str, int, float, float, str] | None:
+    if not (m.s200 is not None and m.was_below_200 and m.close > m.s200 and m.e20 is not None and m.close > m.e20):
+        return None
+    if m.close > m.s200 * 1.18:
+        return None
+    stop_px = round(m.s200 * 0.95, 2)
+    target_px = round(m.close + 3.5 * max(m.close - stop_px, m.close * 0.05), 2)
+    summary = f"Stage-2 Turnaround: Reclaimed W-SMA200 ({m.s200:.2f}) with rising W-EMA20 ({m.e20:.2f})"
+    return "TURNAROUND_RECLAIM_LONG", 78, stop_px, target_px, summary
+
+
+def _match_parabolic_watch(m: _SecularMetrics) -> tuple[str, int, float, float, str] | None:
+    if m.ext_ma200 is None or m.ext_ma200 < 1.75:
+        return None
+    raw_stop = max((m.e50 * 0.97 if (m.e50 is not None and m.e50 < m.close) else m.close * 0.88), m.close - 2.5 * m.w_atr)
+    stop_px = round(min(m.close * 0.95, raw_stop), 2)
+    target_px = round(m.close + 3.0 * max(m.close - stop_px, m.close * 0.04), 2)
+    summary = f"Parabolic Extension ({m.ext_ma200:.2f}x W-SMA200, 1Y {m.ret_1y_pct:+.1f}%) — trail stops / watch for JDB C2 breakdown"
+    return "PARABOLIC_EXTENDED_WATCH", 52, stop_px, target_px, summary
+
+
+_SECULAR_RULES = (
+    _match_secular_breakout,
+    _match_secular_pullback,
+    _match_turnaround_reclaim,
+    _match_parabolic_watch,
+)
+
+
+def detect_secular_opportunity(weekly_bars: list[Bar]) -> SecularSignalDict:
+    """
+    Detect multi-year secular compounders & turnarounds (e.g. Rolls-Royce RR.L, Rheinmetall RHM.DE, GE Vernova):
+      - SECULAR_BREAKOUT_LONG    : Fresh 52w/multi-year breakout above rising W-EMA20 > W-EMA50 > W-SMA200
+      - SECULAR_PULLBACK_LONG    : Strong secular winner (+30% YoY) pulling back to rising W-EMA20 / W-EMA50 support
+      - TURNAROUND_RECLAIM_LONG  : Early Stage-2 turnaround reclaiming W-SMA200 after trading below it
+      - PARABOLIC_EXTENDED_WATCH : Extreme extension (>= 1.75x W-SMA200) -> watch for future JDB C2 short setup
+    """
+    if len(weekly_bars) < 30:
+        return {"status": "INSUFFICIENT_DATA", "score": 0, "summary": "Fewer than 30 weekly bars"}
+
+    m = _compute_secular_metrics(weekly_bars)
+    raw_stop = max((m.e50 * 0.97 if (m.e50 is not None and m.e50 < m.close) else m.close * 0.88), m.close - 2.5 * m.w_atr)
     status = "NEUTRAL"
     score = 0
-    raw_stop = max((e50 * 0.97 if (e50 is not None and e50 < c) else c * 0.88), c - 2.5 * w_atr)
-    stop_px = round(min(c * 0.95, raw_stop), 2)
-    target_px = round(c + 3.0 * max(c - stop_px, c * 0.04), 2)
+    stop_px = round(min(m.close * 0.95, raw_stop), 2)
+    target_px = round(m.close + 3.0 * max(m.close - stop_px, m.close * 0.04), 2)
     summary = "No secular breakout/pullback trigger"
 
-    if bull_stack and e20 is not None and e50 is not None and rising_20 and rising_50 and dist_52w_pct >= -3.5 and (ret_1y_pct >= 25.0 or ret_6m_pct >= 20.0):
-        status = "SECULAR_BREAKOUT_LONG"
-        stop_px = round(min(c * 0.94, max(e20 * 0.97, e50 * 0.98)), 2)
-        target_px = round(c + 3.0 * max(c - stop_px, c * 0.05), 2)
-        score = min(96, int(74 + min(15, max(0, ret_1y_pct / 5.0)) + (6 if ext_ma200 and ext_ma200 < 1.8 else 0)))
-        summary = (
-            f"Secular 52w Breakout ({dist_52w_pct:+.1f}% from 52wH, 1Y {ret_1y_pct:+.1f}%) "
-            f"above rising W-EMA20 ({e20:.2f}) > W-EMA50 ({e50:.2f})"
-        )
-    elif bull_stack and e50 is not None and rising_50 and ret_1y_pct >= 30.0 and -18.0 <= dist_52w_pct <= -3.5:
-        near_20 = e20 is not None and abs(last.low - e20) / e20 <= 0.035 and c >= e20 * 0.97
-        near_50 = abs(last.low - e50) / e50 <= 0.04 and c >= e50 * 0.97
-        if near_20 or near_50:
-            status = "SECULAR_PULLBACK_LONG"
-            anchor_ma = e20 if (near_20 and e20 is not None) else e50
-            anchor_lbl = "W-EMA20" if (near_20 and e20 is not None) else "W-EMA50"
-            stop_px = round((e50 * 0.96) if near_20 else (e50 * 0.94), 2)
-            target_px = round(max(high_52w, c + 3.0 * max(c - stop_px, c * 0.04)), 2)
-            score = min(94, int(72 + min(16, ret_1y_pct / 5.0)))
-            summary = (
-                f"Secular Leader Pullback to {anchor_lbl} ({anchor_ma:.2f}) | "
-                f"1Y {ret_1y_pct:+.1f}%, {dist_52w_pct:+.1f}% off 52wH"
-            )
-    elif s200 is not None and was_below_200 and c > s200 and (e20 is not None and c > e20) and c <= s200 * 1.18:
-        status = "TURNAROUND_RECLAIM_LONG"
-        stop_px = round(s200 * 0.95, 2)
-        target_px = round(c + 3.5 * max(c - stop_px, c * 0.05), 2)
-        score = 78
-        summary = f"Stage-2 Turnaround: Reclaimed W-SMA200 ({s200:.2f}) with rising W-EMA20 ({e20:.2f})"
-    elif ext_ma200 is not None and ext_ma200 >= 1.75:
-        status = "PARABOLIC_EXTENDED_WATCH"
-        score = 52
-        summary = f"Parabolic Extension ({ext_ma200:.2f}x W-SMA200, 1Y {ret_1y_pct:+.1f}%) — trail stops / watch for JDB C2 breakdown"
+    for rule in _SECULAR_RULES:
+        hit = rule(m)
+        if hit is not None:
+            status, score, stop_px, target_px, summary = hit
+            break
 
     return {
         "status": status,
         "score": score,
-        "ret_1y_pct": ret_1y_pct,
-        "ret_6m_pct": ret_6m_pct,
-        "high_52w": round(high_52w, 2),
-        "low_52w": round(low_52w, 2),
-        "dist_52w_pct": dist_52w_pct,
-        "w_ema20": round(e20, 2) if e20 is not None else None,
-        "w_ema50": round(e50, 2) if e50 is not None else None,
-        "w_sma200": round(s200, 2) if s200 is not None else None,
-        "ext_ma200": ext_ma200,
+        "ret_1y_pct": m.ret_1y_pct,
+        "ret_6m_pct": m.ret_6m_pct,
+        "high_52w": round(m.high_52w, 2),
+        "low_52w": round(m.low_52w, 2),
+        "dist_52w_pct": m.dist_52w_pct,
+        "w_ema20": round(m.e20, 2) if m.e20 is not None else None,
+        "w_ema50": round(m.e50, 2) if m.e50 is not None else None,
+        "w_sma200": round(m.s200, 2) if m.s200 is not None else None,
+        "ext_ma200": m.ext_ma200,
         "stop_price": stop_px,
         "target_price": target_px,
         "summary": summary,
@@ -456,19 +543,34 @@ def _eval_jdb_discovery_lens(
     return None, ""
 
 
+@dataclasses.dataclass(frozen=True)
+class _DiscoverySynthesisCtx:
+    secular: SecularSignalDict
+    jdb_hit: dict[str, Any] | None
+    jdb_tier: str
+    mr_hit: bool
+    mr_appr: bool
+    last_d: Bar
+    r2: float
+    ibs_val: float
+    sma5_last: float | None
+    atr14_last: float | None
+
+
 def _synthesize_discovery_opportunity(
-    secular: dict[str, Any],
-    jdb_hit: dict[str, Any] | None,
-    jdb_tier: str,
-    mr_hit: bool,
-    mr_appr: bool,
-    last_d: Bar,
-    r2: float,
-    ibs_val: float,
-    sma5_last: float | None,
-    atr14_last: float | None,
+    ctx: _DiscoverySynthesisCtx,
 ) -> tuple[str, str, int, list[str], float, float, float, str]:
     """Combine all 3 lenses into (primary_type, direction, score, badges, entry, stop, target, summary)."""
+    secular = ctx.secular
+    jdb_hit = ctx.jdb_hit
+    jdb_tier = ctx.jdb_tier
+    mr_hit = ctx.mr_hit
+    mr_appr = ctx.mr_appr
+    last_d = ctx.last_d
+    r2 = ctx.r2
+    ibs_val = ctx.ibs_val
+    sma5_last = ctx.sma5_last
+    atr14_last = ctx.atr14_last
     close_raw = last_d.close
     badges: list[str] = []
     if secular["status"] in ("SECULAR_BREAKOUT_LONG", "SECULAR_PULLBACK_LONG", "TURNAROUND_RECLAIM_LONG"):
@@ -520,20 +622,34 @@ def _synthesize_discovery_opportunity(
     return primary_type, direction, score, badges, entry_px, stop_px, target_px, summary
 
 
-def _format_discovery_execution(
-    sym: str,
-    exch: dict[str, Any],
-    secular: dict[str, Any],
-    primary_type: str,
-    direction: str,
-    close_raw: float,
-    close_display: float,
-    entry_px: float,
-    stop_px: float,
-    target_px: float,
-    risk_1r_usd: float,
-) -> tuple[str, int, str]:
+@dataclasses.dataclass(frozen=True)
+class _DiscoveryExecutionCtx:
+    sym: str
+    exch: ExchangeInfoDict
+    secular: SecularSignalDict
+    primary_type: str
+    direction: str
+    close_raw: float
+    close_display: float
+    entry_px: float
+    stop_px: float
+    target_px: float
+    risk_1r_usd: float
+
+
+def _format_discovery_execution(ctx: _DiscoveryExecutionCtx) -> tuple[str, int, str]:
     """Compute (vehicle, shares_1r, execution_ticket) with FX-adjusted local 1R sizing."""
+    sym = ctx.sym
+    exch = ctx.exch
+    secular = ctx.secular
+    primary_type = ctx.primary_type
+    direction = ctx.direction
+    close_raw = ctx.close_raw
+    close_display = ctx.close_display
+    entry_px = ctx.entry_px
+    stop_px = ctx.stop_px
+    target_px = ctx.target_px
+    risk_1r_usd = ctx.risk_1r_usd
     div = float(exch["price_divisor"])
     fx_usd_per_local = currency_to_usd_rate(exch["display_ccy"])
     risk_1r_local = round(risk_1r_usd / fx_usd_per_local, 2) if fx_usd_per_local > 0 else risk_1r_usd
@@ -579,7 +695,7 @@ def analyze_single_ticker(
     account_size: float = 20_000.0,
     risk_pct: float = 0.02,
     notes: str = "",
-) -> dict[str, Any]:
+) -> DiscoveryItemDict:
     """Run all 3 opportunity lenses (Secular Breakout/Pullback, JDB W/M, Connors RSI(2)+IBS) on ANY ticker."""
     sym = symbol.strip().upper()
     exch = infer_exchange_and_currency(sym)
@@ -608,10 +724,33 @@ def analyze_single_ticker(
     mr_appr = bool(d_above_200 and not mr_hit and (r2 < 20.0 or ibs_val < 0.30))
 
     primary_type, direction, score, badges, entry_px, stop_px, target_px, summary = _synthesize_discovery_opportunity(
-        secular, jdb_hit, jdb_tier, mr_hit, mr_appr, last_d, r2, ibs_val, sma5_d[-1], atr14_d[-1]
+        _DiscoverySynthesisCtx(
+            secular=secular,
+            jdb_hit=jdb_hit,
+            jdb_tier=jdb_tier,
+            mr_hit=mr_hit,
+            mr_appr=mr_appr,
+            last_d=last_d,
+            r2=r2,
+            ibs_val=ibs_val,
+            sma5_last=sma5_d[-1],
+            atr14_last=atr14_d[-1],
+        )
     )
     vehicle, shares_1r, exec_ticket = _format_discovery_execution(
-        sym, exch, secular, primary_type, direction, close_raw, close_display, entry_px, stop_px, target_px, risk_1r_usd
+        _DiscoveryExecutionCtx(
+            sym=sym,
+            exch=exch,
+            secular=secular,
+            primary_type=primary_type,
+            direction=direction,
+            close_raw=close_raw,
+            close_display=close_display,
+            entry_px=entry_px,
+            stop_px=stop_px,
+            target_px=target_px,
+            risk_1r_usd=risk_1r_usd,
+        )
     )
 
     return {
@@ -655,7 +794,7 @@ def run_global_discovery(
     refresh_cache: bool = False,
     max_workers: int = 8,
     max_results: int = 40,
-) -> dict[str, Any]:
+) -> DiscoveryReportDict:
     """Scan a global universe pack + user custom tickers + optional live Yahoo screener for top opportunities."""
     cache_dir = root_dir / "data" / "cache"
     custom_path = root_dir / "data" / "custom_tickers.json"
@@ -701,10 +840,10 @@ def run_global_discovery(
                 candidates[s_row["symbol"]] = {"category": s_row["category"], "notes": s_row["notes"]}
                 screener_added += 1
 
-    results: list[dict[str, Any]] = []
+    results: list[DiscoveryItemDict] = []
     errors: dict[str, str] = {}
 
-    def _scan_one(sym: str, meta: dict[str, str]) -> tuple[str, dict[str, Any] | None, str | None]:
+    def _scan_one(sym: str, meta: dict[str, str]) -> tuple[str, DiscoveryItemDict | None, str | None]:
         try:
             bars = load_or_fetch_yahoo_bars(
                 sym, years=15, cache_dir=cache_dir, refresh_cache=refresh_cache, max_cache_age_hours=20.0
@@ -720,7 +859,7 @@ def run_global_discovery(
                 notes=meta["notes"],
             )
             return sym, item, None
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
             return sym, None, str(exc)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(12, max_workers))) as pool:
@@ -758,7 +897,7 @@ def run_global_discovery(
     }
 
 
-def render_discovery_markdown(rep: dict[str, Any]) -> str:
+def render_discovery_markdown(rep: DiscoveryReportDict) -> str:
     """Render clean Markdown Global Discovery Action Plan."""
     cnt = rep["counts"]
     lines = [

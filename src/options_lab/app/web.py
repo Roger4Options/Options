@@ -8,6 +8,7 @@ import math
 import threading
 import time
 import webbrowser
+from collections.abc import Mapping
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,23 @@ from options_lab.app.visualizer import (
 )
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
 from options_lab.core.paths import resolve_user_data_dir
-from options_lab.core.types import DashboardSnapshotDict, Direction, FastTickResultDict, SleeveName
+from options_lab.core.types import (
+    ClosePositionResultDict,
+    CustomTickerDict,
+    DashboardSnapshotDict,
+    Direction,
+    DiscoveryItemDict,
+    DiscoveryReportDict,
+    DismissSignalResultDict,
+    FastTickResultDict,
+    JdbFeedPostDict,
+    JdbPostsStoreDict,
+    JdbSyncResultDict,
+    MarkFilledResultDict,
+    PublicSocialConfigDict,
+    SleeveName,
+    YahooSearchResultDict,
+)
 from options_lab.portfolio.positions import add_position, close_position, load_positions
 
 logger = logging.getLogger(__name__)
@@ -165,7 +182,7 @@ class SignalAppController:
             self.active_profile = res["profile"]
             return res
 
-    def sync_custom(self, body: dict[str, Any]) -> dict[str, Any]:
+    def sync_custom(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """Apply an ad-hoc custom strategy setup (jdb, timeflies, both, or mean_reversion) directly from the Web UI."""
         strat = str(body.get("strategy", "both")).lower()
         mode_map = {
@@ -273,7 +290,7 @@ class SignalAppController:
             cap = {}
         return float(cap.get("total_account_usd") or 20_000.0) if isinstance(cap, dict) else 20_000.0
 
-    def jdb_feed_ingest(self, body: dict[str, Any]) -> dict[str, Any]:
+    def jdb_feed_ingest(self, body: Mapping[str, Any]) -> JdbFeedPostDict:
         with self._op_lock:
             active_sigs = self.db.list_signals(self.active_profile)
             rec = ingest_jdb_post(
@@ -299,7 +316,7 @@ class SignalAppController:
                     )
             return rec
 
-    def jdb_feed_sync(self) -> dict[str, Any]:
+    def jdb_feed_sync(self) -> JdbSyncResultDict:
         with self._op_lock:
             active_sigs = self.db.list_signals(self.active_profile)
             res = sync_remote_jdb_feed(
@@ -320,18 +337,18 @@ class SignalAppController:
                     )
             return res
 
-    def jdb_feed_config(self, body: dict[str, Any]) -> dict[str, Any]:
+    def jdb_feed_config(self, body: Mapping[str, Any]) -> PublicSocialConfigDict:
         with self._op_lock:
             return save_social_config(self.root_dir, body)
 
-    def jdb_feed_delete(self, post_id: str) -> dict[str, Any]:
+    def jdb_feed_delete(self, post_id: str) -> JdbPostsStoreDict:
         with self._op_lock:
             return delete_jdb_post(self.root_dir, post_id)
 
-    def discovery_search(self, query: str) -> list[dict[str, Any]]:
+    def discovery_search(self, query: str) -> list[YahooSearchResultDict]:
         return search_yahoo_tickers(query, max_results=10)
 
-    def discovery_inspect_symbol(self, symbol: str, refresh_cache: bool = False) -> dict[str, Any]:
+    def discovery_inspect_symbol(self, symbol: str, refresh_cache: bool = False) -> DiscoveryItemDict:
         from options_lab.core.data import load_or_fetch_yahoo_bars
 
         sym = validate_symbol(symbol)
@@ -339,7 +356,7 @@ class SignalAppController:
         acct = self._active_account_usd()
         return analyze_single_ticker(sym, bars, category="OnDemand_Lookup", account_size=acct, risk_pct=0.02)
 
-    def discovery_scan(self, body: dict[str, Any]) -> dict[str, Any]:
+    def discovery_scan(self, body: Mapping[str, Any]) -> DiscoveryReportDict:
         universe = str(body.get("universe", "eu_uk_leaders")).strip()
         if universe not in UNIVERSE_PACKS:
             universe = "global_all"
@@ -390,13 +407,13 @@ class SignalAppController:
         chart["is_open_position"] = True  # Hide Mark Filled button on ad-hoc discovery preview
         return chart
 
-    def manage_custom_watchlist(self, action: str, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[dict[str, Any]]:
+    def manage_custom_watchlist(self, action: str, symbol: str, category: str = "Custom_Discovery", notes: str = "") -> list[CustomTickerDict]:
         with self._op_lock:
             if action == "remove":
                 return remove_custom_ticker(self.custom_tickers_path, symbol)
             return add_custom_ticker(self.custom_tickers_path, symbol, category=category, notes=notes)
 
-    def mark_filled(self, signal_key: str, body: dict[str, Any]) -> dict[str, Any]:
+    def mark_filled(self, signal_key: str, body: Mapping[str, Any]) -> MarkFilledResultDict:
         with self._op_lock:
             sig = self.db.get_signal(signal_key)
             if sig is None:
@@ -469,14 +486,14 @@ class SignalAppController:
             )
             return {"position_id": pos.id, "signal_key": signal_key, "status": "FILLED"}
 
-    def dismiss_signal(self, signal_key: str) -> dict[str, Any]:
+    def dismiss_signal(self, signal_key: str) -> DismissSignalResultDict:
         with self._op_lock:
             ok = self.db.set_signal_status(signal_key, "DISMISSED")
             if not ok:
                 raise KeyError(f"Signal not found: {signal_key}")
             return {"signal_key": signal_key, "status": "DISMISSED"}
 
-    def close_open_position(self, pos_id: str, realized_pnl: float) -> dict[str, Any]:
+    def close_open_position(self, pos_id: str, realized_pnl: float) -> ClosePositionResultDict:
         pnl_val = _finite_float(realized_pnl, "realized_pnl")
         with self._op_lock:
             closed = close_position(self.positions_path, pos_id, realized_pnl_usd=pnl_val)

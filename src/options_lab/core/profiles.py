@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
+from options_lab.core.types import ProfileConfigDict, ProfilesFileDict
 
 DEFAULT_BARBELL_MAX_ACCOUNT_USD = 35_000.0
 VALID_STRATEGY_MODES = frozenset({"barbell", "jdb_only", "timeflies_only", "mean_reversion_only"})
 
 
-def validate_profile_dict(name: str, prof: dict[str, Any]) -> None:
+def validate_profile_dict(name: str, prof: Mapping[str, Any]) -> None:
     """Validate schema & numeric bounds of one profile entry from config/profiles.json."""
     acct = float(prof.get("account", 0.0))
     if acct <= 0:
@@ -28,7 +30,7 @@ def validate_profile_dict(name: str, prof: dict[str, Any]) -> None:
         raise ValueError(f"Profile '{name}': invalid strategy_mode '{mode}'")
 
 
-def load_profiles_config(profiles_path: Path) -> dict[str, Any]:
+def load_profiles_config(profiles_path: Path) -> ProfilesFileDict:
     data = json.loads(profiles_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("profiles"), dict):
         raise ValueError(f"Invalid profiles config schema in {profiles_path}")
@@ -38,17 +40,17 @@ def load_profiles_config(profiles_path: Path) -> dict[str, Any]:
         if not isinstance(pval, dict):
             raise ValueError(f"Profile '{pname}' must be a JSON object")
         validate_profile_dict(str(pname), pval)
-    return data
+    return cast(ProfilesFileDict, data)
 
 
-def load_profile(name: str | None, profiles_path: Path) -> tuple[str, dict[str, Any]]:
+def load_profile(name: str | None, profiles_path: Path) -> tuple[str, ProfileConfigDict]:
     data = load_profiles_config(profiles_path)
     prof_name = name or data.get("default_profile", "small_20k")
     profiles = data.get("profiles", {})
     if prof_name not in profiles:
         avail = ", ".join(sorted(profiles.keys()))
         raise ValueError(f"Unknown profile '{prof_name}'. Available profiles: {avail}")
-    prof = dict(profiles[prof_name])
+    prof: ProfileConfigDict = cast(ProfileConfigDict, dict(profiles[prof_name]))
     max_b = float(data["barbell_max_account_usd"])
     prof["barbell_max_account_usd"] = max_b
     if "strategy_mode" not in prof:
@@ -56,11 +58,11 @@ def load_profile(name: str | None, profiles_path: Path) -> tuple[str, dict[str, 
     return prof_name, prof
 
 
-def list_profiles(profiles_path: Path) -> list[dict[str, Any]]:
+def list_profiles(profiles_path: Path) -> list[ProfileConfigDict]:
     data = load_profiles_config(profiles_path)
     max_b = float(data["barbell_max_account_usd"])
     default_name = data.get("default_profile", "")
-    out: list[dict[str, Any]] = []
+    out: list[ProfileConfigDict] = []
     for k, v in data.get("profiles", {}).items():
         mode = v.get("strategy_mode", "barbell" if float(v["account"]) <= max_b else "jdb_only")
         out.append(

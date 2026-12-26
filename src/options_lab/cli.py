@@ -76,6 +76,7 @@ from options_lab.core.profiles import (
 from options_lab.core.profiles import (
     load_profile as _load_profile_core,
 )
+from options_lab.core.types import ProfileConfigDict
 from options_lab.portfolio import barbell as barbell_mod
 from options_lab.portfolio.positions import (
     add_position,
@@ -95,7 +96,7 @@ PROFILES_PATH = ROOT / "config" / "profiles.json"
 DEFAULT_POSITIONS_PATH = ROOT / "data" / "positions.json"
 
 
-def load_profile(name: str | None, profiles_path: Path = PROFILES_PATH) -> tuple[str, dict[str, Any]]:
+def load_profile(name: str | None, profiles_path: Path = PROFILES_PATH) -> tuple[str, ProfileConfigDict]:
     try:
         return _load_profile_core(name, profiles_path)
     except ValueError as exc:

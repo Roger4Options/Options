@@ -154,6 +154,77 @@ class _JdbTickContext:
     rem_jdb_risk: float
 
 
+def _is_jdb_stop_invalidated(direction: str, hi: float, lo: float, stop: float) -> bool:
+    if stop <= 0:
+        return False
+    return (direction == "short" and hi >= stop) or (direction == "long" and lo <= stop)
+
+
+def _classify_jdb_tier_state(
+    s: SignalRecordDict,
+    status_tag: str,
+    tq: _SignalTickQuote,
+    cur_rr: float,
+    min_rr: float,
+    approach_thr: float,
+) -> str:
+    direction = s["direction"]
+    tier = s["tier"]
+    appr_rr = max(3.5, min_rr * 0.75)
+
+    if tier == "TIER2" and s["setup_type"] == "C2_FIB50_SHORT":
+        if tq.hi >= tq.trig and tq.px < tq.stop and cur_rr >= min_rr:
+            return "ENTRY_SIGNAL"
+        return "APPROACHING" if (0.0 <= tq.dist_pct <= approach_thr and cur_rr >= appr_rr) else "ARMED"
+
+    if tier == "TIER1":
+        fav = (direction == "short" and tq.trig <= tq.px < tq.stop) or (direction == "long" and tq.stop < tq.px <= tq.trig)
+        if (fav or abs(tq.dist_pct) <= 3.0) and cur_rr >= min_rr:
+            return "ENTRY_SIGNAL"
+        return "APPROACHING" if (abs(tq.dist_pct) <= 5.0 and cur_rr >= appr_rr) else "ARMED"
+
+    if status_tag == "NEAR_LOWER_BB_LONG":
+        if tq.lo <= tq.trig <= tq.px and cur_rr >= min_rr:
+            return "ENTRY_SIGNAL"
+        return "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+
+    if status_tag == "NEAR_FLAT_UPPER_BB_SHORT":
+        if tq.hi >= tq.trig > tq.px and cur_rr >= min_rr:
+            return "ENTRY_SIGNAL"
+        return "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+
+    if status_tag == "APPROACHING_C1_LONG":
+        if tq.px >= tq.trig and cur_rr >= min_rr:
+            return "ENTRY_SIGNAL"
+        return "APPROACHING" if (0.0 <= tq.dist_pct <= approach_thr and cur_rr >= appr_rr) else "ARMED"
+
+    if direction == "short" and tq.hi >= tq.trig and tq.px < tq.stop and cur_rr >= min_rr:
+        return "ENTRY_SIGNAL"
+    return "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+
+
+def _apply_jdb_risk_guards(
+    s: SignalRecordDict,
+    payload: dict[str, Any],
+    new_state: str,
+    ctx: _JdbTickContext,
+    pending_jdb_risk: float,
+) -> tuple[str, float]:
+    if s["symbol"] in ctx.open_jdb_syms and new_state != "INVALIDATED":
+        return "BLOCKED_HELD", pending_jdb_risk
+    if new_state != "ENTRY_SIGNAL":
+        return new_state, pending_jdb_risk
+    req_risk = float(payload.get("recommended_risk_usd", payload.get("default_risk_usd", 0.0)))
+    rec_qty = payload.get("recommended_qty")
+    if rec_qty is not None and int(rec_qty) <= 0:
+        return "BLOCKED_RISK", pending_jdb_risk
+    if s["category"] in ctx.sat_cats:
+        return "BLOCKED_SECTOR", pending_jdb_risk
+    if req_risk > 0 and (ctx.rem_jdb_risk - pending_jdb_risk) < req_risk - 1e-6:
+        return "BLOCKED_RISK", pending_jdb_risk
+    return new_state, (pending_jdb_risk + req_risk if req_risk > 0 else pending_jdb_risk)
+
+
 def _evaluate_jdb_signal(
     s: SignalRecordDict,
     payload: dict[str, Any],
@@ -161,78 +232,15 @@ def _evaluate_jdb_signal(
     ctx: _JdbTickContext,
     pending_jdb_risk: float,
 ) -> tuple[str, float]:
-    px, hi, lo, trig, stop, target, dist_pct = tq.px, tq.hi, tq.lo, tq.trig, tq.stop, tq.target, tq.dist_pct
-    approach_threshold_pct = ctx.approach_threshold_pct
-    open_jdb_syms, sat_cats, rem_jdb_risk = ctx.open_jdb_syms, ctx.sat_cats, ctx.rem_jdb_risk
-    direction = s["direction"]
-    tier = s["tier"]
-    status_tag = str(payload.get("status", ""))
-    min_rr = float(payload.get("min_rr", 5.0))
-    cur_rr = _live_rr(direction, px, stop, target)
-
-    if direction == "short" and stop > 0 and hi >= stop:
+    if _is_jdb_stop_invalidated(s["direction"], tq.hi, tq.lo, tq.stop):
         new_state = "INVALIDATED"
-    elif direction == "long" and stop > 0 and lo <= stop:
-        new_state = "INVALIDATED"
-    elif tier == "TIER2" and s["setup_type"] == "C2_FIB50_SHORT":
-        if hi >= trig and px < stop and cur_rr >= min_rr:
-            new_state = "ENTRY_SIGNAL"
-        elif 0.0 <= dist_pct <= approach_threshold_pct and cur_rr >= max(3.5, min_rr * 0.75):
-            new_state = "APPROACHING"
-        else:
-            new_state = "ARMED"
-    elif tier == "TIER1":
-        favorable_price = (direction == "short" and px >= trig and px < stop) or (
-            direction == "long" and px <= trig and px > stop
-        )
-        if (favorable_price or abs(dist_pct) <= 3.0) and cur_rr >= min_rr:
-            new_state = "ENTRY_SIGNAL"
-        elif abs(dist_pct) <= 5.0 and cur_rr >= max(3.5, min_rr * 0.75):
-            new_state = "APPROACHING"
-        else:
-            new_state = "ARMED"
-    elif status_tag == "NEAR_LOWER_BB_LONG":
-        if lo <= trig <= px and cur_rr >= min_rr:
-            new_state = "ENTRY_SIGNAL"
-        elif abs(dist_pct) <= approach_threshold_pct:
-            new_state = "APPROACHING"
-        else:
-            new_state = "ARMED"
-    elif status_tag == "NEAR_FLAT_UPPER_BB_SHORT":
-        if hi >= trig > px and cur_rr >= min_rr:
-            new_state = "ENTRY_SIGNAL"
-        elif abs(dist_pct) <= approach_threshold_pct:
-            new_state = "APPROACHING"
-        else:
-            new_state = "ARMED"
-    elif status_tag == "APPROACHING_C1_LONG":
-        if px >= trig and cur_rr >= min_rr:
-            new_state = "ENTRY_SIGNAL"
-        elif 0.0 <= dist_pct <= approach_threshold_pct and cur_rr >= max(3.5, min_rr * 0.75):
-            new_state = "APPROACHING"
-        else:
-            new_state = "ARMED"
-    elif direction == "short" and hi >= trig and px < stop and cur_rr >= min_rr:
-        new_state = "ENTRY_SIGNAL"
-    elif abs(dist_pct) <= approach_threshold_pct:
-        new_state = "APPROACHING"
     else:
-        new_state = "ARMED"
-
-    if s["symbol"] in open_jdb_syms and new_state != "INVALIDATED":
-        return "BLOCKED_HELD", pending_jdb_risk
-    if new_state == "ENTRY_SIGNAL":
-        req_risk = float(payload.get("recommended_risk_usd", payload.get("default_risk_usd", 0.0)))
-        rec_qty = payload.get("recommended_qty")
-        if rec_qty is not None and int(rec_qty) <= 0:
-            return "BLOCKED_RISK", pending_jdb_risk
-        if s["category"] in sat_cats:
-            return "BLOCKED_SECTOR", pending_jdb_risk
-        if req_risk > 0 and (rem_jdb_risk - pending_jdb_risk) < req_risk - 1e-6:
-            return "BLOCKED_RISK", pending_jdb_risk
-        if req_risk > 0:
-            pending_jdb_risk += req_risk
-    return new_state, pending_jdb_risk
+        min_rr = float(payload.get("min_rr", 5.0))
+        cur_rr = _live_rr(s["direction"], tq.px, tq.stop, tq.target)
+        new_state = _classify_jdb_tier_state(
+            s, str(payload.get("status", "")), tq, cur_rr, min_rr, ctx.approach_threshold_pct
+        )
+    return _apply_jdb_risk_guards(s, payload, new_state, ctx, pending_jdb_risk)
 
 
 def _dispatch_signal_transition_alert(
@@ -290,6 +298,89 @@ def _dispatch_signal_transition_alert(
     return notified
 
 
+def _emit_pos_alert_once(
+    db: SignalDB,
+    pos: Any,
+    event: str,
+    title: str,
+    body: str,
+    today_iso: str,
+    emit_fn: _EmitFn,
+) -> None:
+    mkey = f"pos_alert:{pos.id}:{event}"
+    if not db.get_meta(mkey) and emit_fn("ACTION", pos.id, pos.symbol, event, title, body):
+        db.set_meta(mkey, today_iso)
+
+
+def _check_mr_open_position(
+    db: SignalDB,
+    pos: Any,
+    q: LiveQuote,
+    today_et: dt.date,
+    today_iso: str,
+    emit_fn: _EmitFn,
+) -> None:
+    if pos.stop_price is not None and q.day_low <= pos.stop_price:
+        _emit_pos_alert_once(
+            db, pos, "EXIT_SL", f"MR STOP-LOSS HIT: {pos.symbol} ({pos.id})",
+            f"Live {q.price:.2f} breached -3×ATR hard stop {pos.stop_price:.2f}. Exit CME Micro immediately.",
+            today_iso, emit_fn,
+        )
+    if pos.target_price is not None and pos.target_price > 0 and q.day_high >= pos.target_price:
+        _emit_pos_alert_once(
+            db, pos, "TARGET_HIT", f"MR MEAN-REVERSION EXIT REACHED: {pos.symbol} ({pos.id})",
+            f"Live {q.price:.2f} reached Prev High / SMA5 exit ({pos.target_price:.2f}) — close at market close.",
+            today_iso, emit_fn,
+        )
+    try:
+        tdays = count_us_trading_days(dt.date.fromisoformat(pos.entry_date[:10]), today_et)
+    except ValueError:
+        tdays = 0
+    if tdays >= 7:
+        _emit_pos_alert_once(
+            db, pos, "EXIT_TIME", f"MR 7-DAY TIME EXIT: {pos.symbol} ({pos.id})",
+            f"Held {tdays} NYSE trading days (>= 7d max hold) — close position at today's close.",
+            today_iso, emit_fn,
+        )
+
+
+def _check_jdb_open_position(
+    db: SignalDB,
+    pos: Any,
+    q: LiveQuote,
+    today_et: dt.date,
+    today_iso: str,
+    emit_fn: _EmitFn,
+) -> None:
+    is_long = pos.direction == "long"
+    if pos.stop_price is not None and ((is_long and q.day_low <= pos.stop_price) or (not is_long and q.day_high >= pos.stop_price)):
+        _emit_pos_alert_once(
+            db, pos, "EXIT_SL", f"STOP-LOSS HIT: {pos.symbol} ({pos.id})",
+            f"Live {q.price:.2f} breached hard stop {pos.stop_price:.2f}. Confirm exit immediately.",
+            today_iso, emit_fn,
+        )
+    if pos.k1_price is not None and pos.k1_price > 0 and ((is_long and q.day_high >= pos.k1_price) or (not is_long and q.day_low <= pos.k1_price)):
+        _emit_pos_alert_once(
+            db, pos, "HANDOFF_K1", f"K1 CAKE HAND-OFF REACHED: {pos.symbol} ({pos.id})",
+            f"Live {q.price:.2f} reached K1 ({pos.k1_price:.2f}) — take Cake profit and let Cherry options run!",
+            today_iso, emit_fn,
+        )
+    if pos.target_price is not None and pos.target_price > 0 and ((is_long and q.day_high >= pos.target_price) or (not is_long and q.day_low <= pos.target_price)):
+        _emit_pos_alert_once(
+            db, pos, "TARGET_HIT", f"PRIMARY TARGET HIT: {pos.symbol} ({pos.id})",
+            f"Live {q.price:.2f} reached target {pos.target_price:.2f} — harvest profits (keep K3 runner if applicable).",
+            today_iso, emit_fn,
+        )
+    mk_live = _estimate_open_unrealized(pos, q, today=today_et)
+    qtp = _evaluate_quick_tp_50(pos, mk_live.get("unrealized_pnl_usd"), mk_live.get("unrealized_bp_pct"), today=today_et)
+    if qtp.get("triggered"):
+        est_tag = " [Est. @ 30% IV — verify live broker quote]" if mk_live.get("is_estimate") else ""
+        _emit_pos_alert_once(
+            db, pos, "QUICK_TP_50", f"SUGGEST CLOSE — QUICK 50% TP: {pos.symbol} ({pos.id})",
+            f"{qtp['note']}{est_tag}", today_iso, emit_fn,
+        )
+
+
 def _evaluate_open_positions(
     db: SignalDB,
     positions: list[Any],
@@ -303,100 +394,19 @@ def _evaluate_open_positions(
     for pos in positions:
         if pos.status != "open":
             continue
-        q = live_quotes.get(pos.symbol)
-
         if pos.sleeve == "timeflies" and pos.exit_by_date and today_iso >= pos.exit_by_date:
-            mkey = f"pos_alert:{pos.id}:EXIT_2DTE"
-            if not db.get_meta(mkey) and emit_fn(
-                "ACTION", pos.id, pos.symbol, "EXIT_2DTE",
-                f"TIMEFLIES 2-DTE HARD EXIT: {pos.symbol} ({pos.id})",
+            _emit_pos_alert_once(
+                db, pos, "EXIT_2DTE", f"TIMEFLIES 2-DTE HARD EXIT: {pos.symbol} ({pos.id})",
                 f"Exit date {pos.exit_by_date} reached — close all 5 legs before U.S. close to avoid gamma risk.",
-            ):
-                db.set_meta(mkey, today_iso)
-
+                today_iso, emit_fn,
+            )
+        q = live_quotes.get(pos.symbol)
         if q is None:
             continue
         if pos.sleeve == "mean_reversion":
-            if pos.stop_price is not None and q.day_low <= pos.stop_price:
-                mkey = f"pos_alert:{pos.id}:EXIT_SL"
-                if not db.get_meta(mkey) and emit_fn(
-                    "ACTION", pos.id, pos.symbol, "EXIT_SL",
-                    f"MR STOP-LOSS HIT: {pos.symbol} ({pos.id})",
-                    f"Live {q.price:.2f} breached -3×ATR hard stop {pos.stop_price:.2f}. Exit CME Micro immediately.",
-                ):
-                    db.set_meta(mkey, today_iso)
-            if pos.target_price is not None and pos.target_price > 0 and q.day_high >= pos.target_price:
-                mkey = f"pos_alert:{pos.id}:TARGET_HIT"
-                if not db.get_meta(mkey) and emit_fn(
-                    "ACTION", pos.id, pos.symbol, "TARGET_HIT",
-                    f"MR MEAN-REVERSION EXIT REACHED: {pos.symbol} ({pos.id})",
-                    f"Live {q.price:.2f} reached Prev High / SMA5 exit ({pos.target_price:.2f}) — close at market close.",
-                ):
-                    db.set_meta(mkey, today_iso)
-            try:
-                tdays = count_us_trading_days(dt.date.fromisoformat(pos.entry_date[:10]), today_et)
-            except ValueError:
-                tdays = 0
-            if tdays >= 7:
-                mkey = f"pos_alert:{pos.id}:EXIT_TIME"
-                if not db.get_meta(mkey) and emit_fn(
-                    "ACTION", pos.id, pos.symbol, "EXIT_TIME",
-                    f"MR 7-DAY TIME EXIT: {pos.symbol} ({pos.id})",
-                    f"Held {tdays} NYSE trading days (>= 7d max hold) — close position at today's close.",
-                ):
-                    db.set_meta(mkey, today_iso)
-            continue
-
-        if pos.sleeve == "jdb":
-            if pos.stop_price is not None:
-                hit_sl = (pos.direction == "long" and q.day_low <= pos.stop_price) or (
-                    pos.direction == "short" and q.day_high >= pos.stop_price
-                )
-                if hit_sl:
-                    mkey = f"pos_alert:{pos.id}:EXIT_SL"
-                    if not db.get_meta(mkey) and emit_fn(
-                        "ACTION", pos.id, pos.symbol, "EXIT_SL",
-                        f"STOP-LOSS HIT: {pos.symbol} ({pos.id})",
-                        f"Live {q.price:.2f} breached hard stop {pos.stop_price:.2f}. Confirm exit immediately.",
-                    ):
-                        db.set_meta(mkey, today_iso)
-            if pos.k1_price is not None and pos.k1_price > 0:
-                hit_k1 = (pos.direction == "long" and q.day_high >= pos.k1_price) or (
-                    pos.direction == "short" and q.day_low <= pos.k1_price
-                )
-                if hit_k1:
-                    mkey = f"pos_alert:{pos.id}:HANDOFF_K1"
-                    if not db.get_meta(mkey) and emit_fn(
-                        "ACTION", pos.id, pos.symbol, "HANDOFF_K1",
-                        f"K1 CAKE HAND-OFF REACHED: {pos.symbol} ({pos.id})",
-                        f"Live {q.price:.2f} reached K1 ({pos.k1_price:.2f}) — take Cake profit and let Cherry options run!",
-                    ):
-                        db.set_meta(mkey, today_iso)
-            if pos.target_price is not None and pos.target_price > 0:
-                hit_t = (pos.direction == "long" and q.day_high >= pos.target_price) or (
-                    pos.direction == "short" and q.day_low <= pos.target_price
-                )
-                if hit_t:
-                    mkey = f"pos_alert:{pos.id}:TARGET_HIT"
-                    if not db.get_meta(mkey) and emit_fn(
-                        "ACTION", pos.id, pos.symbol, "TARGET_HIT",
-                        f"PRIMARY TARGET HIT: {pos.symbol} ({pos.id})",
-                        f"Live {q.price:.2f} reached target {pos.target_price:.2f} — harvest profits (keep K3 runner if applicable).",
-                    ):
-                        db.set_meta(mkey, today_iso)
-            mk_live = _estimate_open_unrealized(pos, q, today=today_et)
-            qtp = _evaluate_quick_tp_50(
-                pos, mk_live.get("unrealized_pnl_usd"), mk_live.get("unrealized_bp_pct"), today=today_et
-            )
-            if qtp.get("triggered"):
-                mkey = f"pos_alert:{pos.id}:QUICK_TP_50"
-                est_tag = " [Est. @ 30% IV — verify live broker quote]" if mk_live.get("is_estimate") else ""
-                if not db.get_meta(mkey) and emit_fn(
-                    "ACTION", pos.id, pos.symbol, "QUICK_TP_50",
-                    f"SUGGEST CLOSE — QUICK 50% TP: {pos.symbol} ({pos.id})",
-                    f"{qtp['note']}{est_tag}",
-                ):
-                    db.set_meta(mkey, today_iso)
+            _check_mr_open_position(db, pos, q, today_et, today_iso, emit_fn)
+        elif pos.sleeve == "jdb":
+            _check_jdb_open_position(db, pos, q, today_et, today_iso, emit_fn)
 
 
 def evaluate_fast_tick(
@@ -558,6 +568,7 @@ def build_dashboard_snapshot(
                 "is_default": False,
                 "strategy_mode": cap.get("strategy_mode", "jdb_only"),
                 "account": float(cap.get("total_account_usd", 0.0)),
+                "jdb_risk": float(cap.get("jdb_risk_pct", 0.02)),
                 "jdb_instrument": str(cap.get("jdb_instrument_mode", "both")),
                 "description": "Custom ad-hoc CLI setup",
             },

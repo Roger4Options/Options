@@ -90,7 +90,7 @@ def atomic_write_text(path: Path, text: str, *, prefix: str = ".tmp_") -> None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         os.replace(tmp_name, path)
-    except Exception:
+    except BaseException:
         try:
             os.unlink(tmp_name)
         except OSError:

@@ -20,7 +20,7 @@ python run.py app --profile small_20k
 # Generate a weekly Markdown action plan in reports/
 python run.py plan --profile small_20k --refresh-cache
 
-# Run the full offline test suite (158 Python tests)
+# Run the full offline test suite (165 Python tests)
 python run.py test
 ```
 
@@ -34,7 +34,7 @@ Then run via the installed entry point or module:
 ```bash
 poetry run options-lab app --profile small_20k
 poetry run python -m options_lab profiles
-poetry run pytest                                           # 158 Python tests (offline)
+poetry run pytest                                           # 165 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
 node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 9 JS unit tests
@@ -108,7 +108,7 @@ python run.py jdb-feed add --text '$PLTR 50% fib short @ 165 SL 180 Tgt 110' --a
 python run.py jdb-feed sync                                        # Sync X API v2 / RSS -> reports/jdb_feed_comparison.md
 python run.py positions list                                       # View live ledger (also: positions add / close)
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
-python run.py test                                                 # Run all 158 offline Python tests
+python run.py test                                                 # Run all 165 offline Python tests
 ```
 
 ---
@@ -136,7 +136,7 @@ Options/
 │   ├── portfolio/                   # barbell.py (small-account router) + positions.py (PositionSpec & live risk ledger)
 │   ├── strategies/
 │   │   ├── base.py                  # Uniform StrategyAdapter Protocol & 6-strategy registry
-│   │   ├── jdb/                     # backtest, portfolio, advisor, report, options_check
+│   │   ├── jdb/                     # models, backtest, portfolio, scanner, advisor, report, options_check
 │   │   ├── timeflies/               # backtest, advisor
 │   │   ├── mean_reversion/          # backtest, advisor, rsi2_ibs (Sleeve 3)
 │   │   ├── vix_curl/                # backtest, advisor (CLI)
@@ -146,7 +146,7 @@ Options/
 │       └── static/                  # discovery, jdb_feed, jdb_feed_parser, events, visualizer, scheduler, notifier, web, http_router
 │           ├── index.html & styles.css
 │           └── app.js + js/{a11y,api,formatters,charts,action_desk,discovery,jdb_feed,portfolio,modals}.js
-└── tests/                           # 158 offline Python tests + 9 Node JS tests (tests/js/*.test.mjs)
+└── tests/                           # 165 offline Python tests (incl. AST quality ratchet) + 9 Node JS tests (tests/js/*.test.mjs)
 ```
 
 ---

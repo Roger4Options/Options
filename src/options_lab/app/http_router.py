@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -20,6 +20,7 @@ from options_lab.app.discovery import load_custom_tickers
 from options_lab.app.jdb_feed import build_jdb_feed_payload
 from options_lab.app.journal import export_positions_csv
 from options_lab.app.visualizer import evaluate_custom_broker_spread
+from options_lab.core.types import ApiResponseDict
 from options_lab.portfolio.positions import load_positions
 
 logger = logging.getLogger(__name__)
@@ -138,24 +139,24 @@ _GET_API_ROUTES: dict[str, Callable[[Any, Any, dict[str, list[str]]], None]] = {
 # ---------------------------------------------------------------------------
 
 
-def _post_sync(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_sync(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.sync_now(profile_name=body.get("profile"), refresh_cache=bool(body.get("refresh_cache", False)))
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-def _post_custom_sync(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_custom_sync(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     with ctrl._op_lock:
         res = ctrl.sync_custom(body)
         ctrl.poll_now()
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-def _post_poll(ctrl: Any, _body: dict[str, Any]) -> dict[str, Any]:
+def _post_poll(ctrl: Any, _body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.poll_now()
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-def _post_spread_check(_ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_spread_check(_ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = evaluate_custom_broker_spread(
         direction=str(body.get("direction", "short")),
         long_strike=float(body["long_strike"]),
@@ -169,32 +170,32 @@ def _post_spread_check(_ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "audit": res}
 
 
-def _post_signals_fill(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_signals_fill(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.mark_filled(str(body["signal_key"]), body)
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-def _post_signals_dismiss(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_signals_dismiss(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.dismiss_signal(str(body["signal_key"]))
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-def _post_positions_close(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_positions_close(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.close_open_position(str(body["id"]), float(body["pnl"]))
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-def _post_discovery_inspect(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_discovery_inspect(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     sym = str(body.get("symbol", "")).strip()
     res = ctrl.discovery_inspect_symbol(sym, refresh_cache=bool(body.get("refresh_cache", False)))
     return {"ok": True, "item": res}
 
 
-def _post_discovery_scan(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_discovery_scan(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "report": ctrl.discovery_scan(body)}
 
 
-def _post_discovery_watchlist(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_discovery_watchlist(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     act = str(body.get("action", "add")).lower()
     sym = str(body.get("symbol", "")).strip()
     tickers = ctrl.manage_custom_watchlist(
@@ -206,35 +207,35 @@ def _post_discovery_watchlist(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]
     return {"ok": True, "tickers": tickers, "state": ctrl.get_state()}
 
 
-def _post_jdb_feed_ingest(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_jdb_feed_ingest(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "post": ctrl.jdb_feed_ingest(body), "state": ctrl.get_state()}
 
 
-def _post_jdb_feed_sync(ctrl: Any, _body: dict[str, Any]) -> dict[str, Any]:
+def _post_jdb_feed_sync(ctrl: Any, _body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "result": ctrl.jdb_feed_sync(), "state": ctrl.get_state()}
 
 
-def _post_jdb_feed_config(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_jdb_feed_config(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "config": ctrl.jdb_feed_config(body), "state": ctrl.get_state()}
 
 
-def _post_jdb_feed_delete(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_jdb_feed_delete(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     ctrl.jdb_feed_delete(str(body.get("post_id", "")).strip())
     return {"ok": True, "state": ctrl.get_state()}
 
 
-def _post_alerts_ack(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_alerts_ack(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     aid = body.get("id")
     cnt = ctrl.db.acknowledge_alerts(int(aid) if aid is not None else None)
     return {"ok": True, "acknowledged": cnt, "state": ctrl.get_state()}
 
 
-def _post_send_digest(ctrl: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _post_send_digest(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.send_digest(digest_type=str(body.get("digest_type", "auto")), force=bool(body.get("force", True)))
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
-_POST_API_ROUTES: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
+_POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]] = {
     "/api/sync": _post_sync,
     "/api/custom-sync": _post_custom_sync,
     "/api/poll": _post_poll,

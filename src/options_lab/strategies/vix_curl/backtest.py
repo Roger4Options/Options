@@ -189,16 +189,18 @@ def run_vix_curl_b1_backtest(
         trades.append({"pnl": pnl, "hold": last_i - pos["idx"]})
 
     return _summarize_bt(
-        variant=f"B1: VIX>={thr:.0f} Curl -> XSP 10pt Put Spread",
-        vehicle="XSP 10pt Bull Put Spread",
-        vix_threshold=thr,
-        trades=trades,
-        eq=eq,
-        start_eq=cfg.account_size,
-        mdd=mdd,
-        costs=costs,
-        start_date=bars[cfg.peak_lookback_days].date,
-        end_date=bars[-1].date,
+        _VixCurlSummaryInput(
+            variant=f"B1: VIX>={thr:.0f} Curl -> XSP 10pt Put Spread",
+            vehicle="XSP 10pt Bull Put Spread",
+            vix_threshold=thr,
+            trades=trades,
+            eq=eq,
+            start_eq=cfg.account_size,
+            mdd=mdd,
+            costs=costs,
+            start_date=bars[cfg.peak_lookback_days].date,
+            end_date=bars[-1].date,
+        )
     )
 
 
@@ -283,31 +285,46 @@ def run_vix_curl_b2_backtest(
         trades.append({"pnl": pnl, "hold": last_i - pos["idx"]})
 
     return _summarize_bt(
-        variant=f"B2: VIX>={thr:.0f} Curl -> 1x MES Relief Bounce",
-        vehicle="1x MES Micro Future",
-        vix_threshold=thr,
-        trades=trades,
-        eq=eq,
-        start_eq=cfg.account_size,
-        mdd=mdd,
-        costs=costs,
-        start_date=bars[15].date,
-        end_date=bars[-1].date,
+        _VixCurlSummaryInput(
+            variant=f"B2: VIX>={thr:.0f} Curl -> 1x MES Relief Bounce",
+            vehicle="1x MES Micro Future",
+            vix_threshold=thr,
+            trades=trades,
+            eq=eq,
+            start_eq=cfg.account_size,
+            mdd=mdd,
+            costs=costs,
+            start_date=bars[15].date,
+            end_date=bars[-1].date,
+        )
     )
 
 
-def _summarize_bt(
-    variant: str,
-    vehicle: str,
-    vix_threshold: float,
-    trades: list[dict[str, Any]],
-    eq: float,
-    start_eq: float,
-    mdd: float,
-    costs: float,
-    start_date: dt.date,
-    end_date: dt.date,
-) -> dict[str, Any]:
+@dataclasses.dataclass(frozen=True)
+class _VixCurlSummaryInput:
+    variant: str
+    vehicle: str
+    vix_threshold: float
+    trades: list[dict[str, Any]]
+    eq: float
+    start_eq: float
+    mdd: float
+    costs: float
+    start_date: dt.date
+    end_date: dt.date
+
+
+def _summarize_bt(inp: _VixCurlSummaryInput) -> dict[str, Any]:
+    variant = inp.variant
+    vehicle = inp.vehicle
+    vix_threshold = inp.vix_threshold
+    trades = inp.trades
+    eq = inp.eq
+    start_eq = inp.start_eq
+    mdd = inp.mdd
+    costs = inp.costs
+    start_date = inp.start_date
+    end_date = inp.end_date
     n = len(trades)
     wins = [t["pnl"] for t in trades if t["pnl"] > 0]
     losses = [t["pnl"] for t in trades if t["pnl"] < 0]

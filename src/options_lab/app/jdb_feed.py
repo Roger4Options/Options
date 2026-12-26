@@ -25,7 +25,7 @@ import os
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from options_lab.app.discovery import (
     add_custom_ticker,
@@ -49,6 +49,19 @@ from options_lab.core.data import load_or_fetch_yahoo_bars
 from options_lab.core.http import safe_http_get_text, validate_public_https_url
 from options_lab.core.storage import atomic_write_json as _core_atomic_write_json
 from options_lab.core.storage import file_lock
+from options_lab.core.types import (
+    DiscoveryItemDict,
+    JdbComparisonDict,
+    JdbFeedPayloadDict,
+    JdbFeedPostDict,
+    JdbPostsStoreDict,
+    JdbSyncResultDict,
+    ParsedJdbPostDict,
+    PublicSocialConfigDict,
+    RemoteFetchResultDict,
+    RssPostItemDict,
+    SocialConfigDict,
+)
 from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
 
 logger = logging.getLogger(__name__)
@@ -63,13 +76,13 @@ def validate_https_url(url: str) -> str:
     return validate_public_https_url(url, resolve_dns=False)
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     _core_atomic_write_json(path, payload, prefix=".jdb_feed_")
 
 
-def _load_social_file_only(root_dir: Path) -> dict[str, Any]:
+def _load_social_file_only(root_dir: Path) -> SocialConfigDict:
     """Read raw config/social.json WITHOUT overlaying env vars (S1: never write env tokens to disk!)."""
-    cfg: dict[str, Any] = {
+    cfg: SocialConfigDict = {
         "handle": "JDB_trading",
         "rss_feed_url": "",
         "x_bearer_token": "",
@@ -81,13 +94,13 @@ def _load_social_file_only(root_dir: Path) -> dict[str, Any]:
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                cfg.update(raw)
+                cfg.update(cast(SocialConfigDict, raw))
         except (OSError, json.JSONDecodeError):
             pass
     return cfg
 
 
-def load_social_config(root_dir: Path) -> dict[str, Any]:
+def load_social_config(root_dir: Path) -> SocialConfigDict:
     cfg = _load_social_file_only(root_dir)
     env_tok = os.environ.get("X_BEARER_TOKEN", "").strip()
     if env_tok:
@@ -98,7 +111,7 @@ def load_social_config(root_dir: Path) -> dict[str, Any]:
     return cfg
 
 
-def public_social_config(cfg: dict[str, Any]) -> dict[str, Any]:
+def public_social_config(cfg: SocialConfigDict) -> PublicSocialConfigDict:
     has_tok = bool(str(cfg.get("x_bearer_token") or "").strip())
     rss = str(cfg.get("rss_feed_url") or "").strip()
     if has_tok:
@@ -116,7 +129,7 @@ def public_social_config(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def save_social_config(root_dir: Path, updates: dict[str, Any]) -> dict[str, Any]:
+def save_social_config(root_dir: Path, updates: Mapping[str, Any]) -> PublicSocialConfigDict:
     # S1 fix: load ONLY disk file so X_BEARER_TOKEN env var is NEVER leaked into config/social.json!
     p = root_dir / "config" / "social.json"
     with file_lock(p):
@@ -133,19 +146,19 @@ def save_social_config(root_dir: Path, updates: dict[str, Any]) -> dict[str, Any
     return public_social_config(load_social_config(root_dir))
 
 
-def load_jdb_posts_store(path: Path) -> dict[str, Any]:
+def load_jdb_posts_store(path: Path) -> JdbPostsStoreDict:
     if not path.exists():
         return {"updated_at": "", "last_sync_at": "", "last_sync_note": "", "posts": []}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(raw, dict) and isinstance(raw.get("posts"), list):
-            return raw
+            return cast(JdbPostsStoreDict, raw)
     except (OSError, json.JSONDecodeError):
         pass
     return {"updated_at": "", "last_sync_at": "", "last_sync_note": "", "posts": []}
 
 
-def save_jdb_posts_store(path: Path, store: dict[str, Any]) -> None:
+def save_jdb_posts_store(path: Path, store: JdbPostsStoreDict) -> None:
     store["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
     _atomic_write_json(path, store)
 
@@ -173,32 +186,130 @@ def collect_known_tickers(root_dir: Path) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
+def _extract_engine_view(
+    radar_match: Mapping[str, Any] | None,
+    eng: DiscoveryItemDict | Mapping[str, Any] | None,
+    eng_error: str,
+) -> dict[str, Any]:
+    view: dict[str, Any] = {
+        "primary": "UNAVAILABLE",
+        "direction": "NEUTRAL",
+        "close": None,
+        "ccy": "USD",
+        "exchange": "",
+        "score": 0,
+        "trigger": None,
+        "stop": None,
+        "target": None,
+        "rr": None,
+        "ticket": "",
+        "summary": eng_error or "No market data available",
+    }
+    if radar_match:
+        view["primary"] = str(radar_match.get("setup_type") or radar_match.get("tier") or "ACTIVE_SIGNAL")
+        view["direction"] = str(radar_match.get("direction") or "NEUTRAL").upper()
+        view["close"] = radar_match.get("last_price")
+        view["trigger"] = radar_match.get("trigger_price")
+        view["stop"] = radar_match.get("stop_price")
+        view["target"] = radar_match.get("target_price")
+        view["ticket"] = str(radar_match.get("execution_summary") or "")
+        view["summary"] = f"Active in Radar [{radar_match.get('state')}]: {radar_match.get('wait_note') or view['primary']}"
+        view["score"] = 85 if radar_match.get("state") == "ENTRY_SIGNAL" else 72
+    if not eng:
+        return view
+
+    view["close"] = eng.get("close_display")
+    view["ccy"] = str(eng.get("display_ccy") or "USD")
+    view["exchange"] = str(eng.get("exchange") or "")
+    if radar_match:
+        return view
+
+    div = 100.0 if eng.get("quote_ccy") == "GBp" else 1.0
+    primary = str(eng.get("primary_opportunity") or "MONITOR")
+    badges = eng.get("badges") or []
+    raw_dir = str(eng.get("direction") or "neutral").upper()
+    if ("PARABOLIC_WATCH" in badges or "PARABOLIC_EXTENDED_WATCH" in badges) and primary == "MONITOR":
+        primary, eng_dir = "PARABOLIC_WATCH", "EXTENDED"
+    elif primary == "MONITOR":
+        eng_dir = "NEUTRAL"
+    else:
+        eng_dir = raw_dir if raw_dir in ("LONG", "SHORT") else "NEUTRAL"
+
+    trig = round(float(eng["entry_price"]) / div, 2) if eng.get("entry_price") else None
+    stop = round(float(eng["stop_price"]) / div, 2) if eng.get("stop_price") else None
+    tgt = round(float(eng["target_price"]) / div, 2) if eng.get("target_price") else None
+    rr = round(abs(tgt - trig) / abs(trig - stop), 1) if (trig and stop and tgt and abs(trig - stop) > 1e-4) else None
+    view.update(
+        {
+            "primary": primary,
+            "direction": eng_dir,
+            "score": int(eng.get("score") or 0),
+            "trigger": trig,
+            "stop": stop,
+            "target": tgt,
+            "rr": rr,
+            "ticket": str(eng.get("execution_ticket") or ""),
+            "summary": str(eng.get("summary") or ""),
+        }
+    )
+    return view
+
+
+def _classify_jdb_vs_engine_verdict(
+    sym: str,
+    eng_primary: str,
+    eng_dir: str,
+    jdb_dir: str,
+    change_type: str,
+    eng_error: str,
+) -> tuple[str, str]:
+    if eng_primary == "UNAVAILABLE":
+        return "NO_DATA", f"Could not fetch live OHLC for {sym} ({eng_error[:80]})."
+    if change_type == "EXIT_OR_TRIM":
+        return "MANAGEMENT_UPDATE", "JDB posted a trim/exit/stop update — review open positions."
+    if jdb_dir == "NEUTRAL":
+        return "INFO_WATCH", f"JDB commentary without explicit direction. Engine reads {eng_primary} ({eng_dir})."
+    if eng_primary in ("PARABOLIC_WATCH", "PARABOLIC_EXTENDED_WATCH") and jdb_dir == "LONG":
+        return (
+            "CONFLICT",
+            "Caution: JDB is bullish, but Engine flags Parabolic Extension (>1.7x W-SMA200) — wait for pullback.",
+        )
+    if eng_dir in ("LONG", "SHORT") and eng_dir == jdb_dir:
+        return "ALIGNED", f"Both @JDB_trading and Options Lab Engine agree on {jdb_dir} ({eng_primary})."
+    if eng_dir in ("LONG", "SHORT") and eng_dir != jdb_dir:
+        return "CONFLICT", f"Direction conflict: JDB is {jdb_dir}, while Engine sees {eng_dir} ({eng_primary})."
+    return (
+        "JDB_EARLY",
+        f"JDB flagged {jdb_dir}, while Engine is currently Monitor-only (waiting for confirmed W/M structure or 5x R/R).",
+    )
+
+
 def compare_ticker_jdb_vs_engine(
     symbol: str,
-    parsed: dict[str, Any],
+    parsed: ParsedJdbPostDict | Mapping[str, Any],
     root_dir: Path,
     *,
     account_usd: float = 20000.0,
     active_signals: Sequence[Mapping[str, Any]] | None = None,
     tracked_symbols: set[str] | None = None,
-    prior_posts: list[dict[str, Any]] | None = None,
+    prior_posts: Sequence[Mapping[str, Any]] | None = None,
     refresh_cache: bool = False,
-) -> dict[str, Any]:
+) -> JdbComparisonDict:
     sym = validate_symbol(symbol)
     change = detect_ticker_change(sym, parsed, prior_posts or [])
     tracked = tracked_symbols if tracked_symbols is not None else {
         x["symbol"].upper() for x in load_custom_tickers(root_dir / "data" / "custom_tickers.json")
     }
+    radar_match = next(
+        (
+            sig
+            for sig in (active_signals or [])
+            if str(sig.get("symbol") or "").upper() == sym and sig.get("state") not in ("INVALIDATED", "DISMISSED")
+        ),
+        None,
+    )
 
-    # 1. Check active SignalDB radar first
-    radar_match = None
-    for sig in (active_signals or []):
-        if str(sig.get("symbol") or "").upper() == sym and sig.get("state") not in ("INVALIDATED", "DISMISSED"):
-            radar_match = sig
-            break
-
-    # 2. Run live 3-lens engine inspection via discovery.analyze_single_ticker
-    eng: dict[str, Any] | None = None
+    eng: DiscoveryItemDict | None = None
     eng_error = ""
     try:
         daily_bars = load_or_fetch_yahoo_bars(
@@ -208,90 +319,15 @@ def compare_ticker_jdb_vs_engine(
             refresh_cache=refresh_cache,
             max_cache_age_hours=20.0,
         )
-        eng = analyze_single_ticker(
-            sym,
-            daily_bars,
-            category="JDB_X_Feed",
-            account_size=account_usd,
-        )
-    except Exception as exc:
+        eng = analyze_single_ticker(sym, daily_bars, category="JDB_X_Feed", account_size=account_usd)
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
         eng_error = str(exc)
 
     jdb_dir = str(parsed.get("direction") or "NEUTRAL")
-    eng_primary = "UNAVAILABLE"
-    eng_dir = "NEUTRAL"
-    eng_close = None
-    eng_ccy = "USD"
-    eng_exch = ""
-    eng_score = 0
-    eng_trigger = None
-    eng_stop = None
-    eng_target = None
-    eng_rr = None
-    eng_ticket = ""
-    eng_summary = eng_error or "No market data available"
-
-    if radar_match:
-        eng_primary = str(radar_match.get("setup_type") or radar_match.get("tier") or "ACTIVE_SIGNAL")
-        eng_dir = str(radar_match.get("direction") or "NEUTRAL").upper()
-        eng_close = radar_match.get("last_price")
-        eng_trigger = radar_match.get("trigger_price")
-        eng_stop = radar_match.get("stop_price")
-        eng_target = radar_match.get("target_price")
-        eng_ticket = str(radar_match.get("execution_summary") or "")
-        eng_summary = f"Active in Radar [{radar_match.get('state')}]: {radar_match.get('wait_note') or eng_primary}"
-        eng_score = 85 if radar_match.get("state") == "ENTRY_SIGNAL" else 72
-
-    if eng:
-        eng_close = eng.get("close_display")
-        eng_ccy = str(eng.get("display_ccy") or "USD")
-        eng_exch = str(eng.get("exchange") or "")
-        div = 100.0 if eng.get("quote_ccy") == "GBp" else 1.0
-        if not radar_match:
-            eng_primary = str(eng.get("primary_opportunity") or "MONITOR")
-            eng_score = int(eng.get("score") or 0)
-            eng_ticket = str(eng.get("execution_ticket") or "")
-            eng_summary = str(eng.get("summary") or "")
-            raw_dir = str(eng.get("direction") or "neutral").upper()
-            badges = eng.get("badges") or []
-            if ("PARABOLIC_WATCH" in badges or "PARABOLIC_EXTENDED_WATCH" in badges) and eng_primary == "MONITOR":
-                eng_primary = "PARABOLIC_WATCH"
-                eng_dir = "EXTENDED"
-            elif eng_primary == "MONITOR":
-                eng_dir = "NEUTRAL"
-            elif raw_dir in ("LONG", "SHORT"):
-                eng_dir = raw_dir
-            if eng.get("entry_price"):
-                eng_trigger = round(float(eng["entry_price"]) / div, 2)
-            if eng.get("stop_price"):
-                eng_stop = round(float(eng["stop_price"]) / div, 2)
-            if eng.get("target_price"):
-                eng_target = round(float(eng["target_price"]) / div, 2)
-            if eng_trigger and eng_stop and eng_target and abs(eng_trigger - eng_stop) > 1e-4:
-                eng_rr = round(abs(eng_target - eng_trigger) / abs(eng_trigger - eng_stop), 1)
-
-    # Compute Agreement Verdict
-    if eng_primary == "UNAVAILABLE":
-        verdict = "NO_DATA"
-        verdict_note = f"Could not fetch live OHLC for {sym} ({eng_error[:80]})."
-    elif change["change_type"] == "EXIT_OR_TRIM":
-        verdict = "MANAGEMENT_UPDATE"
-        verdict_note = "JDB posted a trim/exit/stop update — review open positions."
-    elif jdb_dir == "NEUTRAL":
-        verdict = "INFO_WATCH"
-        verdict_note = f"JDB commentary without explicit direction. Engine reads {eng_primary} ({eng_dir})."
-    elif eng_primary in ("PARABOLIC_WATCH", "PARABOLIC_EXTENDED_WATCH") and jdb_dir == "LONG":
-        verdict = "CONFLICT"
-        verdict_note = "Caution: JDB is bullish, but Engine flags Parabolic Extension (>1.7x W-SMA200) — wait for pullback."
-    elif eng_dir in ("LONG", "SHORT") and eng_dir == jdb_dir:
-        verdict = "ALIGNED"
-        verdict_note = f"Both @JDB_trading and Options Lab Engine agree on {jdb_dir} ({eng_primary})."
-    elif eng_dir in ("LONG", "SHORT") and eng_dir != jdb_dir:
-        verdict = "CONFLICT"
-        verdict_note = f"Direction conflict: JDB is {jdb_dir}, while Engine sees {eng_dir} ({eng_primary})."
-    else:
-        verdict = "JDB_EARLY"
-        verdict_note = f"JDB flagged {jdb_dir}, while Engine is currently Monitor-only (waiting for confirmed W/M structure or 5x R/R)."
+    ev = _extract_engine_view(radar_match, eng, eng_error)
+    verdict, verdict_note = _classify_jdb_vs_engine_verdict(
+        sym, str(ev["primary"]), str(ev["direction"]), jdb_dir, str(change["change_type"]), eng_error
+    )
 
     return {
         "symbol": sym,
@@ -301,18 +337,18 @@ def compare_ticker_jdb_vs_engine(
         "jdb_sentiment": parsed.get("sentiment"),
         "jdb_setup_hints": parsed.get("setup_hints") or [],
         "jdb_levels": parsed.get("levels") or {},
-        "engine_primary": eng_primary,
-        "engine_direction": eng_dir,
-        "engine_score": eng_score,
-        "engine_close": eng_close,
-        "engine_ccy": eng_ccy,
-        "engine_exchange": eng_exch,
-        "engine_trigger": eng_trigger,
-        "engine_stop": eng_stop,
-        "engine_target": eng_target,
-        "engine_rr": eng_rr,
-        "engine_ticket": eng_ticket,
-        "engine_summary": eng_summary,
+        "engine_primary": ev["primary"],
+        "engine_direction": ev["direction"],
+        "engine_score": ev["score"],
+        "engine_close": ev["close"],
+        "engine_ccy": ev["ccy"],
+        "engine_exchange": ev["exchange"],
+        "engine_trigger": ev["trigger"],
+        "engine_stop": ev["stop"],
+        "engine_target": ev["target"],
+        "engine_rr": ev["rr"],
+        "engine_ticket": ev["ticket"],
+        "engine_summary": ev["summary"],
         "in_active_radar": bool(radar_match),
         "in_watchlist": sym in tracked,
         "verdict": verdict,
@@ -329,7 +365,7 @@ def _http_get_text(url: str, headers: dict[str, str] | None = None, timeout: flo
     return safe_http_get_text(url, headers=headers, timeout=timeout, max_bytes=2 * 1024 * 1024, retries=1)
 
 
-def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> list[dict[str, Any]]:
+def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> list[RssPostItemDict]:
     h = validate_handle(handle)
     headers = {"Authorization": f"Bearer {bearer_token}"}
     u_raw = json.loads(_http_get_text(f"https://api.x.com/2/users/by/username/{urllib.parse.quote(h)}", headers=headers))
@@ -342,7 +378,7 @@ def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> l
         f"?max_results={n}&exclude=retweets&tweet.fields=created_at,text"
     )
     t_raw = json.loads(_http_get_text(t_url, headers=headers))
-    out: list[dict[str, Any]] = []
+    out: list[RssPostItemDict] = []
     for row in (t_raw.get("data") or []):
         tid = str(row.get("id") or "")
         txt = str(row.get("text") or "").strip()
@@ -360,7 +396,7 @@ def fetch_from_x_api(handle: str, bearer_token: str, max_results: int = 10) -> l
     return out
 
 
-def fetch_remote_jdb_posts(cfg: dict[str, Any], max_results: int = 12) -> dict[str, Any]:
+def fetch_remote_jdb_posts(cfg: SocialConfigDict, max_results: int = 12) -> RemoteFetchResultDict:
     handle = validate_handle(str(cfg.get("handle") or "JDB_trading"))
     tok = str(cfg.get("x_bearer_token") or "").strip()
     rss = str(cfg.get("rss_feed_url") or "").strip()
@@ -369,7 +405,7 @@ def fetch_remote_jdb_posts(cfg: dict[str, Any], max_results: int = 12) -> dict[s
         try:
             posts = fetch_from_x_api(handle, tok, max_results=max_results)
             return {"ok": True, "source": "x_api_v2", "posts": posts, "note": f"Fetched {len(posts)} posts from Official X API v2 (@{handle})."}
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
             return {"ok": False, "source": "x_api_v2", "posts": [], "note": f"X API v2 fetch failed: {exc}"}
 
     if rss:
@@ -378,7 +414,7 @@ def fetch_remote_jdb_posts(cfg: dict[str, Any], max_results: int = 12) -> dict[s
             xml_txt = _http_get_text(rss, timeout=12.0)
             posts = parse_rss_or_atom(xml_txt, handle=handle)[:max_results]
             return {"ok": True, "source": "rss_feed", "posts": posts, "note": f"Fetched {len(posts)} posts from configured RSS/Atom feed."}
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, RuntimeError, SyntaxError) as exc:
             return {"ok": False, "source": "rss_feed", "posts": [], "note": f"RSS/Atom feed fetch failed: {exc}"}
 
     return {
@@ -406,7 +442,7 @@ def ingest_jdb_post(
     active_signals: Sequence[Mapping[str, Any]] | None = None,
     auto_add_watchlist: bool = False,
     refresh_cache: bool = False,
-) -> dict[str, Any]:
+) -> JdbFeedPostDict:
     """Parse one @JDB_trading post, compare every ticker vs Engine, persist, and optionally track tickers."""
     clean_text = str(text or "").strip()
     if not clean_text:
@@ -415,7 +451,7 @@ def ingest_jdb_post(
 
     store_path = root_dir / "data" / "jdb_posts.json"
     store = load_jdb_posts_store(store_path)
-    posts: list[dict[str, Any]] = store.get("posts") or []
+    posts: list[JdbFeedPostDict] = store.get("posts") or []
 
     pid = post_id or f"man_{hashlib.sha256(clean_text.encode('utf-8')).hexdigest()[:16]}"
     known = collect_known_tickers(root_dir)
@@ -447,9 +483,9 @@ def ingest_jdb_post(
         for sym in parsed["tickers"]
     ]
 
-    record = {
+    record: JdbFeedPostDict = {
         "post_id": pid,
-        "handle": load_social_config(root_dir).get("handle", "JDB_trading"),
+        "handle": str(load_social_config(root_dir).get("handle", "JDB_trading")),
         "posted_at": str(posted_at or dt.datetime.now().isoformat(timespec="seconds"))[:25],
         "ingested_at": dt.datetime.now().isoformat(timespec="seconds"),
         "source": source,
@@ -482,7 +518,7 @@ def sync_remote_jdb_feed(
     *,
     account_usd: float = 20000.0,
     active_signals: Sequence[Mapping[str, Any]] | None = None,
-) -> dict[str, Any]:
+) -> JdbSyncResultDict:
     """Pull remote posts from X API v2 / RSS feed, ingest new items, and return summary."""
     cfg = load_social_config(root_dir)
     store_path = root_dir / "data" / "jdb_posts.json"
@@ -490,7 +526,7 @@ def sync_remote_jdb_feed(
     existing_ids = {p.get("post_id") for p in (store.get("posts") or [])}
 
     fetched = fetch_remote_jdb_posts(cfg)
-    new_records: list[dict[str, Any]] = []
+    new_records: list[JdbFeedPostDict] = []
     if fetched.get("ok"):
         # Ingest oldest-first so change detection sees chronological order
         for raw_post in reversed(fetched.get("posts") or []):
@@ -524,7 +560,7 @@ def sync_remote_jdb_feed(
     }
 
 
-def delete_jdb_post(root_dir: Path, post_id: str) -> dict[str, Any]:
+def delete_jdb_post(root_dir: Path, post_id: str) -> JdbPostsStoreDict:
     store_path = root_dir / "data" / "jdb_posts.json"
     with file_lock(store_path):
         store = load_jdb_posts_store(store_path)
@@ -533,11 +569,11 @@ def delete_jdb_post(root_dir: Path, post_id: str) -> dict[str, Any]:
         return store
 
 
-def build_jdb_feed_payload(root_dir: Path) -> dict[str, Any]:
+def build_jdb_feed_payload(root_dir: Path) -> JdbFeedPayloadDict:
     """Build complete Web UI / CLI payload with aggregate sentiment & tracked flags refreshed."""
     cfg = load_social_config(root_dir)
     store = load_jdb_posts_store(root_dir / "data" / "jdb_posts.json")
-    posts: list[dict[str, Any]] = store.get("posts") or []
+    posts: list[JdbFeedPostDict] = store.get("posts") or []
     tracked = {x["symbol"].upper() for x in load_custom_tickers(root_dir / "data" / "custom_tickers.json")}
 
     # Refresh in_watchlist flag dynamically
@@ -561,16 +597,15 @@ def build_jdb_feed_payload(root_dir: Path) -> dict[str, Any]:
         overall_label = "MIXED / NEUTRAL"
 
     # Latest distinct ticker ledger across JDB posts
-    ticker_latest: dict[str, dict[str, Any]] = {}
+    ticker_latest: dict[str, JdbComparisonDict] = {}
     for p in posts:
         for cmp_row in (p.get("comparisons") or []):
-            sym = cmp_row["symbol"]
-            if sym not in ticker_latest:
-                ticker_latest[sym] = {
-                    **cmp_row,
-                    "posted_at": p.get("posted_at", ""),
-                    "post_id": p.get("post_id", ""),
-                }
+            sym = cmp_row.get("symbol", "")
+            if sym and sym not in ticker_latest:
+                ticker_latest[sym] = cast(
+                    JdbComparisonDict,
+                    {**cmp_row, "posted_at": p.get("posted_at", ""), "post_id": p.get("post_id", "")},
+                )
 
     return {
         "config": public_social_config(cfg),
@@ -587,8 +622,8 @@ def build_jdb_feed_payload(root_dir: Path) -> dict[str, Any]:
     }
 
 
-def render_jdb_feed_markdown(payload: dict[str, Any]) -> str:
-    ov = payload.get("overall_sentiment") or {}
+def render_jdb_feed_markdown(payload: JdbFeedPayloadDict) -> str:
+    ov = payload["overall_sentiment"]
     lines = [
         f"# @{payload['config']['handle']} X/Twitter Monitor & Engine Comparison",
         "",

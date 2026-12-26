@@ -726,7 +726,7 @@ def main(argv: list[str] | None = None) -> int:
         for sym in [s.strip().upper() for s in args.tf_symbols.split(",") if s.strip()]:
             try:
                 tf_map[sym] = load_symbol_and_vol_series(sym, years=bcfg.years_timeflies, cache_dir=args.cache_dir, refresh_cache=args.refresh_cache)
-            except Exception as exc:
+            except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 print(f"Warning: failed to load TF symbol {sym}: {exc}", file=sys.stderr)
 
     positions = load_positions(args.positions)

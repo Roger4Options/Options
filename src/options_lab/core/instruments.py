@@ -5,6 +5,12 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from options_lab.core.pricing import black_scholes_price, round_exchange_strike
+from options_lab.core.types import (
+    CmeFuturesSpecDict,
+    FuturesProposalDict,
+    JdbOriginalProposalDict,
+    OptionSpreadProposalDict,
+)
 
 # CME Micro & Full E-Mini Futures Mapping (100% EU-tradable LONG & SHORT, zero PRIIPs/short-borrow block)
 # D9: Hardcoded initial margins are estimates as of CME_MARGIN_SPEC_AS_OF; always verify live broker margin in IBKR.
@@ -38,7 +44,7 @@ def quote_price_to_usd_multiplier(symbol: str) -> float:
         if s.endswith(suffix):
             return mult
     return 1.0
-CME_FUTURES_SPECS: dict[str, dict[str, Any]] = {
+CME_FUTURES_SPECS: dict[str, CmeFuturesSpecDict] = {
     "SPY": {
         "micro": "MES", "full": "ES", "ratio": 10,
         "price_mult": 10.0, "micro_pt_val": 5.0, "micro_margin": 1500.0,
@@ -76,7 +82,7 @@ def build_futures_proposal(
     account_size: float,
     risk_usd: float,
     acfg: Any,
-) -> dict[str, Any]:
+) -> FuturesProposalDict:
     """
     Build a comprehensive CME Micro / Full E-Mini Futures proposal (MES/ES, MNQ/NQ, M2K/RTY, MYM, MGC)
     adapting automatically to small accounts ($10k-$35k) and larger accounts ($50k-$500k+):
@@ -212,7 +218,7 @@ def build_vertical_spread_proposal(
     risk_usd: float,
     acfg: Any,
     symbol: str = "",
-) -> dict[str, Any]:
+) -> OptionSpreadProposalDict:
     """
     Build an EU-trader-friendly Defined-Risk Vertical Debit Spread (no stock shorting required):
       - SHORT setup -> Bear Put Debit Spread (Buy higher-strike Put / Sell lower-strike Put)
@@ -300,7 +306,7 @@ def build_jdb_original_proposal(
     risk_usd: float,
     acfg: Any,
     symbol: str = "",
-) -> dict[str, Any]:
+) -> JdbOriginalProposalDict:
     """
     Build the authentic original @JDB_trading Cake + Cherry execution proposal:
       - 2/3 Risk -> Linear "Cake" (direct long/short underlying shares, capped at 50% notional,

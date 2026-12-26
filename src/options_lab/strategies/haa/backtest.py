@@ -29,6 +29,7 @@ import math
 from typing import Any, Literal
 
 from options_lab.core.data import Bar
+from options_lab.core.types import HaaAllocationDict, HaaSummaryDict
 
 # Canonical US Signal ETF -> Best TCO (Tracking Difference + Liquidity + TER) EU UCITS Twin (AtlasETF.pl)
 EU_UCITS_MAP: dict[str, tuple[str, str]] = {
@@ -218,7 +219,7 @@ def evaluate_haa_allocation(
     mdata: dict[str, dict[tuple[int, int], float]],
     idx: int,
     cfg: HAAConfig,
-) -> dict[str, Any]:
+) -> HaaAllocationDict:
     """Compute strictly causal target weights, regime, and asset scores at month index `idx`."""
     if cfg.model_type == "baa":
         canary_scores = {
@@ -294,7 +295,7 @@ def evaluate_haa_allocation(
     }
 
 
-def _empty_haa_summary(cfg: HAAConfig) -> dict[str, Any]:
+def _empty_haa_summary(cfg: HAAConfig) -> HaaSummaryDict:
     return {
         "strategy": "HAA",
         "preset": cfg.preset,
@@ -320,7 +321,7 @@ def _empty_haa_summary(cfg: HAAConfig) -> dict[str, Any]:
 def run_haa_backtest(
     bars_map: dict[str, list[Bar]],
     cfg: HAAConfig,
-) -> dict[str, Any]:
+) -> HaaSummaryDict:
     """Run a strictly causal monthly Total-Return backtest of HAA / BAA-G12."""
     if cfg.initial_capital <= 0:
         raise ValueError("initial_capital must be > 0.")

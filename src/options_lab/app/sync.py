@@ -11,6 +11,7 @@ import dataclasses
 import datetime as dt
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -483,7 +484,7 @@ def _sync_mr_sleeve(
             )
             if len(mb) >= 210:
                 mr_bars_map[msym] = mb
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
             logger.warning("Mean-reversion bar load failed for %s: %s", msym, exc)
             continue
     if not mr_bars_map:
@@ -571,7 +572,7 @@ def _load_timeflies_series(
             )
             if len(tb) >= 40:
                 tf_map[sym] = (tb, tiv, tprof)
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
             logger.warning("TimeFlies series load failed for %s: %s", sym, exc)
             continue
     return tf_map
@@ -602,22 +603,37 @@ def _build_mr_only_summaries(account: float, jdb_risk: float) -> tuple[dict[str,
     return macro, cap
 
 
+@dataclasses.dataclass(frozen=True)
+class _SyncModeCtx:
+    prof_name: str
+    prof: Mapping[str, Any]
+    strategy_mode: str
+    account: float
+    tf_cap: float
+    tf_bp: float
+    jdb_risk: float
+    enable_mr: bool
+    wl_path: Path
+    positions_path: Path
+    cache_dir: Path
+    refresh_cache: bool
+    max_cache_age_hours: float | None
+
+
 def _sync_mode_timeflies_only(
     db: SignalDB,
-    prof_name: str,
-    account: float,
-    tf_cap: float,
-    tf_bp: float,
-    jdb_risk: float,
-    enable_mr: bool,
-    cache_dir: Path,
-    refresh_cache: bool,
-    max_cache_age_hours: float | None,
+    ctx: _SyncModeCtx,
     valid_keys: set[str],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, run_timeflies_advisor
 
-    tf_map = _load_timeflies_series(cache_dir, refresh_cache, max_cache_age_hours)
+    prof_name = ctx.prof_name
+    account = ctx.account
+    tf_cap = ctx.tf_cap
+    tf_bp = ctx.tf_bp
+    jdb_risk = ctx.jdb_risk
+    enable_mr = ctx.enable_mr
+    tf_map = _load_timeflies_series(ctx.cache_dir, ctx.refresh_cache, ctx.max_cache_age_hours)
     tf_acfg = TimeFliesAdvisorConfig(
         account_size=tf_cap,
         max_utilization_pct=1.0,
@@ -665,17 +681,18 @@ def _sync_mode_timeflies_only(
 
 def _sync_mode_jdb_or_barbell(
     db: SignalDB,
-    prof_name: str,
-    prof: dict[str, Any],
-    strategy_mode: str,
-    wl_path: Path,
-    positions_path: Path,
+    ctx: _SyncModeCtx,
     positions: list[Any],
-    cache_dir: Path,
-    refresh_cache: bool,
-    max_cache_age_hours: float | None,
     valid_keys: set[str],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    prof_name = ctx.prof_name
+    prof = ctx.prof
+    strategy_mode = ctx.strategy_mode
+    wl_path = ctx.wl_path
+    positions_path = ctx.positions_path
+    cache_dir = ctx.cache_dir
+    refresh_cache = ctx.refresh_cache
+    max_cache_age_hours = ctx.max_cache_age_hours
     account = float(prof["account"])
     tf_cap = float(prof.get("timeflies_capital", 0.0))
     tf_bp = float(prof.get("timeflies_bp", 0.0))
@@ -777,18 +794,27 @@ def sync_armed_setups(
     valid_keys: set[str] = set()
     jdb_section: dict[str, Any] = {}
 
+    sync_ctx = _SyncModeCtx(
+        prof_name=prof_name,
+        prof=prof,
+        strategy_mode=strategy_mode,
+        account=account,
+        tf_cap=tf_cap,
+        tf_bp=tf_bp,
+        jdb_risk=jdb_risk,
+        enable_mr=enable_mr,
+        wl_path=wl_path,
+        positions_path=positions_path,
+        cache_dir=cache_dir,
+        refresh_cache=refresh_cache,
+        max_cache_age_hours=max_cache_age_hours,
+    )
     if strategy_mode == "mean_reversion_only":
         macro_summary, cap_summary = _build_mr_only_summaries(account, jdb_risk)
     elif strategy_mode == "timeflies_only":
-        macro_summary, cap_summary = _sync_mode_timeflies_only(
-            db, prof_name, account, tf_cap, tf_bp, jdb_risk, enable_mr,
-            cache_dir, refresh_cache, max_cache_age_hours, valid_keys,
-        )
+        macro_summary, cap_summary = _sync_mode_timeflies_only(db, sync_ctx, valid_keys)
     else:
-        macro_summary, cap_summary, jdb_section = _sync_mode_jdb_or_barbell(
-            db, prof_name, prof, strategy_mode, wl_path, positions_path, positions,
-            cache_dir, refresh_cache, max_cache_age_hours, valid_keys,
-        )
+        macro_summary, cap_summary, jdb_section = _sync_mode_jdb_or_barbell(db, sync_ctx, positions, valid_keys)
 
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
     with db.transaction():

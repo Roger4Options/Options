@@ -289,7 +289,7 @@ def maybe_run_scheduled_jobs(
                         fres = ctrl.jdb_feed_sync()
                         ctrl.db.set_meta("last_jdb_feed_auto_sync_ts", now.isoformat(timespec="seconds"))
                         actions.append(f"synced_jdb_feed(new={fres.get('new_count', 0)})")
-            except Exception:
+            except (OSError, ValueError, KeyError, RuntimeError):
                 logger.warning("Scheduled @JDB_trading remote feed sync failed", exc_info=True)
 
     return {"date_et": date_et, "actions": actions}

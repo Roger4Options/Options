@@ -24,6 +24,7 @@ from options_lab.core.data import Bar
 from options_lab.core.indicators import compute_realized_vol
 from options_lab.core.metrics import compute_profit_factor
 from options_lab.core.pricing import bs_price_and_greeks, round_to_step
+from options_lab.core.types import JadeLizardClosedTradeDict, JadeLizardSummaryDict
 from options_lab.strategies.timeflies.backtest import (
     OptionContractLeg,
     TimeFliesConfig,
@@ -293,7 +294,7 @@ def build_jade_lizard_structure(
     }
 
 
-def _empty_jl_summary(bars: list[Bar], cfg: JadeLizardConfig) -> dict[str, Any]:
+def _empty_jl_summary(bars: list[Bar], cfg: JadeLizardConfig) -> JadeLizardSummaryDict:
     return {
         "strategy": "JADE_LIZARD",
         "symbol": cfg.symbol,
@@ -325,7 +326,7 @@ def _manage_open_jl_trades(
     bar: Bar,
     iv: float,
     surf_cfg: TimeFliesConfig,
-    closed_trades: list[dict[str, Any]],
+    closed_trades: list[JadeLizardClosedTradeDict],
 ) -> tuple[list[dict[str, Any]], float, float, float]:
     still_open: list[dict[str, Any]] = []
     real_d = cost_d = unrl_day = 0.0
@@ -367,12 +368,12 @@ def _manage_open_jl_trades(
 def _summarize_jl_backtest(
     bars: list[Bar],
     cfg: JadeLizardConfig,
-    closed_trades: list[dict[str, Any]],
+    closed_trades: list[JadeLizardClosedTradeDict],
     equity: float,
     max_dd_pct: float,
     total_costs: float,
     skipped: dict[str, int],
-) -> dict[str, Any]:
+) -> JadeLizardSummaryDict:
     n = len(closed_trades)
     pnls = [float(t["pnl_usd"]) for t in closed_trades]
     wins = [p for p in pnls if p > 0]
@@ -422,7 +423,7 @@ def run_jade_lizard_backtest(
     vol_map: dict[dt.date, float],
     profile: dict[str, Any],
     cfg: JadeLizardConfig,
-) -> dict[str, Any]:
+) -> JadeLizardSummaryDict:
     """Run a strictly causal daily mark-to-market backtest of the Defined-Risk Jade Lizard."""
     if cfg.initial_capital <= 0:
         raise ValueError("initial_capital must be > 0.")
@@ -446,7 +447,7 @@ def run_jade_lizard_backtest(
     equity = peak = cfg.initial_capital
     max_dd_pct = total_costs = 0.0
     open_trades: list[dict[str, Any]] = []
-    closed_trades: list[dict[str, Any]] = []
+    closed_trades: list[JadeLizardClosedTradeDict] = []
     skipped = {"iv_cap": 0, "neg_vrp": 0, "below_ma200": 0, "upside_rule": 0, "bpr_too_large": 0}
 
     for i in range(25, len(bars)):

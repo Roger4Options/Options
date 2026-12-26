@@ -17,11 +17,18 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from options_lab.app.db import SignalDB
 from options_lab.core.http import _read_capped, _SafeHTTPSRedirectHandler, safe_http_get_json
+from options_lab.core.types import (
+    EarningsStatusDict,
+    EventRiskDict,
+    MacroCalendarStatusDict,
+    UpcomingMacroEventDict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +88,7 @@ def load_macro_events(path: Path | None = None) -> list[dict[str, str]]:
 def get_macro_calendar_status(
     as_of: dt.date | None = None,
     macro_path: Path | None = None,
-) -> dict[str, Any]:
+) -> MacroCalendarStatusDict:
     """Check whether `config/macro_events.json` is expired or nearing expiry (S5)."""
     ref = as_of or dt.date.today()
     if macro_path is None or not macro_path.exists():
@@ -116,9 +123,9 @@ def get_upcoming_macro_events(
     as_of: dt.date | None = None,
     window_days: int = 8,
     macro_path: Path | None = None,
-) -> list[dict[str, Any]]:
+) -> list[UpcomingMacroEventDict]:
     ref = as_of or dt.date.today()
-    out: list[dict[str, Any]] = []
+    out: list[UpcomingMacroEventDict] = []
     for ev in load_macro_events(macro_path):
         try:
             ev_date = dt.date.fromisoformat(ev["date"])
@@ -147,7 +154,7 @@ def get_upcoming_macro_events(
     return sorted(out, key=lambda x: x["days_away"])
 
 
-def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> dict[str, Any]:
+def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> EarningsStatusDict:
     """
     3-state earnings lookup (M8 fix — uses Yahoo cookie+crumb handshake AND never confuses error with 'clear'):
       - `not_applicable`: index/ETF with no earnings
@@ -204,7 +211,7 @@ def get_cached_earnings_status(
     allow_network: bool = True,
     ttl_hours: float = 24.0,
     error_ttl_hours: float = 0.5,
-) -> dict[str, Any]:
+) -> EarningsStatusDict:
     """Return 3-state earnings status cached in SQLite (errors cached only 30m, never 24h!)."""
     sym = symbol.upper()
     if sym in NON_EARNINGS_SYMBOLS or sym.startswith("^"):
@@ -247,10 +254,10 @@ def evaluate_signal_event_risk(
     sleeve: str,
     as_of: dt.date | None = None,
     earnings_date: str | None = None,
-    upcoming_macro: list[dict[str, Any]] | None = None,
+    upcoming_macro: Sequence[UpcomingMacroEventDict] | None = None,
     earnings_blackout_days: int = 14,
     earnings_status: str | None = None,
-) -> dict[str, Any]:
+) -> EventRiskDict:
     """Evaluate event blackout risk for a JDB or TimeFlies signal (explicitly flags 'unknown' earnings!)."""
     ref = as_of or dt.date.today()
     macro_list = upcoming_macro or []

@@ -44,7 +44,7 @@ class SignalDB:
             yield conn
             if started:
                 conn.execute("COMMIT;")
-        except Exception:
+        except BaseException:
             if started:
                 try:
                     conn.execute("ROLLBACK;")
@@ -71,7 +71,7 @@ class SignalDB:
             try:
                 yield conn
                 conn.execute("COMMIT;")
-            except Exception:
+            except BaseException:
                 try:
                     conn.execute("ROLLBACK;")
                 except sqlite3.Error:
