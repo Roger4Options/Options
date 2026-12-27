@@ -457,7 +457,10 @@ def _eval_vix_curl_card(
         else:
             badge, tone, status = "DORMANT", "muted", "STAND_DOWN_CALM"
             headline = f"Calm regime: VIX {vix_now:.1f} (5d Peak {snap['vix_5d_peak']:.1f} < 25)"
-        subline = "Only activates on VIX >= 25 panic spike handover (B1 XSP Put Spread / B2 1x MES)"
+        if snap.get("is_prolonged_bear"):
+            subline = f"Prolonged Bear ({snap.get('days_since_126d_high', 0)}d off 126d high) — B1 cut to 0.5x BPR, B2 MES skipped"
+        else:
+            subline = "Acute panic handover on VIX >= 25 (B1 XSP Put Spread / B2 1x MES)"
         return (
             {
                 "id": "vix_curl",

@@ -72,6 +72,7 @@ class AdvisorConfig:
     max_per_category: int = 2
     short_regime_ticker: str = "QQQ"
     short_regime_ma: Literal["EMA20", "SMA20", "EMA50", "SMA50"] = "EMA20"
+    short_regime_hysteresis_pct: float = 0.015  # +/-1.5% deadband around Weekly EMA20 (-38% whipsaw flips)
     recent_bars_weekly: int = 4
     recent_bars_monthly: int = 2
     max_entry_drift_pct: float = 0.08     # Warn/demote if price already moved >8% past trigger toward target
@@ -150,6 +151,24 @@ def _compute_sizing(
     }
 
 
+def _compute_hysteresis_below_ma(
+    closes: list[float],
+    ma_vals: list[float | None],
+    band_pct: float = 0.015,
+) -> bool:
+    """Causally walk weekly closes with a +/-`band_pct` hysteresis deadband to prevent MA whipsaw flips."""
+    band = max(0.0, float(band_pct))
+    defensive = False
+    for c, ma in zip(closes, ma_vals, strict=False):
+        if ma is None or ma <= 0:
+            continue
+        if not defensive and c < ma * (1.0 - band):
+            defensive = True
+        elif defensive and c > ma * (1.0 + band):
+            defensive = False
+    return defensive
+
+
 def analyze_macro_regime(
     bars_weekly: dict[str, list[Bar]],
     cat_map: dict[str, str],
@@ -162,6 +181,7 @@ def analyze_macro_regime(
     semi_below_ema20 = 0
     semi_total = 0
     latest_date: dt.date | None = None
+    shorts_allowed = False
 
     for sym, bars in bars_weekly.items():
         if len(bars) < 205:
@@ -182,6 +202,9 @@ def analyze_macro_regime(
             semi_total += 1
             if close < ema20:
                 semi_below_ema20 += 1
+        if sym == acfg.short_regime_ticker:
+            ma_series = eng.mas["EMA50"] if "50" in acfg.short_regime_ma else eng.mas["EMA20"]
+            shorts_allowed = _compute_hysteresis_below_ma(eng.closes, ma_series, acfg.short_regime_hysteresis_pct)
         if sym in ("SPY", "QQQ", "SOXX", "IWM", "TLT", "GLD", acfg.short_regime_ticker):
             ref_summary[sym] = {
                 "date": bars[t].date.isoformat(),
@@ -195,9 +218,8 @@ def analyze_macro_regime(
             }
 
     total_warm = sum(1 for b in bars_weekly.values() if len(b) >= 205)
-    reg_info = ref_summary.get(acfg.short_regime_ticker, {})
-    ma_key = "below_ema50" if "50" in acfg.short_regime_ma else "below_ema20"
-    shorts_allowed = bool(reg_info.get(ma_key, False))
+    band_pct_disp = round(acfg.short_regime_hysteresis_pct * 100.0, 2)
+    band_suffix = f" (±{band_pct_disp:g}% hysteresis)" if band_pct_disp > 0 else ""
 
     return {
         "as_of": latest_date.isoformat() if latest_date else None,
@@ -205,7 +227,8 @@ def analyze_macro_regime(
         "pct_above_weekly_ema20": round(above_ema20 / total_warm * 100.0, 1) if total_warm else 0.0,
         "pct_above_weekly_ma200": round(above_ma200 / total_warm * 100.0, 1) if total_warm else 0.0,
         "semis_below_weekly_ema20": f"{semi_below_ema20}/{semi_total}",
-        "short_regime_rule": f"{acfg.short_regime_ticker} < Weekly {acfg.short_regime_ma}",
+        "short_regime_rule": f"{acfg.short_regime_ticker} < Weekly {acfg.short_regime_ma}{band_suffix}",
+        "short_regime_hysteresis_pct": band_pct_disp,
         "shorts_allowed": shorts_allowed,
         "regime_verdict": (
             "DEFENSIVE / SHORTS ACTIVE (Leader/Index below weekly regime MA — C2/C3-C4 shorts & selective C1/C3 longs active)"

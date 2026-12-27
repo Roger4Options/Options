@@ -40,7 +40,25 @@ class VixCurlConfig:
     b2_stop_atr_mult: float = 2.5           # Hard stop = entry - 2.5 * ATR(14)
     b2_vix_crush_exit_pct: float = 0.20     # Exit MES when VIX falls >= 20% from entry
     b2_max_hold_days: int = 15
+    prolonged_bear_high_window: int = 126   # 6-month trailing high lookback (trading sessions)
+    prolonged_bear_days_threshold: int = 63 # >= 63 sessions off 126d high => prolonged grinding bear
+    b1_prolonged_bear_bpr_mult: float = 0.50  # Cut B1 XSP spread BPR in half during prolonged bear
+    b2_skip_prolonged_bear: bool = True     # Skip B2 MES dip bounce during prolonged bear
     risk_free_rate: float = 0.04
+
+
+def compute_days_since_rolling_high(bars: list[Bar], window: int = 126) -> list[int]:
+    """Strictly causal count of trading sessions since close equaled/exceeded trailing `window`-session high."""
+    out: list[int] = []
+    last_hi_idx = 0
+    w = max(1, int(window))
+    for i, b in enumerate(bars):
+        lo = max(0, i - w + 1)
+        mx = max(bars[j].close for j in range(lo, i + 1))
+        if b.close >= mx - 1e-12:
+            last_hi_idx = i
+        out.append(i - last_hi_idx)
+    return out
 
 
 def _align_spy_and_vix(spy_bars: list[Bar], vix_bars: list[Bar]) -> tuple[list[Bar], list[float]]:
@@ -108,6 +126,7 @@ def run_vix_curl_b1_backtest(
 
     exit_trading_days = max(1, round(cfg.b1_exit_dte * 252.0 / 365.0))
     entry_trading_days = max(exit_trading_days + 1, round(cfg.b1_dte * 252.0 / 365.0))
+    days_off_hi = compute_days_since_rolling_high(bars, cfg.prolonged_bear_high_window)
 
     for i in range(cfg.peak_lookback_days, len(bars)):
         b = bars[i]
@@ -156,8 +175,10 @@ def run_vix_curl_b1_backtest(
                 credit = max(0.0, sp_px - lp_px - 0.10)  # net of $0.10 entry spread slippage
                 if credit >= 0.80:
                     bpr_1 = max(100.0, (cfg.b1_spread_width - credit) * 100.0)
-                    qty = max(1, int((eq * cfg.b1_max_bpr_pct) // bpr_1))
-                    if bpr_1 * qty <= eq * (cfg.b1_max_bpr_pct * 1.15):
+                    is_prolonged = cfg.prolonged_bear_days_threshold > 0 and days_off_hi[i] >= cfg.prolonged_bear_days_threshold
+                    eff_bpr_pct = cfg.b1_max_bpr_pct * (cfg.b1_prolonged_bear_bpr_mult if is_prolonged else 1.0)
+                    qty = max(1, int((eq * eff_bpr_pct) // bpr_1))
+                    if bpr_1 * qty <= eq * (eff_bpr_pct * 1.15):
                         pos = {
                             "idx": i,
                             "exp_idx": i + entry_trading_days,
@@ -232,6 +253,7 @@ def run_vix_curl_b2_backtest(
     pt_val = float(spec["micro_pt_val"]) * float(spec["price_mult"])
     rt_cost_1 = 2.50 + 0.02 * pt_val
     atr14 = compute_atr(bars, 14)
+    days_off_hi = compute_days_since_rolling_high(bars, cfg.prolonged_bear_high_window)
 
     eq = cfg.account_size
     pk = eq
@@ -269,8 +291,13 @@ def run_vix_curl_b2_backtest(
                 mdd = max(mdd, (pk - mtm_eq) / pk * 100.0)
 
         if pos is None:
+            is_prolonged = (
+                cfg.b2_skip_prolonged_bear
+                and cfg.prolonged_bear_days_threshold > 0
+                and days_off_hi[i] >= cfg.prolonged_bear_days_threshold
+            )
             vix_peak = max(vixes[i - cfg.peak_lookback_days : i])
-            if vix_peak >= thr and vix <= vix_peak * (1.0 - cfg.b2_curl_drop_pct):
+            if not is_prolonged and vix_peak >= thr and vix <= vix_peak * (1.0 - cfg.b2_curl_drop_pct):
                 stop_px = b.close - cfg.b2_stop_atr_mult * atr
                 pos = {"idx": i, "entry": b.close, "stop": stop_px, "entry_vix": vix, "qty": 1}
 

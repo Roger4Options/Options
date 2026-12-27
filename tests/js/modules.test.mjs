@@ -235,6 +235,46 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
     assert.ok(gridUnderHtml.includes("is-dim"));
     assert.ok(gridUnderHtml.includes('class="sc-subline" title="'));
     assert.equal(typeof createVizModalModule, "function");
+
+    // Verify VIX Curl drawer shows Prolonged Bear badge and action_note
+    renderStrategyBoardView({
+      board: {
+        ...board,
+        cards: [
+          ...board.cards,
+          {
+            id: "vix_curl",
+            name: "VIX Panic Curl",
+            cadence: "Event · Crisis Handover",
+            status: "ENTER_VIX_CURL",
+            tone: "red",
+            badge: "CURL TRIGGERED",
+            headline: "VIX 28.0 -> B1 LIVE",
+            subline: "Prolonged Bear",
+            action_needed: true,
+            detail_kind: "vix_curl",
+            details: {
+              as_of: "2026-12-27",
+              spy_close: 510,
+              vix_close: 28,
+              vix_5d_peak: 31,
+              vix_curl_drop_pct: 9.7,
+              vix_threshold: 25,
+              days_since_126d_high: 72,
+              prolonged_bear_threshold: 63,
+              is_prolonged_bear: true,
+              b1: { status: "ENTER_B1_XSP", action_note: "[PROLONGED BEAR] SELL 1x XSP" },
+              b2: { status: "STAND_DOWN_PROLONGED_BEAR", action_note: "Prolonged Bear Guard — skip MES" },
+            },
+          },
+        ],
+      },
+      selectedDetailId: "vix_curl",
+      activeSleeveFilter: null,
+    });
+    const vcDetailHtml = elements.get("strategyDetailHost").innerHTML;
+    assert.ok(vcDetailHtml.includes("PROLONGED BEAR (72d off hi)"));
+    assert.ok(vcDetailHtml.includes("Prolonged Bear Guard"));
   } finally {
     globalThis.document = origDoc;
   }

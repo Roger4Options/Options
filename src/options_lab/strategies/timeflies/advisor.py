@@ -44,6 +44,7 @@ from options_lab.strategies.timeflies.backtest import (
     TimeFliesBacktester,
     TimeFliesConfig,
     _value_legs,
+    compute_iv_cooldown_state,
     generate_synthetic_rut_daily_bars,
     load_symbol_and_vol_series,
     surface_iv,
@@ -72,6 +73,7 @@ class TimeFliesAdvisorConfig:
     exit_dte: int = 2                           # Hard gamma exit (Wednesday close before Friday expiry)
     years_backtest: int = 12                    # 12y validated context
     require_positive_vrp: bool = True           # Hard guard: VRP (IV - 20d RVol) < 0 -> STAND_DOWN_NEG_VRP (do not enter)
+    iv_cooldown_hysteresis_pts: float = 2.0     # Stand down > max_iv until IV cools <= max_iv - 2 pts
 
 
 def compute_position_bpr_per_lot(
@@ -408,11 +410,19 @@ def evaluate_candidate(
         score -= 30
         reasons.append(f"HIGH FEE DRAG ({drag_bpr:.1f}% of BPR — avoid)")
 
-    # 3. Volatility Regime & VRP (IV - Realized Vol)
-    iv_ok = iv_pct <= max_iv
-    if not iv_ok:
+    # 3. Volatility Regime & VRP (IV - Realized Vol) with 2-pt Cooldown Hysteresis
+    iv_hyst_pts = float(getattr(acfg, "iv_cooldown_hysteresis_pts", 2.0))
+    iv_cooldown_active = compute_iv_cooldown_state(bars, iv_map, max_iv, iv_hyst_pts)
+    resume_floor = max(0.0, max_iv - max(0.0, iv_hyst_pts))
+    iv_ok = (iv_pct <= max_iv) and (not iv_cooldown_active)
+    if iv_pct > max_iv:
         score -= 25
         reasons.append(f"IV {iv_pct:.1f}% > Max-IV cap {max_iv:.0f}%")
+    elif iv_cooldown_active:
+        score -= 20
+        reasons.append(
+            f"IV Cooldown Hysteresis: {iv_pct:.1f}% still > {resume_floor:.0f}% resume floor after >{max_iv:.0f}% spike"
+        )
     elif 15.0 <= iv_pct <= max_iv:
         score += 10
         reasons.append(f"Healthy IV {iv_pct:.1f}% (<= {max_iv:.0f}%)")
@@ -471,6 +481,8 @@ def evaluate_candidate(
         "spot": round(spot, 2),
         "atm_iv_pct": round(iv_pct, 2),
         "max_iv_cap_pct": max_iv,
+        "iv_cooldown_active": iv_cooldown_active,
+        "iv_resume_floor_pct": round(resume_floor, 1),
         "realized_vol_20d_pct": round(rvol_pct, 2),
         "vrp_pts": round(vrp_pts, 2),
         "ret_5d_pct": round(ret_5d_pct, 2),

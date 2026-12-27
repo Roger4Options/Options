@@ -8,6 +8,7 @@
    - **`STAND_DOWN_CALM`**: `^VIX` 5-day peak is `< 25`. Markets are calm — let TimeFlies run and keep VIX Curl flat.
    - **`ARMED_WAIT_CURL`**: `^VIX` has spiked `>= 25`, meaning TimeFlies is standing down and panic is active. **Do not enter yet** — wait for `^VIX` to close down at least `-5%` (`B1`) or `-6%` (`B2`) off its 5-day peak.
    - **`ENTER_B1_XSP` / `ENTER_B2_MES`**: Panic exhaustion confirmed! Review the exact ticket in **Section 2 (Live Variant Tickets)**.
+   - **Prolonged-Bear Guard (`>= 63` sessions off `SPY` 126-day high):** Distinguishes acute bull-market panics from grinding multi-month bear markets (like `2022`). When `SPY` has gone `>= 63` trading days without hitting a 126-day high, **`B1` automatically scales down to `0.5×` BPR** and **`B2` stands down (`STAND_DOWN_PROLONGED_BEAR`)** — improving 15-year Profit Factor (`B1`: `1.49 → 1.68`, `B2`: `1.43 → 1.64`) and lowering drawdown.
 
 ## 2. Reading Section 2 (Live Variant Tickets)
 - **`B1` (`XSP` 10-pt Bull Put Spread — Primary):**

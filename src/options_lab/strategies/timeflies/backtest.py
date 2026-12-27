@@ -141,6 +141,7 @@ class TimeFliesConfig:
     # Volatility Regime Filter
     min_vix: float = 0.0                         # 0 = disabled
     max_vix: float = 0.0                         # 0 = disabled (e.g. 25 or 30 to skip panic regimes)
+    vix_hysteresis_pts: float = 2.0              # After IV > max_vix, stay stood down until IV <= max_vix - 2 pts
     require_positive_vrp: bool = False           # Hard guard: skip entry whenever VRP (IV - 20d RVol) < 0
 
     # Pricing, Skew & Combo Transaction Friction
@@ -149,6 +150,26 @@ class TimeFliesConfig:
     skew_call: float = 1.0                       # Call skew slope per unit OTM moneyness
     combo_slip_per_side_usd: float = 20.0        # Combo limit order slippage per lot per side ($20 = $0.20 RUT combo)
     commission_per_contract: float = 1.15        # $1.15 per contract side (index exchange fee + broker)
+
+
+def compute_iv_cooldown_state(
+    bars: list[Bar],
+    iv_by_date: dict[dt.date, float],
+    max_iv_pct: float,
+    hysteresis_pts: float = 2.0,
+) -> bool:
+    """Return True if IV breached `max_iv_pct` and has not yet cooled to `<= max_iv_pct - hysteresis_pts`."""
+    if max_iv_pct <= 0.0:
+        return False
+    resume_floor = max(0.0, max_iv_pct - max(0.0, hysteresis_pts))
+    stood_down = False
+    for b in bars:
+        iv_pct = iv_by_date.get(b.date, 0.0) * 100.0
+        if not stood_down and iv_pct > max_iv_pct:
+            stood_down = True
+        elif stood_down and iv_pct <= resume_floor:
+            stood_down = False
+    return stood_down
 
 
 @dataclasses.dataclass
@@ -453,10 +474,18 @@ class TimeFliesBacktester:
         skipped_by_vix = 0
         skipped_by_neg_vrp = 0
         trade_seq = 0
+        iv_cooldown = False
+        resume_floor = max(0.0, self.cfg.max_vix - max(0.0, self.cfg.vix_hysteresis_pts)) if self.cfg.max_vix > 0 else 0.0
         rvols = compute_realized_vol([b.close for b in self.bars], bars_per_year=252.0, window=20)
 
         for i, bar in enumerate(self.bars):
             cur_iv = self.iv_by_date[bar.date]
+            cur_iv_pct = cur_iv * 100.0
+            if self.cfg.max_vix > 0:
+                if not iv_cooldown and cur_iv_pct > self.cfg.max_vix:
+                    iv_cooldown = True
+                elif iv_cooldown and cur_iv_pct <= resume_floor:
+                    iv_cooldown = False
 
             # 1. Manage existing open TimeFlies position
             if active is not None:
@@ -527,7 +556,9 @@ class TimeFliesBacktester:
             if active is None and i < len(self.bars) - 3 and bar.date.weekday() == self.cfg.entry_weekday:
                 vix_pct = cur_iv * 100.0
                 rvol_pct = rvols[i] * 100.0
-                if (self.cfg.max_vix > 0 and vix_pct > self.cfg.max_vix) or (self.cfg.min_vix > 0 and vix_pct < self.cfg.min_vix):
+                if (self.cfg.max_vix > 0 and (vix_pct > self.cfg.max_vix or iv_cooldown)) or (
+                    self.cfg.min_vix > 0 and vix_pct < self.cfg.min_vix
+                ):
                     skipped_by_vix += 1
                 elif self.cfg.require_positive_vrp and (vix_pct - rvol_pct) < 0.0:
                     skipped_by_neg_vrp += 1

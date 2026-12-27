@@ -416,12 +416,16 @@ function renderVixCurlDetailHtml(card) {
   }
   const b1 = d.b1 || {};
   const b2 = d.b2 || {};
+  const bearBadge = d.is_prolonged_bear
+    ? `<span class="badge b-approach" title="SPY >= ${esc(d.prolonged_bear_threshold ?? 63)} sessions off 126d high: B1 reduced to 0.5x BPR, B2 MES skipped">PROLONGED BEAR (${esc(d.days_since_126d_high ?? 0)}d off hi)</span>`
+    : `<span class="badge b-neutral" title="SPY ${esc(d.days_since_126d_high ?? 0)} sessions off 126d high (< ${esc(d.prolonged_bear_threshold ?? 63)}d): full acute-panic sizing">ACUTE PANIC OK (${esc(d.days_since_126d_high ?? 0)}d off hi)</span>`;
   return `
     <div class="sb-detail-head">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <h3>VIX Panic Curl ${tip("vix_curl")} &middot; High-Vol Crisis Handover</h3>
           <span class="badge ${toneBadgeClass(card.tone)}">${esc(card.badge)}</span>
+          ${bearBadge}
         </div>
         <div class="muted" style="margin-top:3px;">
           As of ${esc(d.as_of)} &middot; SPY <b>${esc(d.spy_close)}</b> &middot;
@@ -443,14 +447,14 @@ function renderVixCurlDetailHtml(card) {
           <strong>Option B1 &middot; XSP 30-DTE Put Spread</strong>
           <span class="badge ${String(b1.status || "").startsWith("ENTER") ? "b-entry" : "b-neutral"}">${esc(b1.status)}</span>
         </div>
-        <div class="muted" style="margin-top:6px;font-size:12px;">${esc(b1.note || "")}</div>
+        <div class="muted" style="margin-top:6px;font-size:12px;">${esc(b1.action_note || b1.note || "")}</div>
       </div>
       <div class="sb-cmp-box">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <strong>Option B2 &middot; 1x MES Relief Bounce</strong>
           <span class="badge ${String(b2.status || "").startsWith("ENTER") ? "b-entry" : "b-neutral"}">${esc(b2.status)}</span>
         </div>
-        <div class="muted" style="margin-top:6px;font-size:12px;">${esc(b2.note || "")}</div>
+        <div class="muted" style="margin-top:6px;font-size:12px;">${esc(b2.action_note || b2.note || "")}</div>
       </div>
     </div>`;
 }

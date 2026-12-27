@@ -25,6 +25,7 @@ from options_lab.strategies.vix_curl.backtest import (
     VixCurlConfig,
     _align_spy_and_vix,
     _solve_put_strike_by_delta,
+    compute_days_since_rolling_high,
     run_vix_curl_b1_backtest,
     run_vix_curl_b2_backtest,
 )
@@ -46,6 +47,10 @@ def evaluate_vix_curl_snapshot(
     vix_now = vixes[-1]
     vix_5d_peak = max(vixes[-cfg.peak_lookback_days - 1 : -1])
     curl_drop_pct = ((vix_5d_peak - vix_now) / vix_5d_peak) if vix_5d_peak > 0 else 0.0
+    days_off_hi = compute_days_since_rolling_high(bars, cfg.prolonged_bear_high_window)[-1]
+    is_prolonged_bear = bool(
+        cfg.prolonged_bear_days_threshold > 0 and days_off_hi >= cfg.prolonged_bear_days_threshold
+    )
 
     atr14 = compute_atr(bars, 14)[-1] or (last_bar.close * 0.015)
     iv = max(0.08, vix_now / 100.0)
@@ -53,14 +58,15 @@ def evaluate_vix_curl_snapshot(
     actual_dte = max(1, (exp_date - last_bar.date).days)
     t_yr = actual_dte / 365.0
 
-    # B1 (XSP 10-pt 30-DTE 25-delta Bull Put Spread)
+    # B1 (XSP 10-pt 30-DTE 25-delta Bull Put Spread — 0.5x BPR in Prolonged Bear)
     k_short = _solve_put_strike_by_delta(last_bar.close, t_yr, cfg.risk_free_rate, iv, 0.25, step=1.0)
     k_long = k_short - cfg.b1_spread_width
     sp_px = bs_price(last_bar.close, k_short, t_yr, cfg.risk_free_rate, iv + 0.02, "put")
     lp_px = bs_price(last_bar.close, k_long, t_yr, cfg.risk_free_rate, iv + 0.03, "put")
     est_credit = round(max(0.0, sp_px - lp_px), 2)
     bpr_1 = round(max(100.0, (cfg.b1_spread_width - est_credit) * 100.0), 0)
-    b1_qty = max(1, int((cfg.account_size * cfg.b1_max_bpr_pct) // bpr_1))
+    b1_bpr_mult = cfg.b1_prolonged_bear_bpr_mult if is_prolonged_bear else 1.0
+    b1_qty = max(1, int((cfg.account_size * cfg.b1_max_bpr_pct * b1_bpr_mult) // bpr_1))
 
     # B2 (1x MES Relief Bounce)
     spec = CME_FUTURES_SPECS["SPY"]
@@ -72,22 +78,33 @@ def evaluate_vix_curl_snapshot(
     vix_exit_target = round(vix_now * (1.0 - cfg.b2_vix_crush_exit_pct), 2)
 
     # Determine status
+    bear_prefix = (
+        f"[PROLONGED BEAR ({days_off_hi}d >= {cfg.prolonged_bear_days_threshold}d off 126d high) -> 0.5x BPR] "
+        if is_prolonged_bear
+        else ""
+    )
     if vix_5d_peak >= cfg.vix_spike_threshold and curl_drop_pct >= cfg.b1_curl_drop_pct:
         b1_status = "ENTER_B1_XSP"
         b1_note = (
-            f"SELL {b1_qty}x XSP {exp_date.isoformat()} ({actual_dte} DTE) "
+            f"{bear_prefix}SELL {b1_qty}x XSP {exp_date.isoformat()} ({actual_dte} DTE) "
             f"-{k_short:.0f}P / +{k_long:.0f}P | Est Credit ~${est_credit:.2f} | "
             f"BPR ~${bpr_1 * b1_qty:,.0f} | TP 50% (~${est_credit * 0.5:.2f}) | SL 2x | Exit 10 DTE"
         )
     elif vix_5d_peak >= cfg.vix_spike_threshold or vix_now >= cfg.vix_spike_threshold:
         b1_status = "ARMED_WAIT_CURL"
         req_vix = round(max(vix_5d_peak, vix_now) * (1.0 - cfg.b1_curl_drop_pct), 2)
-        b1_note = f"Panic regime ACTIVE (5d Peak {vix_5d_peak:.2f} >= {cfg.vix_spike_threshold:.0f}) — wait for VIX close <= {req_vix:.2f} (-5% curl)"
+        b1_note = f"{bear_prefix}Panic regime ACTIVE (5d Peak {vix_5d_peak:.2f} >= {cfg.vix_spike_threshold:.0f}) — wait for VIX close <= {req_vix:.2f} (-5% curl)"
     else:
         b1_status = "STAND_DOWN_CALM"
         b1_note = f"Calm regime (5d VIX Peak {vix_5d_peak:.2f} < {cfg.vix_spike_threshold:.0f}) — TimeFlies handles calm markets; VIX Curl stays flat"
 
-    if vix_5d_peak >= cfg.vix_spike_threshold and curl_drop_pct >= cfg.b2_curl_drop_pct:
+    if is_prolonged_bear and cfg.b2_skip_prolonged_bear and (vix_5d_peak >= cfg.vix_spike_threshold or vix_now >= cfg.vix_spike_threshold):
+        b2_status = "STAND_DOWN_PROLONGED_BEAR"
+        b2_note = (
+            f"Prolonged Bear Guard ({days_off_hi}d >= {cfg.prolonged_bear_days_threshold}d off 126d high) — "
+            "skipping 1x MES relief bounce to avoid multi-month bear whipsaw (B1 reduced to 0.5x)"
+        )
+    elif vix_5d_peak >= cfg.vix_spike_threshold and curl_drop_pct >= cfg.b2_curl_drop_pct:
         b2_status = "ENTER_B2_MES"
         b2_note = (
             f"BUY 1x MES @ ~{mes_entry:,.1f} | Hard SL ~{mes_stop:,.1f} (Risk ~${mes_risk:,.0f}) | "
@@ -108,6 +125,10 @@ def evaluate_vix_curl_snapshot(
         "vix_5d_peak": round(vix_5d_peak, 2),
         "vix_curl_drop_pct": round(curl_drop_pct * 100.0, 2),
         "vix_threshold": cfg.vix_spike_threshold,
+        "days_since_126d_high": days_off_hi,
+        "prolonged_bear_threshold": cfg.prolonged_bear_days_threshold,
+        "is_prolonged_bear": is_prolonged_bear,
+        "market_stress_regime": "PROLONGED_BEAR" if is_prolonged_bear else "ACUTE_OR_NORMAL",
         "timeflies_handover_active": bool(vix_now >= 25.0 or vix_5d_peak >= 25.0),
         "b1": {
             "status": b1_status,
@@ -176,6 +197,7 @@ def render_vix_curl_markdown(report: dict[str, Any]) -> str:
         f"| **`^VIX` 5-Day Peak** | **`{s['vix_5d_peak']:.2f}`** | Must reach `>= {s['vix_threshold']:.0f}` within prior 5 sessions |",
         f"| **Curl Off 5d Peak** | **`{s['vix_curl_drop_pct']:+.2f}%`** | Need `>= +5.0%` drop (B1) / `>= +6.0%` drop (B2) |",
         f"| **TimeFlies Handover** | **`{'ACTIVE (High-IV)' if s['timeflies_handover_active'] else 'CALM (TimeFlies On)'}`** | VIX Curl only fires during post-spike exhaustion |",
+        f"| **Bear-Duration Guard** | **`{'PROLONGED BEAR' if s.get('is_prolonged_bear') else 'ACUTE / NORMAL'}`** (`{s.get('days_since_126d_high', 0)}d` off 126d high) | `>= {s.get('prolonged_bear_threshold', 63)}d` cuts B1 to `0.5x` BPR & skips B2 MES |",
         "",
         "---",
         "",
