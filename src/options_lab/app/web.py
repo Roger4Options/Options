@@ -83,7 +83,12 @@ from options_lab.core.types import (
     StrategyBoardDict,
     YahooSearchResultDict,
 )
-from options_lab.portfolio.positions import add_position, close_position, load_positions
+from options_lab.portfolio.positions import (
+    add_position,
+    close_position,
+    delete_position,
+    load_positions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -531,6 +536,20 @@ class SignalAppController:
                 f"Closed on {closed.exit_date} with realized net PnL ${pnl_val:+,.2f}.",
             )
             return {"position_id": pos_id, "realized_pnl_usd": closed.realized_pnl_usd}
+
+    def delete_open_position(self, pos_id: str) -> dict[str, str]:
+        """Void a mistyped open position so it does not pollute closed journal or tax CSV."""
+        with self._op_lock:
+            removed = delete_position(self.positions_path, pos_id)
+            self.db.add_alert(
+                "INFO",
+                pos_id,
+                removed.symbol,
+                "VOIDED",
+                f"VOIDED: {removed.symbol} ({pos_id}) removed",
+                "Open position was voided/deleted without recording realized PnL.",
+            )
+            return {"position_id": pos_id, "symbol": removed.symbol, "status": "deleted"}
 
     def log_manual_position(self, body: Mapping[str, Any]) -> MarkFilledResultDict:
         """Log a filled position directly from Jade Lizard, VIX Curl, or HAA drawers into Portfolio."""

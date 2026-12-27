@@ -262,6 +262,22 @@ def close_position(
         raise KeyError(f"Position id not found: {position_id}")
 
 
+def delete_position(path: Path, position_id: str) -> Position:
+    """Remove a mistyped open position without polluting closed-trade journal or tax CSV."""
+    with _positions_file_lock(path):
+        positions = load_positions(path)
+        for idx, p in enumerate(positions):
+            if p.id == position_id:
+                if p.status == "closed":
+                    raise ValueError(
+                        f"Position '{position_id}' is already closed and cannot be voided from journal history."
+                    )
+                removed = positions.pop(idx)
+                save_positions(path, positions)
+                return removed
+        raise KeyError(f"Position id not found: {position_id}")
+
+
 def summarize_open_positions(
     positions: list[Position],
     tf_sleeve_usd: float,

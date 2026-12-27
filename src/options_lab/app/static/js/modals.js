@@ -6,8 +6,61 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
   let fillSignalKey = null;
   let manualFillMeta = null;
   let closePosIdPending = null;
+  let voidPosIdPending = null;
   let lastSyncedAcct = 20000;
   let lastTierAcct = 20000;
+  let syncBusy = false;
+
+  function switchSettingsTab(tab) {
+    const isCustom = tab === "custom";
+    const pTab = document.getElementById("settingsTabProfile");
+    const cTab = document.getElementById("settingsTabCustom");
+    const pPane = document.getElementById("settingsPaneProfile");
+    const cPane = document.getElementById("settingsPaneCustom");
+    if (pTab) {
+      pTab.classList.toggle("active", !isCustom);
+      pTab.setAttribute("aria-selected", !isCustom ? "true" : "false");
+    }
+    if (cTab) {
+      cTab.classList.toggle("active", isCustom);
+      cTab.setAttribute("aria-selected", isCustom ? "true" : "false");
+    }
+    if (pPane) pPane.style.display = isCustom ? "none" : "block";
+    if (cPane) cPane.style.display = isCustom ? "block" : "none";
+  }
+
+  async function syncActiveProfile(opts = {}) {
+    if (syncBusy) return;
+    const triggerBtn = opts.triggerBtn || null;
+    const origText = triggerBtn ? triggerBtn.textContent : "";
+    syncBusy = true;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Syncing...";
+    }
+    try {
+      if (onMutation) onMutation();
+      const profSel = document.getElementById("profileSelect");
+      const stateNow = getState();
+      const profile = opts.profile || (profSel && profSel.value) || (stateNow && stateNow.active_profile) || "small_20k";
+      const chk = document.getElementById("chkRefresh");
+      const refresh_cache = Boolean(opts.refresh_cache ?? (chk && chk.checked));
+      await api("/api/sync", "POST", { profile, refresh_cache }, { timeoutMs: 120000 });
+      const polled = await api("/api/poll", "POST");
+      if (onMutation) onMutation();
+      renderAll(polled.state, true);
+      if (opts.closeSettings) closeSettingsModal();
+      showToast(`Synced all 6 strategies for ${profile}.`, "success");
+    } catch (err) {
+      showToast(err.message || "Sync failed.", "error");
+    } finally {
+      syncBusy = false;
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origText;
+      }
+    }
+  }
 
   function openBellDrawer() {
     openDialog(document.getElementById("bellDrawerBackdrop"));
@@ -112,9 +165,32 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
 
   function closePos(id) {
     closePosIdPending = id;
+    voidPosIdPending = null;
     document.getElementById("closePosTitle").textContent = `Close Position ${id}`;
     document.getElementById("closePosSubtitle").textContent = "Record your realized net PnL (after broker commissions) to log this trade in the Journal.";
+    const pnlRow = document.getElementById("closePosPnl")?.closest(".form-row");
+    if (pnlRow) pnlRow.style.display = "block";
     document.getElementById("closePosPnl").value = "0";
+    const okBtn = document.getElementById("btnConfirmClosePos");
+    if (okBtn) {
+      okBtn.textContent = "Close & Log PnL";
+      okBtn.className = "danger";
+    }
+    openDialog(document.getElementById("closePosModal"));
+  }
+
+  function voidPos(id) {
+    voidPosIdPending = id;
+    closePosIdPending = null;
+    document.getElementById("closePosTitle").textContent = `Void / Delete Open Position ${id}`;
+    document.getElementById("closePosSubtitle").textContent = "Remove this mistyped or test open position cleanly without recording realized PnL or polluting your Closed Trades / Tax CSV.";
+    const pnlRow = document.getElementById("closePosPnl")?.closest(".form-row");
+    if (pnlRow) pnlRow.style.display = "none";
+    const okBtn = document.getElementById("btnConfirmClosePos");
+    if (okBtn) {
+      okBtn.textContent = "Delete Mistyped Trade";
+      okBtn.className = "danger";
+    }
     openDialog(document.getElementById("closePosModal"));
   }
 
@@ -209,6 +285,8 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     lastTierAcct = lastSyncedAcct;
     updateCustomVisibility();
     updateTierHint();
+    const isCustomActive = Boolean(appState && String(appState.active_profile || "").startsWith("custom_"));
+    switchSettingsTab(isCustomActive ? "custom" : "profile");
     openDialog(document.getElementById("settingsModal"));
   }
 
@@ -299,17 +377,38 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
 
     document.getElementById("btnCancelClosePos").onclick = () => {
       closePosIdPending = null;
+      voidPosIdPending = null;
       closeDialog(document.getElementById("closePosModal"));
     };
     document.getElementById("btnConfirmClosePos").onclick = async (e) => {
-      if (!closePosIdPending) return;
+      if (!closePosIdPending && !voidPosIdPending) return;
+      const btn = e.currentTarget;
+      const orig = btn.textContent;
+      if (voidPosIdPending) {
+        btn.disabled = true;
+        btn.textContent = "Deleting...";
+        try {
+          if (onMutation) onMutation();
+          const res = await api("/api/positions/delete", "POST", { id: voidPosIdPending });
+          if (onMutation) onMutation();
+          const delId = voidPosIdPending;
+          voidPosIdPending = null;
+          closeDialog(document.getElementById("closePosModal"));
+          renderAll(res.state, true);
+          showToast(`Voided open position ${delId} (excluded from Journal & Tax CSV).`, "info");
+        } catch (err) {
+          showToast(err.message || "Failed to delete position.", "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+        return;
+      }
       const pnl = parseFloat(document.getElementById("closePosPnl").value);
       if (Number.isNaN(pnl) || !Number.isFinite(pnl)) {
         showToast("Please enter a valid numeric PnL value.", "error");
         return;
       }
-      const btn = e.currentTarget;
-      const orig = btn.textContent;
       btn.disabled = true;
       btn.textContent = "Closing...";
       try {
@@ -329,6 +428,13 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       }
     };
 
+    const smSwitch = document.getElementById("settingsModeSwitch");
+    if (smSwitch) {
+      smSwitch.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-settings-tab]");
+        if (b) switchSettingsTab(b.dataset.settingsTab);
+      });
+    }
     document.getElementById("cStrategy").onchange = updateCustomVisibility;
     document.getElementById("cAccount").oninput = () => handleAccountTierChange(false);
     document.getElementById("cAccount").onchange = () => handleAccountTierChange(true);
@@ -336,6 +442,8 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     document.getElementById("activeModePill").onclick = openSettingsModal;
     document.getElementById("btnCloseSettings").onclick = closeSettingsModal;
     document.getElementById("btnCancelCustom").onclick = closeSettingsModal;
+    const cancelProf = document.getElementById("btnCancelProfile");
+    if (cancelProf) cancelProf.onclick = closeSettingsModal;
 
     document.getElementById("btnApplyCustom").onclick = async (e) => {
       const btn = e.currentTarget;
@@ -390,30 +498,12 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Apply All 6 & Sync";
+        btn.textContent = "Apply Custom & Sync All 6";
       }
     };
 
-    document.getElementById("btnSync").onclick = async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Syncing...";
-      try {
-        if (onMutation) onMutation();
-        const profile = document.getElementById("profileSelect").value;
-        const refresh_cache = document.getElementById("chkRefresh").checked;
-        await api("/api/sync", "POST", { profile, refresh_cache }, { timeoutMs: 120000 });
-        const polled = await api("/api/poll", "POST");
-        if (onMutation) onMutation();
-        renderAll(polled.state, true);
-        closeSettingsModal();
-        showToast(`Synced setups for ${profile}.`, "success");
-      } catch (err) {
-        showToast(err.message, "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Sync Setups";
-      }
+    document.getElementById("btnSync").onclick = (e) => {
+      syncActiveProfile({ triggerBtn: e.currentTarget, closeSettings: true });
     };
   }
 
@@ -425,6 +515,8 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     openFillModal,
     openManualFillModal,
     closePos,
+    voidPos,
+    syncActiveProfile,
     openSettingsModal,
     closeSettingsModal,
   };

@@ -185,6 +185,11 @@ def _post_positions_close(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
+def _post_positions_delete(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    res = ctrl.delete_open_position(str(body["id"]))
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
 def _post_positions_add(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     res = ctrl.log_manual_position(body)
     return {"ok": True, "result": res, "state": ctrl.get_state()}
@@ -255,6 +260,7 @@ _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]]
     "/api/signals/dismiss": _post_signals_dismiss,
     "/api/positions/add": _post_positions_add,
     "/api/positions/close": _post_positions_close,
+    "/api/positions/delete": _post_positions_delete,
     "/api/discovery/inspect": _post_discovery_inspect,
     "/api/discovery/scan": _post_discovery_scan,
     "/api/discovery/watchlist": _post_discovery_watchlist,

@@ -361,11 +361,11 @@
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
-      padding: 10px 14px;
-      margin-bottom: 18px;
+      padding: 7px 12px;
+      margin-bottom: 12px;
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 7px;
     }
     .macro-chips {
       display: flex;
@@ -415,7 +415,7 @@
       align-items: center;
       gap: 4px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 18px;
+      margin-bottom: 12px;
       overflow-x: auto;
       padding-bottom: 0;
     }
@@ -1695,14 +1695,27 @@
       border: 1px solid var(--border);
       border-left: 3px solid var(--border-strong);
       border-radius: var(--radius-lg);
-      padding: 12px 14px;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    }
+    .strategy-card:hover { background: var(--panel-2); border-color: var(--border-strong); }
+    .strategy-card.is-dim { opacity: 0.62; }
+    .strategy-card.is-dim:hover, .strategy-card.is-dim.selected { opacity: 0.94; }
+    .strategy-card:has(.sc-body:focus-visible) {
+      outline: 2px solid #93c5fd;
+      outline-offset: 2px;
+    }
+    .sc-body {
       cursor: pointer;
       display: flex;
       flex-direction: column;
-      gap: 7px;
-      transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+      gap: 6px;
+      flex: 1;
+      outline: none;
     }
-    .strategy-card:hover { background: var(--panel-2); border-color: var(--border-strong); }
     .strategy-card.tone-green { border-left-color: var(--green); }
     .strategy-card.tone-amber { border-left-color: var(--amber); }
     .strategy-card.tone-red { border-left-color: var(--red); }

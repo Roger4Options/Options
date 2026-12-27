@@ -112,6 +112,15 @@ class TestQualityRatchet(unittest.TestCase):
         self.assertLessEqual(m["type_ignore"], 1, f"New `# type: ignore` introduced: {m}")
         self.assertEqual(m["todo_fixme"], 0, f"Unresolved TODO/FIXME markers found: {m}")
 
+    def test_frontend_js_module_size_ratchet(self) -> None:
+        js_root = SRC_DIR / "app" / "static"
+        oversized = {
+            p.relative_to(js_root).as_posix(): len(p.read_text(encoding="utf-8").splitlines())
+            for p in sorted(js_root.rglob("*.js"))
+            if len(p.read_text(encoding="utf-8").splitlines()) >= 850
+        }
+        self.assertEqual(oversized, {}, f"Frontend JS module exceeded 850-line ratchet: {oversized}")
+
 
 if __name__ == "__main__":
     unittest.main()

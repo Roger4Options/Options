@@ -252,6 +252,28 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
                 self.assertEqual(by_slv["haa"]["open_count"], 1)
                 self.assertEqual(set(by_slv.keys()), {"haa", "jdb", "timeflies", "mean_reversion", "jade_lizard", "vix_curl"})
 
+                # Void a mistyped open position: removed cleanly without polluting closed journal
+                haa_id = next(p["id"] for p in pos_sum["open_positions"] if p["sleeve"] == "haa")
+                conn.request("POST", "/api/positions/delete", body=json.dumps({"id": haa_id}), headers=hdrs)
+                resp_del = conn.getresponse()
+                del_data = json.loads(resp_del.read().decode("utf-8"))
+                self.assertEqual(resp_del.status, 200)
+                self.assertTrue(del_data["ok"])
+                self.assertEqual(del_data["state"]["positions_summary"]["open_count"], 2)
+                self.assertEqual(del_data["state"]["journal"]["closed_count"], 0)
+
+                # Closing a trade and trying to void it must be refused (400) to protect tax/journal history
+                jl_id = next(p["id"] for p in del_data["state"]["positions_summary"]["open_positions"] if p["sleeve"] == "jade_lizard")
+                conn.request("POST", "/api/positions/close", body=json.dumps({"id": jl_id, "pnl": 150.0}), headers=hdrs)
+                resp_cls = conn.getresponse()
+                resp_cls.read()
+                self.assertEqual(resp_cls.status, 200)
+                conn.request("POST", "/api/positions/delete", body=json.dumps({"id": jl_id}), headers=hdrs)
+                resp_bad_del = conn.getresponse()
+                bad_del_data = json.loads(resp_bad_del.read().decode("utf-8"))
+                self.assertEqual(resp_bad_del.status, 400)
+                self.assertFalse(bad_del_data["ok"])
+
                 # Unified custom-sync persists HAA & Jade Lizard board settings atomically
                 with mock.patch.object(ctrl, "sync_now", return_value={"profile": "custom_jdb_only_20k_both"}):
                     ctrl.sync_custom(

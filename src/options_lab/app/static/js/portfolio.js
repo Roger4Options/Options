@@ -203,7 +203,7 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       <td class="mono right">${maxPotHtml}</td>
       <td class="mono right nowrap">${esc(p.stop_price ?? "—")} / ${esc(p.k1_price ?? "—")} / ${esc(p.target_price ?? (p.exit_by_date || "—"))}</td>
       <td class="right" style="white-space:nowrap;">
-        <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-pos-viz" data-id="${encPid}">Chart</button>${closeBtn}
+        <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-pos-viz" data-id="${encPid}">Chart</button>${closeBtn}<button type="button" class="ghost sm" style="margin-left:4px;color:var(--muted);" data-action="void-pos" data-id="${encPid}" title="Delete mistyped open trade (excluded from Journal &amp; Tax CSV)">Void</button>
       </td>
     </tr>`;
   }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;

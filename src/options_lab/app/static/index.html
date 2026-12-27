@@ -414,24 +414,40 @@
       <div class="modal-head">
         <div>
           <h3 id="settingsModalTitle">Desk Settings &amp; All 6 Strategies</h3>
-          <div class="muted" style="margin-top:2px;">Switch presets, refresh market data, or customize all 6 strategies (HAA, JDB, TimeFlies, RSI2, Jade Lizard, VIX Curl).</div>
+          <div class="muted" style="margin-top:2px;">Choose a Saved Profile preset or customize all 6 strategies (HAA, JDB, TimeFlies, RSI2, Jade Lizard, VIX Curl).</div>
         </div>
         <button id="btnCloseSettings" class="ghost sm">Close (Esc)</button>
       </div>
 
-      <!-- Quick Saved Profile & Sync Section -->
-      <div class="settings-section">
-        <div class="settings-label">Saved Account Profile</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <select id="profileSelect" style="flex:1;min-width:200px;" aria-label="Account Profile"></select>
-          <button id="btnSync" class="primary sm">Sync Setups</button>
-        </div>
-        <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);margin-top:8px;cursor:pointer;">
-          <input type="checkbox" id="chkRefresh" style="width:auto;" />
-          Refresh Yahoo Finance OHLC cache on sync (slower, pulls fresh candles)
-        </label>
+      <!-- 2-Tab Mode Switcher: prevents conflicting Save buttons -->
+      <div class="seg-control" id="settingsModeSwitch" role="tablist" aria-label="Settings Mode" style="margin-bottom:14px;">
+        <button type="button" id="settingsTabProfile" class="seg-btn active" role="tab" data-settings-tab="profile" aria-selected="true" aria-controls="settingsPaneProfile">Saved Profile</button>
+        <button type="button" id="settingsTabCustom" class="seg-btn" role="tab" data-settings-tab="custom" aria-selected="false" aria-controls="settingsPaneCustom">Custom &amp; 6-Strategy Setup</button>
       </div>
 
+      <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);margin-bottom:12px;cursor:pointer;">
+        <input type="checkbox" id="chkRefresh" style="width:auto;" />
+        Refresh Yahoo Finance OHLC cache on sync (slower, pulls fresh candles)
+      </label>
+
+      <!-- TAB A: SAVED ACCOUNT PROFILE -->
+      <div id="settingsPaneProfile" role="tabpanel" aria-labelledby="settingsTabProfile">
+        <div class="settings-section">
+          <div class="settings-label">Saved Account Profile</div>
+          <div class="form-row">
+            <label for="profileSelect">Account Tier Preset</label>
+            <select id="profileSelect" aria-label="Account Profile"></select>
+          </div>
+          <div class="muted" style="margin-top:8px;font-size:11.5px;">Switching saved profiles automatically aligns IBKR HAA sizing and selects <code>XSP</code> (&lt; $100k) or <code>SPX</code> (&gt;= $100k) for Jade Lizard.</div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" id="btnCancelProfile" class="ghost">Cancel</button>
+          <button type="button" id="btnSync" class="primary">Switch &amp; Sync Profile</button>
+        </div>
+      </div>
+
+      <!-- TAB B: CUSTOM STRATEGY + HAA / JADE LIZARD -->
+      <div id="settingsPaneCustom" role="tabpanel" aria-labelledby="settingsTabCustom" style="display:none;">
       <!-- Custom Strategy & Universe Section -->
       <div class="settings-section">
         <div class="settings-label">Custom Strategy &amp; Watchlist Universe</div>
@@ -517,8 +533,9 @@
       </div>
 
       <div class="modal-foot">
-        <button id="btnCancelCustom" class="ghost">Cancel</button>
-        <button id="btnApplyCustom" class="primary">Apply All 6 &amp; Sync</button>
+        <button type="button" id="btnCancelCustom" class="ghost">Cancel</button>
+        <button type="button" id="btnApplyCustom" class="primary">Apply Custom &amp; Sync All 6</button>
+      </div>
       </div>
     </div>
   </div>

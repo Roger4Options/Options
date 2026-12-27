@@ -11,6 +11,7 @@ import {
   renderVixCurlSvg,
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
+import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -230,6 +231,10 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
     assert.ok(jlUnderHtml.includes("UNDERFUNDED"));
     assert.ok(jlUnderHtml.includes("Switch to XSP"));
     assert.ok(jlUnderHtml.includes("data-action=\"set-jl-symbol\""));
+    const gridUnderHtml = elements.get("strategyBoardGrid").innerHTML;
+    assert.ok(gridUnderHtml.includes("is-dim"));
+    assert.ok(gridUnderHtml.includes('class="sc-subline" title="'));
+    assert.equal(typeof createVizModalModule, "function");
   } finally {
     globalThis.document = origDoc;
   }
@@ -292,7 +297,20 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
         closed_trades: [],
         open_marks: {},
       },
-      openPos: [],
+      openPos: [
+        {
+          id: "HAA-2026-12-27-SPXS",
+          sleeve: "haa",
+          symbol: "SPXS",
+          category: "HAA_Collateral",
+          instrument: "etf_ucits",
+          direction: "long",
+          qty: 10,
+          entry_date: "2026-12-27",
+          buying_power_usd: 5000,
+          risk_usd: 750,
+        },
+      ],
       totUnrl: 205,
       unrlCol: "var(--green)",
       unrlValStr: "+$205",
@@ -305,6 +323,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     // Inactive TF & MR with 0 open / 0 closed stay uncluttered
     assert.ok(!kpiHtml.includes("TF:"));
     assert.ok(!kpiHtml.includes("MR:"));
+    assert.ok(elements.get("posBody").innerHTML.includes('data-action="void-pos"'));
   } finally {
     globalThis.document = origDoc;
   }

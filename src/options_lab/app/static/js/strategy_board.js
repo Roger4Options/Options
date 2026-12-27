@@ -513,6 +513,7 @@ export function renderStrategyBoardView({
   gridHost.innerHTML = board.cards.map(c => {
     const isSelected = (c.detail_kind === "filter" && activeSleeveFilter === c.id)
       || (c.detail_kind !== "filter" && selectedDetailId === c.id);
+    const isDim = c.status === "INACTIVE" || c.status === "UNDERFUNDED";
     const armedCnt = Number((c.details && c.details.armed) || 0);
     const tfSigKey = c.id === "timeflies" && c.details && c.details.signal_key ? String(c.details.signal_key) : "";
     const canJumpExplore = c.detail_kind === "filter" && !c.action_needed && armedCnt > 0;
@@ -526,22 +527,23 @@ export function renderStrategyBoardView({
               : (selectedDetailId === c.id ? "Hide chart & details" : "Click for chart & ticket")
           )}</span>`);
     return `
-      <div class="strategy-card tone-${esc(c.tone || "muted")} ${isSelected ? "selected" : ""} ${c.action_needed ? "action-hot" : ""}"
-           role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}"
-           data-action="select-strategy-card" data-id="${esc(c.id)}">
-        <div class="sc-top">
-          <div>
-            <div class="sc-name">${esc(c.name)}</div>
-            <div class="sc-cadence">${esc(c.cadence)}</div>
+      <article class="strategy-card tone-${esc(c.tone || "muted")} ${isSelected ? "selected" : ""} ${c.action_needed ? "action-hot" : ""} ${isDim ? "is-dim" : ""}">
+        <div class="sc-body" role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}"
+             data-action="select-strategy-card" data-id="${esc(c.id)}">
+          <div class="sc-top">
+            <div>
+              <div class="sc-name">${esc(c.name)}</div>
+              <div class="sc-cadence">${esc(c.cadence)}</div>
+            </div>
+            <span class="badge ${toneBadgeClass(c.tone)}">${esc(c.badge)}</span>
           </div>
-          <span class="badge ${toneBadgeClass(c.tone)}">${esc(c.badge)}</span>
+          <div class="sc-headline">${esc(c.headline)}</div>
         </div>
-        <div class="sc-headline">${esc(c.headline)}</div>
         <div class="sc-foot">
-          <span class="sc-subline">${esc(c.subline)}</span>
+          <span class="sc-subline" title="${esc(c.subline || "")}">${esc(c.subline)}</span>
           ${hintHtml}
         </div>
-      </div>`;
+      </article>`;
   }).join("");
 
   const detailCard = selectedDetailId
