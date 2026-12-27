@@ -30,6 +30,10 @@ data/signals.db
 data/signals.db-*
 config/alerts.json
 config/social.json
+.env
+.env.*
+data/ibkr_*.xml
+data/broker_*.json
 docs/guides/operating_cadence.md
 out/
 reports/*.json

@@ -31,6 +31,7 @@ import {
 import { createModalsModule } from "./js/modals.js";
 import { renderStrategyBoardView } from "./js/strategy_board.js";
 import { createVizModalModule } from "./js/viz_modal.js";
+import { createBrokerModule } from "./js/broker.js";
 
 let appState = null;
 let lastStateSig = "";
@@ -398,6 +399,7 @@ function renderAll(state, force = false) {
   renderActionDesk(queue, armedCount, false);
   renderRadarTable();
   renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr });
+  brokerMod.renderCurrent();
   renderAlertsFeedList(alerts);
 }
 
@@ -548,6 +550,14 @@ const jdbFeedMod = createJdbFeedModule({ api, showToast, renderAll, onMutation: 
 jdbFeedMod.bindEvents();
 const { renderJdbFeed, deleteJdbPostItem } = jdbFeedMod;
 
+const brokerMod = createBrokerModule({
+  api,
+  showToast,
+  getState: () => appState,
+  renderAll,
+  onMutation: invalidateRefresh,
+});
+
 // ── SINGLE DELEGATED EVENT DISPATCHER (CSP script-src 'self', zero inline onclick) ─
 function dispatchDataAction(el, e) {
   const action = el.dataset.action;
@@ -651,6 +661,9 @@ function dispatchDataAction(el, e) {
       syncActiveProfile({ triggerBtn: el, closeSettings: false });
       break;
     }
+    case "broker-preview": brokerMod.previewSync(); break;
+    case "broker-apply": brokerMod.applySync(); break;
+    case "broker-cancel": brokerMod.cancelPreview(); break;
     default: break;
   }
 }

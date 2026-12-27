@@ -1,0 +1,577 @@
+"""Security, XML hardening, and non-destructive reconciliation tests for Level 2A IBKR Flex."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from options_lab.app.web import SignalAppController, _make_handler  # noqa: E402
+from options_lab.broker import (  # noqa: E402
+    BrokerAdapter,
+    IBKRFlexAdapter,
+    NullBrokerAdapter,
+    apply_flex_reconciliation,
+    mask_account_id,
+    parse_flex_statement_xml,
+    preview_flex_reconciliation,
+)
+from options_lab.broker.ibkr_flex import _flex_https_get_xml, _validate_pinned_flex_url  # noqa: E402
+from options_lab.portfolio.positions import Position, load_positions, save_positions  # noqa: E402
+
+SAMPLE_FLEX_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabReadOnly" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U9876543" fromDate="20261201" toDate="20261226" whenGenerated="20261226;210000">
+      <EquitySummaryInBase>
+        <EquitySummaryByReportDateInBase currency="USD" reportDate="20261226" total="21450.75" />
+      </EquitySummaryInBase>
+      <CashReport>
+        <CashReportCurrency currency="BASE_SUMMARY" endingCash="21450.75" endingSettledCash="21450.75" fxRateToBase="1" />
+        <CashReportCurrency currency="USD" endingCash="4200.50" endingSettledCash="4200.50" fxRateToBase="1" />
+        <CashReportCurrency currency="EUR" endingCash="100.00" endingSettledCash="100.00" fxRateToBase="1.08" />
+        <CashReportCurrency currency="PLN" endingCash="30646.32" endingSettledCash="30646.32" fxRateToBase="0.25" />
+      </CashReport>
+      <OpenPositions>
+        <OpenPosition conid="111001" symbol="SPXS" underlyingSymbol="SPXS" assetCategory="STK"
+          description="INVESCO S&amp;P 500 UCITS ETF" currency="USD" listingExchange="LSEETF"
+          position="12" markPrice="1050.0" costBasisPrice="1000.0" costBasisMoney="12000.0"
+          positionValue="12600.0" fifoPnlUnrealized="600.0" fxRateToBase="1" multiplier="1" />
+        <OpenPosition conid="222002" symbol="MESZ6" underlyingSymbol="MES" assetCategory="FUT"
+          description="MICRO E-MINI S&amp;P 500" currency="USD" listingExchange="CME"
+          position="1" markPrice="6020.0" costBasisPrice="5980.0" costBasisMoney="29900.0"
+          positionValue="30100.0" fifoPnlUnrealized="200.0" fxRateToBase="1" multiplier="5" expiry="20261218" />
+      </OpenPositions>
+      <Trades>
+        <Trade tradeID="T90001" symbol="XSP  261224P00580000" underlyingSymbol="XSP" assetCategory="OPT"
+          description="XSP 24DEC26 580 P" currency="USD" listingExchange="CBOE"
+          tradeDate="20261224" buySell="BUY" openCloseIndicator="C" quantity="1"
+          tradePrice="0.50" proceeds="-50.0" ibCommission="-1.15" fifoPnlRealized="145.0" fxRateToBase="1" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+
+
+class TestBrokerFlexLevel2A(unittest.TestCase):
+    def test_security_host_allowlist_xml_guards_and_token_redaction(self) -> None:
+        # 1. Host allowlist blocks HTTP, loopback, private IPs, untrusted hosts, non-443 ports
+        for bad_url in [
+            "http://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest",
+            "https://127.0.0.1/SendRequest",
+            "https://169.254.169.254/latest/meta-data",
+            "https://evil.example.com/AccountManagement/FlexWebService/SendRequest",
+            "https://ndcdyn.interactivebrokers.com:8443/AccountManagement/FlexWebService/SendRequest",
+            "https://user:pass@ndcdyn.interactivebrokers.com/SendRequest",
+        ]:
+            with self.assertRaises(ValueError, msg=f"Should reject {bad_url}"):
+                _validate_pinned_flex_url(bad_url, resolve_dns=False)
+
+        ok = _validate_pinned_flex_url(
+            "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest",
+            resolve_dns=False,
+        )
+        self.assertTrue(ok.startswith("https://ndcdyn.interactivebrokers.com/"))
+
+        # 2. Secret token MUST NEVER leak into raised network errors
+        secret_tok = "SUPERSECRETTOKEN999999"
+        with (
+            mock.patch("options_lab.broker.ibkr_flex._validate_pinned_flex_url", return_value="https://ndcdyn.interactivebrokers.com/x"),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=urllib.error.URLError("simulated timeout"),
+            ),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                _flex_https_get_xml(f"https://ndcdyn.interactivebrokers.com/SendRequest?t={secret_tok}&q=12345")
+            self.assertNotIn(secret_tok, str(ctx.exception))
+
+        # 3. XXE / DOCTYPE & excessive XML depth rejected
+        xxe = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><FlexQueryResponse>&xxe;</FlexQueryResponse>'
+        with self.assertRaises(ValueError):
+            parse_flex_statement_xml(xxe)
+
+        deep = "<a>" * 30 + "</a>" * 30
+        with self.assertRaises(ValueError):
+            parse_flex_statement_xml(deep)
+
+        # 4. Account masking & protocol contracts
+        self.assertEqual(mask_account_id("U9876543"), "U***543")
+        self.assertEqual(mask_account_id("DU123456"), "DU***456")
+        self.assertEqual(mask_account_id("123"), "***")
+        self.assertIsInstance(NullBrokerAdapter(), BrokerAdapter)
+        self.assertIsInstance(IBKRFlexAdapter(), BrokerAdapter)
+        self.assertTrue(IBKRFlexAdapter().read_only)
+
+    def test_flex_xml_parsing_two_step_polling_and_non_destructive_reconcile(self) -> None:
+        snap = parse_flex_statement_xml(SAMPLE_FLEX_XML)
+        # Raw account ID is masked immediately
+        self.assertEqual(snap["masked_account_id"], "U***543")
+        self.assertNotIn("U9876543", json.dumps(snap))
+        self.assertEqual(snap["net_liquidation_base"], 21450.75)
+        ccys = {c["currency"]: c["ending_cash"] for c in snap["cash_balances"]}
+        self.assertEqual(ccys, {"USD": 4200.50, "EUR": 100.0, "PLN": 30646.32})
+        self.assertEqual(len(snap["positions"]), 2)
+        spxs = next(p for p in snap["positions"] if p["symbol"] == "SPXS")
+        self.assertEqual(spxs["inferred_sleeve"], "haa")
+        self.assertEqual(spxs["instrument"], "etf_ucits")
+        self.assertEqual(len(snap["closed_trades"]), 1)
+        self.assertEqual(snap["closed_trades"][0]["realized_pnl_base"], 145.0)
+        self.assertEqual(snap["closed_trades"][0]["commission_base"], -1.15)
+
+        # Test two-step SendRequest -> 1019 pending -> GetStatement retry flow
+        send_resp = (
+            "<FlexStatementResponse><Status>Success</Status>"
+            "<ReferenceCode>REF123456</ReferenceCode>"
+            "<Url>https://gdcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement</Url>"
+            "</FlexStatementResponse>"
+        )
+        pending_resp = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1019</ErrorCode><ErrorMessage>Generating</ErrorMessage></FlexStatementResponse>"
+        with (
+            mock.patch.dict(os.environ, {"IBKR_FLEX_TOKEN": "ValidToken1234567890", "IBKR_FLEX_QUERY_ID": "123456"}),
+            mock.patch("options_lab.broker.ibkr_flex._validate_pinned_flex_url", side_effect=lambda u, **kw: u),
+            mock.patch("options_lab.broker.ibkr_flex._flex_https_get_xml", side_effect=[send_resp, pending_resp, SAMPLE_FLEX_XML]),
+        ):
+            adapter = IBKRFlexAdapter(poll_attempts=3, poll_delay_sec=0.0)
+            self.assertTrue(adapter.is_configured)
+            fetched = adapter.fetch_snapshot()
+            self.assertEqual(fetched["masked_account_id"], "U***543")
+
+        # Non-destructive reconciliation preserves manual + IKE positions and is strictly idempotent
+        with tempfile.TemporaryDirectory() as tmp:
+            pos_path = Path(tmp) / "positions.json"
+            manual_pos = Position(
+                id="JDB-2026-12-10-NVDA",
+                sleeve="jdb",
+                status="open",
+                symbol="NVDA",
+                category="Semiconductors_AI",
+                instrument="option_spread",
+                direction="long",
+                qty=1,
+                entry_date="2026-12-10",
+                buying_power_usd=500.0,
+                risk_usd=500.0,
+                source="manual",
+            )
+            ike_pos = Position(
+                id="HAA-2026-12-01-EXUS",
+                sleeve="haa",
+                status="open",
+                symbol="EXUS",
+                category="IKE_External",
+                instrument="etf_ucits",
+                direction="long",
+                qty=50,
+                entry_date="2026-12-01",
+                buying_power_usd=10000.0,
+                risk_usd=1500.0,
+                source="ike_external",
+            )
+            save_positions(pos_path, [manual_pos, ike_pos])
+
+            # Preview makes zero writes
+            prev = preview_flex_reconciliation(snap, load_positions(pos_path))
+            self.assertFalse(prev["applied"])
+            self.assertEqual(len(prev["new_open_positions"]), 2)
+            self.assertEqual(len(prev["new_closed_trades"]), 1)
+            self.assertEqual(prev["preserved_manual_or_ike_count"], 2)
+            self.assertEqual(len(load_positions(pos_path)), 2)
+
+            # Apply reconciliation
+            applied = apply_flex_reconciliation(pos_path, snap)
+            self.assertTrue(applied["applied"])
+            after1 = load_positions(pos_path)
+            self.assertEqual(len(after1), 5)  # 2 preserved + 2 IBKR open + 1 IBKR closed
+            ids1 = {p.id for p in after1}
+            self.assertIn("JDB-2026-12-10-NVDA", ids1)
+            self.assertIn("HAA-2026-12-01-EXUS", ids1)
+
+            # Second apply is 100% idempotent (zero duplicates)
+            applied2 = apply_flex_reconciliation(pos_path, snap)
+            self.assertEqual(len(applied2["new_open_positions"]), 0)
+            self.assertEqual(len(applied2["new_closed_trades"]), 0)
+            self.assertEqual(len(load_positions(pos_path)), 5)
+
+            # When MES disappears from next Flex snapshot, ONLY MES closes; manual NVDA & IKE EXUS stay open
+            snap_next = dict(snap)
+            snap_next["positions"] = [p for p in snap["positions"] if p["symbol"] != "MES"]
+            applied3 = apply_flex_reconciliation(pos_path, snap_next)  # type: ignore[arg-type]
+            self.assertEqual(len(applied3["closed_open_positions"]), 1)
+            by_sym = {p.symbol: p for p in load_positions(pos_path)}
+            self.assertEqual(by_sym["NVDA"].status, "open")
+            self.assertEqual(by_sym["EXUS"].status, "open")
+            self.assertEqual(by_sym["MES"].status, "closed")
+
+    def test_http_broker_preview_sync_and_preserves_ike_pln_settings(self) -> None:
+        snap = parse_flex_statement_xml(SAMPLE_FLEX_XML)
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            ctrl = SignalAppController(
+                ROOT,
+                profile_name="small_20k",
+                db_path=tdir / "signals.db",
+                positions_path=tdir / "positions.json",
+                alerts_cfg_path=tdir / "alerts.json",
+                cache_dir=tdir / "cache",
+            )
+            ctrl.db.set_meta(
+                "strategy_board_settings_json",
+                json.dumps({"haa_preset": "balanced", "haa_ibkr_usd": 20000.0, "haa_ike_pln": 190000.0}),
+            )
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(ctrl))
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                hdrs = {
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                    "X-OptionsLab-Client": "1",
+                }
+                with (
+                    mock.patch.object(ctrl.broker, "fetch_snapshot", return_value=snap),
+                    mock.patch.object(ctrl, "update_strategy_board_settings", wraps=lambda body: ctrl.db.set_meta("haa_synced_val", str(body["haa_ibkr_usd"]))),
+                ):
+                    conn.request("GET", "/api/broker/status", headers={"Host": f"127.0.0.1:{port}"})
+                    st_resp = conn.getresponse()
+                    st_data = json.loads(st_resp.read().decode("utf-8"))
+                    self.assertEqual(st_resp.status, 200)
+                    self.assertTrue(st_data["ok"])
+                    self.assertTrue(st_data["broker_status"]["read_only"])
+
+                    conn.request("POST", "/api/broker/preview", body="{}", headers=hdrs)
+                    pr_resp = conn.getresponse()
+                    pr_data = json.loads(pr_resp.read().decode("utf-8"))
+                    self.assertEqual(pr_resp.status, 200)
+                    self.assertFalse(pr_data["diff"]["applied"])
+                    self.assertEqual(len(pr_data["diff"]["new_open_positions"]), 2)
+
+                    conn.request("POST", "/api/broker/sync", body=json.dumps({"update_haa_ibkr": True}), headers=hdrs)
+                    sy_resp = conn.getresponse()
+                    sy_data = json.loads(sy_resp.read().decode("utf-8"))
+                    self.assertEqual(sy_resp.status, 200)
+                    self.assertTrue(sy_data["diff"]["applied"])
+                    self.assertTrue(sy_data["diff"]["updated_haa_ibkr_usd"])
+                    self.assertEqual(ctrl.db.get_meta("haa_synced_val"), "21450.75")
+                    # Ensure raw account ID and tokens are never saved in broker_status_json
+                    raw_meta = ctrl.db.get_meta("broker_status_json") or ""
+                    self.assertIn("U***543", raw_meta)
+                    self.assertNotIn("U9876543", raw_meta)
+                conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_pln_base_account_fx_option_spread_grouping_and_ghost_trade_filter(self) -> None:
+        pln_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabPLN" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U1122334" fromDate="20260101" toDate="20261225" whenGenerated="20261227;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="77224.83" />
+      <CashReport>
+        <CashReportCurrency currency="PLN" endingCash="30646.32" endingSettledCash="30646.32" fxRateToBase="1" />
+        <CashReportCurrency currency="USD" endingCash="9646.51" endingSettledCash="9646.51" fxRateToBase="1" />
+        <CashReportCurrency currency="EUR" endingCash="100.00" endingSettledCash="100.00" fxRateToBase="1" />
+      </CashReport>
+      <OpenPositions>
+        <OpenPosition conid="846874086" symbol="MCD   270617P00260000" underlyingSymbol="MCD" assetCategory="OPT"
+          description="MCD 17JUN27 260 P" currency="USD" listingExchange="CBOE"
+          position="1" positionValue="695.15" fxRateToBase="3.70" multiplier="100" expiry="20270617" />
+        <OpenPosition conid="846874099" symbol="MCD   270617P00240000" underlyingSymbol="MCD" assetCategory="OPT"
+          description="MCD 17JUN27 240 P" currency="USD" listingExchange="CBOE"
+          position="-1" positionValue="-280.15" fxRateToBase="3.70" multiplier="100" expiry="20270617" />
+        <OpenPosition conid="9911001" symbol="XSP   270115P00580000" underlyingSymbol="XSP" assetCategory="OPT"
+          description="XSP 15JAN27 580 P" currency="USD" listingExchange="CBOE"
+          position="-1" costBasisMoney="-160.0" positionValue="-120.0" fxRateToBase="3.70" multiplier="100" expiry="20270115" />
+        <OpenPosition conid="9911002" symbol="XSP   270115P00570000" underlyingSymbol="XSP" assetCategory="OPT"
+          description="XSP 15JAN27 570 P" currency="USD" listingExchange="CBOE"
+          position="1" costBasisMoney="40.0" positionValue="30.0" fxRateToBase="3.70" multiplier="100" expiry="20270115" />
+      </OpenPositions>
+      <Trades>
+        <Trade tradeID="1327569494" symbol="BYND  260220C00001500" underlyingSymbol="BYND" assetCategory="OPT"
+          description="BYND 20FEB26 1.5 C" currency="USD" tradeDate="20260220" buySell="BUY"
+          openCloseIndicator="C" quantity="1" tradePrice="0" proceeds="0" ibCommission="0" fifoPnlRealized="0" fxRateToBase="3.583" />
+        <Trade tradeID="1400000001" symbol="IWM   261222P00250000" underlyingSymbol="IWM" assetCategory="OPT"
+          description="IWM 22DEC26 250 P" currency="USD" tradeDate="20261222" buySell="BUY"
+          openCloseIndicator="C" quantity="1" tradePrice="1.20" proceeds="-120.0" ibCommission="-1.30" fifoPnlRealized="85.0" fxRateToBase="3.70" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap = parse_flex_statement_xml(pln_xml, fallback_usd_pln=4.0)
+        # 1. Exact USD/PLN FX picked up from OpenPosition (3.70), converting 77,224.83 PLN -> $20,871.58 USD
+        self.assertEqual(snap["base_currency"], "PLN")
+        self.assertEqual(snap["usd_to_base_fx"], 3.7)
+        self.assertAlmostEqual(snap["net_liquidation_usd"], round(77224.83 / 3.7, 2), places=2)
+
+        # 2. Both 2-leg spreads grouped into 2 combos (NOT 4 individual legs!)
+        self.assertEqual(len(snap["positions"]), 2)
+        mcd = next(p for p in snap["positions"] if p["symbol"] == "MCD")
+        self.assertEqual(mcd["direction"], "short")  # Bear Put Spread is bearish ("short")!
+        self.assertEqual(mcd["instrument"], "option_spread")
+        self.assertIn("Bear Put Spread 260P/240P", mcd["description"])
+        # Strictly USD debit ($695.15 - $280.15 = $415.00), NEVER PLN (~2,572)!
+        self.assertAlmostEqual(mcd["position_value_usd"], 415.0, places=2)
+        self.assertGreater(mcd["cost_basis_price"], 0.0)
+
+        xsp = next(p for p in snap["positions"] if p["symbol"] == "XSP")
+        self.assertEqual(xsp["direction"], "long")  # Bull Put Credit Spread is bullish ("long")
+        self.assertEqual(xsp["inferred_sleeve"], "vix_curl")
+        # Width $1,000 - $120 net credit = $880 max risk USD
+        self.assertAlmostEqual(xsp["cost_basis_usd"], 880.0, places=2)
+
+        # 3. $0 ghost expired BYND trade skipped with warning; genuine IWM trade stays strictly in USD
+        self.assertEqual(len(snap["closed_trades"]), 1)
+        self.assertEqual(snap["closed_trades"][0]["symbol"], "IWM")
+        self.assertAlmostEqual(snap["closed_trades"][0]["realized_pnl_usd"], 85.0, places=2)
+        self.assertAlmostEqual(snap["closed_trades"][0]["commission_usd"], -1.30, places=2)
+        self.assertAlmostEqual(snap["closed_trades"][0]["proceeds_usd"], -120.0, places=2)
+        self.assertTrue(any("Skipped 1 zero-value" in w for w in snap["warnings"]))
+
+        # 4. Existing manual MCD Bear Put Spread matches cleanly without duplicating legs
+        manual_mcd = Position(
+            id="JDB-2026-12-09-MCD",
+            sleeve="jdb",
+            status="open",
+            symbol="MCD",
+            category="Consumer Discretionary",
+            instrument="option_spread",
+            direction="short",
+            qty=1,
+            entry_date="2026-12-09",
+            buying_power_usd=412.0,
+            risk_usd=424.0,
+            source="manual",
+        )
+        diff = preview_flex_reconciliation(snap, [manual_mcd])
+        self.assertAlmostEqual(diff["ibkr_usd_total_est"], round(77224.83 / 3.7, 2), places=2)
+        self.assertEqual([it["symbol"] for it in diff["new_open_positions"]], ["XSP"])
+        self.assertTrue(any("Matched existing manual open position for MCD" in w for w in diff["warnings"]))
+        self.assertEqual(diff["new_closed_trades"][0]["pnl_usd"], 83.7)
+
+        # 5. Fallback USD/PLN rate used cleanly when Flex XML omits fxRateToBase everywhere
+        no_fx_xml = pln_xml.replace('fxRateToBase="3.70"', 'fxRateToBase="1"').replace('fxRateToBase="3.583"', 'fxRateToBase="1"')
+        snap_fb = parse_flex_statement_xml(no_fx_xml, fallback_usd_pln=4.0)
+        self.assertEqual(snap_fb["usd_to_base_fx"], 4.0)
+        self.assertAlmostEqual(snap_fb["net_liquidation_usd"], round(77224.83 / 4.0, 2), places=2)
+        self.assertTrue(any("used fallback 4.00 PLN/USD" in w for w in snap_fb["warnings"]))
+
+    def test_open_date_cost_recovery_underlying_entry_spot_and_exact_broker_pnl(self) -> None:
+        from options_lab.app.market_feed import LiveQuote
+        from options_lab.app.valuation import _estimate_open_unrealized
+
+        # OpenPositions omits openDateTime, costBasisMoney, and fifoPnlUnrealized —
+        # opening <Trade openCloseIndicator="O"> fills supply exact entry date & original cost basis!
+        xml_with_open_trades = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabOpenRecovery" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U1122334" fromDate="20261201" toDate="20261225" whenGenerated="20261227;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="77224.83" />
+      <OpenPositions>
+        <OpenPosition conid="846874086" symbol="MCD   270617P00260000" underlyingSymbol="MCD" assetCategory="OPT"
+          description="MCD 17JUN27 260 P" currency="USD" listingExchange="CBOE"
+          position="1" positionValue="622.50" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+        <OpenPosition conid="846874099" symbol="MCD   270617P00240000" underlyingSymbol="MCD" assetCategory="OPT"
+          description="MCD 17JUN27 240 P" currency="USD" listingExchange="CBOE"
+          position="-1" positionValue="-282.00" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+      </OpenPositions>
+      <Trades>
+        <Trade tradeID="101" conid="846874086" symbol="MCD   270617P00260000" underlyingSymbol="MCD" assetCategory="OPT"
+          description="MCD 17JUN27 260 P" currency="USD" tradeDate="20261209" buySell="BUY"
+          openCloseIndicator="O" quantity="1" tradePrice="6.50" proceeds="-650.00" ibCommission="-1.05" fxRateToBase="4.10" multiplier="100" />
+        <Trade tradeID="102" conid="846874099" symbol="MCD   270617P00240000" underlyingSymbol="MCD" assetCategory="OPT"
+          description="MCD 17JUN27 240 P" currency="USD" tradeDate="20261209" buySell="SELL"
+          openCloseIndicator="O" quantity="-1" tradePrice="2.38" proceeds="238.00" ibCommission="-1.05" fxRateToBase="4.10" multiplier="100" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap = parse_flex_statement_xml(xml_with_open_trades)
+        self.assertEqual(len(snap["positions"]), 1)
+        mcd = snap["positions"][0]
+        # Exact entry date recovered from opening <Trade>, NOT Flex report date 2026-12-25!
+        self.assertEqual(mcd["open_date"], "2026-12-09")
+        self.assertTrue(mcd["has_cost_basis"])
+        self.assertTrue(mcd["has_unrealized_pnl"])
+        # Original cost paid = (650 + 1.05) - (238 - 1.05) = $414.10 USD
+        self.assertAlmostEqual(mcd["cost_basis_usd"], 414.10, places=2)
+        # Current mark value = $340.50 -> exact broker unrealized PnL = -$73.60 USD
+        self.assertAlmostEqual(mcd["unrealized_pnl_usd"], -73.60, places=2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            pos_path = tdir / "positions.json"
+            cache_dir = tdir / "cache"
+            cache_dir.mkdir()
+            (cache_dir / "MCD_30y_1d.csv").write_text(
+                "date,open,high,low,close\n2026-12-08,280.0,283.0,279.0,281.5\n2026-12-09,281.5,284.0,281.0,282.30\n2026-12-24,294.0,296.0,293.0,295.00\n",
+                encoding="utf-8",
+            )
+            # Pre-seed an old stale synced row (wrong date 2026-12-25, wrong option premium entry_price 3.40)
+            save_positions(
+                pos_path,
+                [
+                    Position(
+                        id="JDB-2026-12-25-MCD-IBKR",
+                        sleeve="jdb",
+                        status="open",
+                        symbol="MCD",
+                        category="IBKR_OPT",
+                        instrument="option_spread",
+                        direction="short",
+                        qty=1,
+                        entry_date="2026-12-25",
+                        buying_power_usd=340.5,
+                        risk_usd=340.5,
+                        notes="IBKR Flex (U***334): MCD 2027-06-17 Bear Put Spread 260P/240P",
+                        entry_price=3.4,
+                        exit_by_date="2027-06-17",
+                        source="ibkr_flex",
+                        broker_ref="IBKR-COMBO:MCD:2027-06-17:846873983+846874086",
+                    )
+                ],
+            )
+            # Note: broker_ref uses conids from xml_with_open_trades -> test fresh add & update cleanly
+            bad_pos = load_positions(pos_path)[0]
+            # Even before re-syncing, valuation.py MUST NOT treat option premium 3.40 vs stock 295.00 as -100% loss!
+            q_mcd = LiveQuote("MCD", 295.0, 296.0, 294.0, 294.0, 0.34, "REGULAR", "2026-12-27T13:00:00")
+            mk_bad = _estimate_open_unrealized(bad_pos, q_mcd)
+            self.assertIsNone(mk_bad["unrealized_pnl_usd"])
+
+            # Align broker_ref to match the combo and verify in-place update heals date, underlying spot, BP, and exact PnL
+            bad_pos.broker_ref = mcd["broker_ref"]
+            save_positions(pos_path, [bad_pos])
+            diff = apply_flex_reconciliation(pos_path, snap, cache_dir=cache_dir)
+            self.assertEqual(len(diff["updated_open_positions"]), 1)
+            healed = load_positions(pos_path)[0]
+            self.assertEqual(healed.entry_date, "2026-12-09")
+            self.assertEqual(healed.entry_price, 282.3)  # Real underlying spot on 2026-12-09, NOT 3.40!
+            self.assertAlmostEqual(healed.buying_power_usd, 414.1, places=2)
+            self.assertAlmostEqual(healed.broker_unrealized_pnl_usd or 0.0, -73.6, places=2)
+
+            # Valuation now reports exact broker mark (-$73.60, is_estimate=False) with real underlying spot move!
+            mk_exact = _estimate_open_unrealized(healed, q_mcd)
+            self.assertFalse(mk_exact["is_estimate"])
+            self.assertAlmostEqual(mk_exact["unrealized_pnl_usd"] or 0.0, -73.6, places=2)
+            self.assertAlmostEqual(mk_exact["underlying_move_pct"] or 0.0, 4.5, places=1)
+
+    def test_zero_fifo_pnl_fallback_summary_lot_dedup_and_latest_open_cycle(self) -> None:
+        # Real IBKR Flex quirk: SUMMARY rows carry fifoPnlUnrealized="0" and blank openDateTime while
+        # LOT rows carry openDateTime; plus an older Nov 6 trade on QQQ must NOT corrupt Dec 10 open date/cost!
+        xml_quirks = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabQuirks" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U1122334" fromDate="20261101" toDate="20261225" whenGenerated="20261227;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="77224.83" />
+      <OpenPositions>
+        <OpenPosition levelOfDetail="SUMMARY" conid="846874086" symbol="MCD   270617P00260000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 260 P" currency="USD" position="1"
+          positionValue="622.50" costBasisMoney="700.00" fifoPnlUnrealized="0" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="846874099" symbol="MCD   270617P00240000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 240 P" currency="USD" position="-1"
+          positionValue="-282.00" costBasisMoney="-275.95" fifoPnlUnrealized="0" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="LOT" conid="846874086" symbol="MCD   270617P00260000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 260 P" currency="USD" position="1"
+          openDateTime="20261209;154512" costBasisMoney="700.00" fifoPnlUnrealized="0" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="LOT" conid="846874099" symbol="MCD   270617P00240000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 240 P" currency="USD" position="-1"
+          openDateTime="20261209;154512" costBasisMoney="-275.95" fifoPnlUnrealized="0" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+      </OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="EXECUTION" tradeID="1" conid="846874086" underlyingSymbol="MCD" assetCategory="OPT"
+          currency="USD" tradeDate="20261106" buySell="BUY" openCloseIndicator="O" quantity="1" proceeds="-900" ibCommission="-1" fxRateToBase="4.0" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2" conid="846874086" underlyingSymbol="MCD" assetCategory="OPT"
+          currency="USD" tradeDate="20261115" buySell="SELL" openCloseIndicator="" quantity="-1" proceeds="850" ibCommission="-1" fxRateToBase="4.0" />
+        <Trade levelOfDetail="ORDER" tradeID="3" conid="846874086" underlyingSymbol="MCD" assetCategory="OPT"
+          currency="USD" tradeDate="20261209" buySell="BUY" openCloseIndicator="O" quantity="1" proceeds="-700" ibCommission="0" fxRateToBase="4.1" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap = parse_flex_statement_xml(xml_quirks)
+        # SUMMARY + LOT must NOT double-count into 4 legs — strictly 1 Bear Put Spread!
+        self.assertEqual(len(snap["positions"]), 1)
+        mcd = snap["positions"][0]
+        self.assertEqual(mcd["instrument"], "option_spread")
+        self.assertEqual(mcd["open_date"], "2026-12-09")  # Harvested from LOT row, NOT Nov 6!
+        self.assertAlmostEqual(mcd["cost_basis_usd"], 424.05, places=2)
+        self.assertAlmostEqual(mcd["position_value_usd"], 340.50, places=2)
+        # Placeholder fifoPnlUnrealized="0" overridden by exact Mark - Cost = $340.50 - $424.05 = -$83.55!
+        self.assertAlmostEqual(mcd["unrealized_pnl_usd"], -83.55, places=2)
+        diff = preview_flex_reconciliation(snap, [])
+        self.assertIn("Cost $424.05 -> Mark $340.50", diff["new_open_positions"][0]["detail"])
+        self.assertIn("-83.55", diff["new_open_positions"][0]["detail"])
+
+        # Case B: ORDER-only <Trade> rows with blank openCloseIndicator + older Nov 6 round-trip
+        # Same-side newest-first matching must recover Dec 10 open date & exact cost ($908), NOT Nov 6 or $130!
+        xml_order_only = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabOrderOnly" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U1122334" fromDate="20261101" toDate="20261225" whenGenerated="20261227;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="77224.83" />
+      <OpenPositions>
+        <OpenPosition levelOfDetail="SUMMARY" conid="770412494" symbol="QQQ   270617P00600000" underlyingSymbol="QQQ"
+          assetCategory="OPT" description="QQQ 17JUN27 600 P" currency="USD" position="1"
+          positionValue="1535.33" fifoPnlUnrealized="0" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="770412109" symbol="QQQ   270617P00540000" underlyingSymbol="QQQ"
+          assetCategory="OPT" description="QQQ 17JUN27 540 P" currency="USD" position="-1"
+          positionValue="-808.50" fifoPnlUnrealized="0" fxRateToBase="4.1318" multiplier="100" expiry="20270617" />
+      </OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="ORDER" tradeID="10" conid="770412494" underlyingSymbol="QQQ" assetCategory="OPT"
+          currency="USD" tradeDate="20261106" buySell="BUY" openCloseIndicator="" quantity="1" proceeds="-1200" ibCommission="-1" fxRateToBase="4.0" />
+        <Trade levelOfDetail="ORDER" tradeID="11" conid="770412494" underlyingSymbol="QQQ" assetCategory="OPT"
+          currency="USD" tradeDate="20261120" buySell="SELL" openCloseIndicator="" quantity="-1" proceeds="1050" ibCommission="-1" fxRateToBase="4.0" />
+        <Trade levelOfDetail="ORDER" tradeID="12" conid="770412494" underlyingSymbol="QQQ" assetCategory="OPT"
+          currency="USD" tradeDate="20261210" buySell="BUY" openCloseIndicator="" quantity="1" proceeds="-1700" ibCommission="-1" fxRateToBase="4.1" />
+        <Trade levelOfDetail="ORDER" tradeID="13" conid="770412109" underlyingSymbol="QQQ" assetCategory="OPT"
+          currency="USD" tradeDate="20261210" buySell="SELL" openCloseIndicator="" quantity="-1" proceeds="794" ibCommission="-1" fxRateToBase="4.1" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap_ord = parse_flex_statement_xml(xml_order_only)
+        self.assertEqual(len(snap_ord["positions"]), 1)
+        qqq = snap_ord["positions"][0]
+        self.assertEqual(qqq["open_date"], "2026-12-10")
+        # Dec 10 cost = (1700 + 1) - (794 - 1) = $908.00 USD; Mark = $726.83 -> Unrl = -$181.17 USD!
+        self.assertAlmostEqual(qqq["cost_basis_usd"], 908.0, places=2)
+        self.assertAlmostEqual(qqq["unrealized_pnl_usd"], -181.17, places=2)
+
+        # Case C: Missing costBasisMoney AND no Trades -> NEVER mark placeholder fifoPnlUnrealized="0" as Exact $0!
+        xml_no_cost = xml_order_only.split("<Trades>")[0] + "<Trades></Trades></FlexStatement></FlexStatements></FlexQueryResponse>"
+        snap_nc = parse_flex_statement_xml(xml_no_cost)
+        self.assertFalse(snap_nc["positions"][0]["has_cost_basis"])
+        self.assertFalse(snap_nc["positions"][0]["has_unrealized_pnl"])
+        self.assertTrue(any("Flex XML schema check:" in w for w in snap_nc["warnings"]))
+        # Verify zero-secret schema check never leaks account ID
+        self.assertNotIn("U1122334", " ".join(snap_nc["warnings"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

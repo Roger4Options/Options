@@ -376,6 +376,7 @@ class DashboardSnapshotDict(TypedDict):
     jdb_feed: NotRequired["JdbFeedPayloadDict"]
     active_watchlist: NotRequired[str]
     strategy_board: NotRequired["StrategyBoardDict"]
+    broker_status: NotRequired[Any]
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +826,8 @@ class ApiResponseDict(TypedDict, total=False):
     feed: JdbFeedPayloadDict
     chart: Any
     results: list[YahooSearchResultDict]
+    broker_status: Any
+    diff: Any
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import math
@@ -63,6 +64,10 @@ from options_lab.app.visualizer import (
     build_position_chart_payload,
     build_signal_chart_payload,
 )
+from options_lab.broker.ibkr_flex import IBKRFlexAdapter
+from options_lab.broker.protocol import BrokerAdapter
+from options_lab.broker.reconcile import apply_flex_reconciliation, preview_flex_reconciliation
+from options_lab.broker.types import BrokerStatusDict, ReconcileDiffDict
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
 from options_lab.core.paths import resolve_user_data_dir
 from options_lab.core.types import (
@@ -156,6 +161,7 @@ class SignalAppController:
         self.custom_tickers_path = self.positions_path.parent / "custom_tickers.json"
         self.db = SignalDB(db_path or (data_dir / "signals.db"))
         self.notifier = AlertNotifier(load_alert_config(self.alerts_cfg_path))
+        self.broker: BrokerAdapter = IBKRFlexAdapter()
         self.poll_interval_sec = max(30, poll_interval_sec)
         self.market_hours_only = market_hours_only
         self.profile_override = profile_override
@@ -310,7 +316,98 @@ class SignalAppController:
                     active_wl = str(p["jdb_watchlist"])
                     break
         snap["active_watchlist"] = active_wl
+        snap["broker_status"] = self.get_broker_status()
         return snap
+
+    def _configured_usd_pln(self) -> float:
+        raw = self.db.get_meta("strategy_board_settings_json") or "{}"
+        try:
+            cfg = json.loads(raw)
+        except (ValueError, TypeError):
+            cfg = {}
+        if isinstance(cfg, dict):
+            try:
+                fx = float(cfg.get("usd_pln_rate") or 4.0)
+                if math.isfinite(fx) and 1.0 <= fx <= 20.0:
+                    return fx
+            except (ValueError, TypeError):
+                pass
+        return 4.0
+
+    def get_broker_status(self) -> BrokerStatusDict:
+        """Return read-only broker status (masked account + multi-currency cash; zero secrets)."""
+        status = self.broker.get_status()
+        raw = self.db.get_meta("broker_status_json") or "{}"
+        try:
+            saved = json.loads(raw)
+        except (ValueError, TypeError):
+            saved = {}
+        if isinstance(saved, dict):
+            if saved.get("masked_account_id"):
+                status["masked_account_id"] = str(saved["masked_account_id"])
+            if saved.get("last_sync_at"):
+                status["last_sync_at"] = str(saved["last_sync_at"])
+            if saved.get("base_currency"):
+                status["base_currency"] = str(saved["base_currency"])
+            if isinstance(saved.get("net_liquidation_base"), int | float):
+                status["net_liquidation_base"] = float(saved["net_liquidation_base"])
+            if isinstance(saved.get("net_liquidation_usd"), int | float):
+                status["net_liquidation_usd"] = float(saved["net_liquidation_usd"])
+            if isinstance(saved.get("usd_to_base_fx"), int | float):
+                status["usd_to_base_fx"] = float(saved["usd_to_base_fx"])
+            if isinstance(saved.get("cash_balances"), list):
+                status["cash_balances"] = saved["cash_balances"]
+            if status["net_liquidation_usd"] <= 0.0 and status["net_liquidation_base"] > 0.0:
+                if status["base_currency"] == "USD":
+                    status["net_liquidation_usd"] = round(status["net_liquidation_base"], 2)
+                elif status["base_currency"] == "PLN":
+                    fx = status["usd_to_base_fx"] if status["usd_to_base_fx"] > 1.01 else self._configured_usd_pln()
+                    status["net_liquidation_usd"] = round(status["net_liquidation_base"] / fx, 2)
+        return status
+
+    def preview_broker_sync(self) -> ReconcileDiffDict:
+        """Fetch read-only IBKR Flex snapshot and return non-destructive diff preview (zero writes)."""
+        with self._op_lock:
+            if isinstance(self.broker, IBKRFlexAdapter):
+                self.broker.fallback_usd_pln = self._configured_usd_pln()
+            snapshot = self.broker.fetch_snapshot()
+            positions = load_positions(self.positions_path)
+            return preview_flex_reconciliation(snapshot, positions, cache_dir=self.cache_dir)
+
+    def apply_broker_sync(self, *, update_haa_ibkr: bool = False) -> ReconcileDiffDict:
+        """Fetch read-only IBKR Flex snapshot, reconcile positions atomically, and save masked metadata."""
+        with self._op_lock:
+            if isinstance(self.broker, IBKRFlexAdapter):
+                self.broker.fallback_usd_pln = self._configured_usd_pln()
+            snapshot = self.broker.fetch_snapshot()
+            diff = apply_flex_reconciliation(self.positions_path, snapshot, cache_dir=self.cache_dir)
+            now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+            public_meta = {
+                "masked_account_id": snapshot["masked_account_id"],
+                "last_sync_at": now_iso,
+                "base_currency": snapshot["base_currency"],
+                "net_liquidation_base": snapshot["net_liquidation_base"],
+                "net_liquidation_usd": snapshot["net_liquidation_usd"],
+                "usd_to_base_fx": snapshot["usd_to_base_fx"],
+                "cash_balances": snapshot["cash_balances"],
+            }
+            self.db.set_meta("broker_status_json", json.dumps(public_meta, allow_nan=False))
+
+            updated_haa = False
+            if update_haa_ibkr and diff["ibkr_usd_total_est"] > 0:
+                self.update_strategy_board_settings({"haa_ibkr_usd": diff["ibkr_usd_total_est"]})
+                updated_haa = True
+            diff["updated_haa_ibkr_usd"] = updated_haa
+
+            self.db.add_alert(
+                "INFO",
+                f"BROKER:{snapshot['masked_account_id'] or 'IBKR'}",
+                "IBKR",
+                "BROKER_SYNC",
+                f"IBKR FLEX SYNC ({snapshot['masked_account_id']}): +{len(diff['new_open_positions'])} open, +{len(diff['new_closed_trades'])} closed",
+                f"Read-only Flex sync completed ({diff['preserved_manual_or_ike_count']} manual/IKE positions preserved untouched).",
+            )
+            return diff
 
     def _active_account_usd(self) -> float:
         cap_raw = self.db.get_meta("capital_summary_json") or "{}"

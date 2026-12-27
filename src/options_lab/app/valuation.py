@@ -355,16 +355,58 @@ def _mark_timeflies_tent(pos: Position, px: float, ep: float, bp: float, risk: f
     return _pack_unrealized(px, est_pnl, risk, bp, move_pct, is_estimate=True, mark_note=f"Est. tent mark (spot {move_pct:+.2f}%)")
 
 
+def _parse_spread_strikes_from_notes(notes: str, sign: float) -> tuple[float, float] | None:
+    """Extract (k_long, k_short) from spread notes like 'Bear Put Spread 260P/240P' or '160P/120P'."""
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[CPcp]\s*/\s*(\d+(?:\.\d+)?)\s*[CPcp]", notes or "")
+    if not m:
+        return None
+    a, b = float(m.group(1)), float(m.group(2))
+    if a <= 0 or b <= 0 or abs(a - b) < 1e-6:
+        return None
+    if sign < 0:  # Bear Put debit spread: long higher strike, short lower strike
+        return max(a, b), min(a, b)
+    return min(a, b), max(a, b)
+
+
 def _mark_option_spread_or_cake(pos: Position, inst: str, px: float, ep: float, sign: float, bp: float, risk: float, move_pct: float, ref_day: dt.date) -> OpenUnrealizedDict:
+    # Guard against option-premium values accidentally stored in `entry_price` instead of underlying spot
+    if inst == "option_spread" and ep > 0 and px > 0 and (ep < px * 0.15 or ep > px * 6.0):
+        return {
+            "live_price": px,
+            "unrealized_pnl_usd": None,
+            "unrealized_r": None,
+            "unrealized_bp_pct": None,
+            "underlying_move_pct": None,
+            "is_estimate": False,
+            "mark_note": "Entry price is not underlying spot — enable Flex Cost Basis & Unrealized PnL",
+        }
+
     days_held = _days_since(pos.entry_date, ref_day)
-    t_entry = 180.0 / 365.0
-    t_now = max(7.0 / 365.0, (180.0 - days_held) / 365.0)
+    init_dte_days = 180.0
+    rem_dte_days = max(7.0, 180.0 - days_held)
+    if pos.exit_by_date:
+        try:
+            exp_d = dt.date.fromisoformat(pos.exit_by_date[:10])
+            ent_d = dt.date.fromisoformat(pos.entry_date[:10]) if pos.entry_date else ref_day
+            init_dte_days = float(max(14, (exp_d - ent_d).days))
+            rem_dte_days = float(max(1, (exp_d - ref_day).days))
+        except ValueError:
+            pass
+    t_entry = init_dte_days / 365.0
+    t_now = rem_dte_days / 365.0
     opt_type: Literal["call", "put"] = "call" if sign > 0 else "put"
-    k_short = float(pos.target_price) if (pos.target_price and pos.target_price > 0) else (ep * (1.20 if sign > 0 else 0.80))
-    if (sign > 0 and k_short <= ep) or (sign < 0 and k_short >= ep):
-        k_short = ep * (1.20 if sign > 0 else 0.80)
-    v_entry = max(0.01, bs_price(ep, ep, t_entry, 0.045, 0.30, opt_type) - bs_price(ep, k_short, t_entry, 0.045, 0.30, opt_type))
-    v_now = max(0.0, bs_price(px, ep, t_now, 0.045, 0.30, opt_type) - bs_price(px, k_short, t_now, 0.045, 0.30, opt_type))
+
+    parsed_strikes = _parse_spread_strikes_from_notes(pos.notes, sign) if inst == "option_spread" else None
+    if parsed_strikes is not None:
+        k_long, k_short = parsed_strikes
+    else:
+        k_long = ep
+        k_short = float(pos.target_price) if (pos.target_price and pos.target_price > 0) else (ep * (1.20 if sign > 0 else 0.80))
+        if (sign > 0 and k_short <= ep) or (sign < 0 and k_short >= ep):
+            k_short = ep * (1.20 if sign > 0 else 0.80)
+
+    v_entry = max(0.01, bs_price(ep, k_long, t_entry, 0.045, 0.30, opt_type) - bs_price(ep, k_short, t_entry, 0.045, 0.30, opt_type))
+    v_now = max(0.0, bs_price(px, k_long, t_now, 0.045, 0.30, opt_type) - bs_price(px, k_short, t_now, 0.045, 0.30, opt_type))
     rel_chg = (v_now - v_entry) / v_entry
 
     if inst == "jdb_original":
@@ -373,7 +415,7 @@ def _mark_option_spread_or_cake(pos: Position, inst: str, px: float, ep: float, 
         est_pnl = round(cake_pnl + max(-cherry_cost, cherry_cost * rel_chg), 2)
         note = f"Est. Cake+Cherry (spot {move_pct:+.2f}%)"
     else:
-        max_width_rr = max(1.0, (abs(k_short - ep) / v_entry) - 1.0)
+        max_width_rr = max(1.0, (abs(k_short - k_long) / v_entry) - 1.0)
         est_pnl = round(max(-risk, min(risk * max_width_rr, risk * rel_chg)), 2)
         note = f"Est. BS spread (spot {move_pct:+.2f}%)"
     return _pack_unrealized(px, est_pnl, risk, bp, move_pct, is_estimate=True, mark_note=note)
@@ -386,10 +428,28 @@ def _estimate_open_unrealized(
 ) -> OpenUnrealizedDict:
     """
     Compute live unrealized PnL ($ and R-multiple) for any open position:
+      - Exact broker unrealized mark when synced via IBKR Flex (`broker_unrealized_pnl_usd`).
       - Exact live mark for `linear_shares` and `cme_micro_future`.
       - Conservative Black-Scholes / TimeFlies tent estimate (clearly tagged `is_estimate=True`)
         for `option_spread`, `jdb_original`, and `option_5leg`.
     """
+    bp, risk = float(pos.buying_power_usd or 0.0), float(pos.risk_usd or 0.0)
+    if pos.broker_unrealized_pnl_usd is not None:
+        live_px = float(quote.price) if quote is not None else None
+        ep_opt = float(pos.entry_price) if (pos.entry_price is not None and pos.entry_price > 0) else None
+        mv_pct = round(((live_px / ep_opt) - 1.0) * 100.0, 2) if (live_px is not None and ep_opt is not None) else None
+        upnl = round(float(pos.broker_unrealized_pnl_usd), 2)
+        note = f"IBKR Flex mark ({pos.broker_mark_as_of})" if pos.broker_mark_as_of else "IBKR Flex mark"
+        return {
+            "live_price": live_px,
+            "unrealized_pnl_usd": upnl,
+            "unrealized_r": round(upnl / risk, 2) if risk > 0 else None,
+            "unrealized_bp_pct": round((upnl / bp) * 100.0, 1) if bp > 0 else None,
+            "underlying_move_pct": mv_pct,
+            "is_estimate": False,
+            "mark_note": note,
+        }
+
     if quote is None or pos.entry_price is None or pos.entry_price <= 0:
         return {
             "live_price": quote.price if quote else None,
@@ -405,7 +465,6 @@ def _estimate_open_unrealized(
     px, ep = float(quote.price), float(pos.entry_price)
     move_pct = round(((px / ep) - 1.0) * 100.0, 2)
     sign = 1.0 if pos.direction == "long" else (-1.0 if pos.direction == "short" else 0.0)
-    bp, risk = float(pos.buying_power_usd or 0.0), float(pos.risk_usd or 0.0)
     inst = pos.instrument.lower()
 
     if inst in ("linear_shares", "shares", "stock", "etf_ucits"):

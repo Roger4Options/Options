@@ -122,6 +122,10 @@ def _get_jdb_feed(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
     h._send_json({"ok": True, "feed": build_jdb_feed_payload(ctrl.root_dir)})
 
 
+def _get_broker_status(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
+    h._send_json({"ok": True, "broker_status": ctrl.get_broker_status()})
+
+
 _GET_API_ROUTES: dict[str, Callable[[Any, Any, dict[str, list[str]]], None]] = {
     "/api/state": _get_state,
     "/api/journal/export.csv": _get_journal_csv,
@@ -131,6 +135,7 @@ _GET_API_ROUTES: dict[str, Callable[[Any, Any, dict[str, list[str]]], None]] = {
     "/api/discovery/chart": _get_discovery_chart,
     "/api/discovery/watchlist": _get_discovery_watchlist,
     "/api/jdb-feed": _get_jdb_feed,
+    "/api/broker/status": _get_broker_status,
 }
 
 
@@ -250,11 +255,23 @@ def _post_strategy_board_settings(ctrl: Any, body: Mapping[str, Any]) -> ApiResp
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
+def _post_broker_preview(ctrl: Any, _body: Mapping[str, Any]) -> ApiResponseDict:
+    diff = ctrl.preview_broker_sync()
+    return {"ok": True, "diff": diff}
+
+
+def _post_broker_sync(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    diff = ctrl.apply_broker_sync(update_haa_ibkr=bool(body.get("update_haa_ibkr", False)))
+    return {"ok": True, "diff": diff, "state": ctrl.get_state()}
+
+
 _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]] = {
     "/api/sync": _post_sync,
     "/api/custom-sync": _post_custom_sync,
     "/api/poll": _post_poll,
     "/api/strategy-board/settings": _post_strategy_board_settings,
+    "/api/broker/preview": _post_broker_preview,
+    "/api/broker/sync": _post_broker_sync,
     "/api/tools/spread-check": _post_spread_check,
     "/api/signals/fill": _post_signals_fill,
     "/api/signals/dismiss": _post_signals_dismiss,
@@ -301,16 +318,20 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
             *,
             extra_headers: dict[str, str] | None = None,
         ) -> None:
-            self.send_response(status)
-            self._send_security_headers()
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
-            if extra_headers:
-                for hk, hv in extra_headers.items():
-                    self.send_header(hk, hv)
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.send_response(status)
+                self._send_security_headers()
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                if extra_headers:
+                    for hk, hv in extra_headers.items():
+                        self.send_header(hk, hv)
+                self.end_headers()
+                if raw:
+                    self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                logger.debug("Client disconnected while sending response for %s", self.path)
 
         def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
             raw = json.dumps(payload, allow_nan=False).encode("utf-8")
@@ -355,9 +376,7 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                 self._send_bytes(cand.read_bytes(), "application/javascript; charset=utf-8")
                 return True
             if path == "/favicon.ico":
-                self.send_response(HTTPStatus.NO_CONTENT)
-                self._send_security_headers()
-                self.end_headers()
+                self._send_bytes(b"", "image/x-icon", status=HTTPStatus.NO_CONTENT)
                 return True
             return False
 
@@ -374,6 +393,8 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                     self._send_json({"ok": False, "error": "Not found"}, status=HTTPStatus.NOT_FOUND)
                     return
                 handler_fn(self, ctrl, urllib.parse.parse_qs(parsed.query))
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                logger.debug("Client aborted GET %s", self.path)
             except ValueError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception:
@@ -407,7 +428,11 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                     status=HTTPStatus.FORBIDDEN,
                 )
                 return
-            body, body_err = self._read_json_body()
+            try:
+                body, body_err = self._read_json_body()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                logger.debug("Client aborted POST body read for %s", self.path)
+                return
             if body_err is not None or body is None:
                 status_code, msg = body_err or (int(HTTPStatus.BAD_REQUEST), "Invalid JSON body.")
                 self._send_json({"ok": False, "error": msg}, status=status_code)
@@ -419,6 +444,8 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                 return
             try:
                 self._send_json(handler_fn(ctrl, body))
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                logger.debug("Client aborted POST %s", path)
             except (ValueError, KeyError, TypeError) as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             except Exception:

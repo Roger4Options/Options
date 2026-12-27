@@ -65,6 +65,10 @@ class Position:
     exit_by_date: str | None = None
     exit_date: str | None = None
     realized_pnl_usd: float | None = None
+    source: str = "manual"        # "manual" | "ibkr_flex" | "ike_external"
+    broker_ref: str = ""          # Optional broker conId / tradeID for idempotent sync
+    broker_unrealized_pnl_usd: float | None = None
+    broker_mark_as_of: str | None = None
 
 
 def load_positions(path: Path | None) -> list[Position]:
@@ -107,6 +111,14 @@ def load_positions(path: Path | None) -> list[Position]:
                     exit_by_date=row.get("exit_by_date"),
                     exit_date=row.get("exit_date"),
                     realized_pnl_usd=float(row["realized_pnl_usd"]) if row.get("realized_pnl_usd") is not None else None,
+                    source=str(row.get("source") or "manual"),
+                    broker_ref=str(row.get("broker_ref") or ""),
+                    broker_unrealized_pnl_usd=(
+                        float(row["broker_unrealized_pnl_usd"])
+                        if row.get("broker_unrealized_pnl_usd") is not None
+                        else None
+                    ),
+                    broker_mark_as_of=str(row["broker_mark_as_of"]) if row.get("broker_mark_as_of") else None,
                 )
             )
         except (ValueError, TypeError, KeyError) as exc:

@@ -12,6 +12,7 @@ import {
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
+import { renderBrokerSyncPanel } from "../../src/options_lab/app/static/js/broker.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -364,6 +365,44 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(!kpiHtml.includes("TF:"));
     assert.ok(!kpiHtml.includes("MR:"));
     assert.ok(elements.get("posBody").innerHTML.includes('data-action="void-pos"'));
+
+    // Verify Level 2A Broker Sync panel renders masked account, multi-currency cash, and preview diff safely
+    const brokerEl = makeEl();
+    elements.set("brokerSyncBox", brokerEl);
+    renderBrokerSyncPanel(
+      {
+        configured: true,
+        read_only: true,
+        masked_account_id: "U***543",
+        last_sync_at: "2026-12-27T12:00:00",
+        base_currency: "PLN",
+        net_liquidation_base: 77225,
+        net_liquidation_usd: 20872,
+        cash_balances: [
+          { currency: "USD", ending_cash: 4200, ending_settled_cash: 4200 },
+          { currency: "PLN", ending_cash: 30646, ending_settled_cash: 30646 },
+        ],
+      },
+      {
+        masked_account_id: "U***543",
+        as_of: "2026-12-26",
+        base_currency: "PLN",
+        net_liquidation_base: 77225,
+        ibkr_usd_total_est: 20872,
+        new_open_positions: [{ action: "add_open", symbol: "SPXS", sleeve: "haa", detail: "UCITS ETF" }],
+        updated_open_positions: [],
+        closed_open_positions: [],
+        new_closed_trades: [],
+        preserved_manual_or_ike_count: 2,
+        warnings: [],
+      },
+      false
+    );
+    assert.ok(brokerEl.innerHTML.includes("U***543"));
+    assert.ok(brokerEl.innerHTML.includes("77,225 PLN (~$20,872)"));
+    assert.ok(brokerEl.innerHTML.includes("30,646 PLN"));
+    assert.ok(brokerEl.innerHTML.includes("Accept &amp; Apply Sync"));
+    assert.ok(brokerEl.innerHTML.includes("2 manual/IKE untouched"));
   } finally {
     globalThis.document = origDoc;
   }
