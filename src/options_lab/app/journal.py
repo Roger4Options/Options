@@ -180,6 +180,7 @@ def compute_portfolio_analytics(
                 else 0.0,
                 "r_multiple": r_mult,
                 "notes": p.notes,
+                "source": p.source,
             }
         )
 
@@ -394,7 +395,7 @@ def _csv_safe_text(val: Any) -> str:
 
 
 def export_positions_csv(positions: list[Position]) -> str:
-    """Export full trade ledger (open + closed) as UTF-8 CSV for Excel / EU tax reporting."""
+    """Export full trade ledger (open + closed) as UTF-8 CSV for Excel / EU PIT-38 tax reporting."""
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -402,6 +403,8 @@ def export_positions_csv(positions: list[Position]) -> str:
             "ID", "Sleeve", "Status", "Symbol", "Category", "Instrument", "Direction", "Qty",
             "EntryDate", "ExitDate", "EntryPrice", "StopPrice", "K1Price", "TargetPrice",
             "BuyingPowerUSD", "RiskUSD", "RealizedPnLUSD", "RMultiple", "Notes",
+            "Source", "BrokerRef", "CommissionUSD", "FxRateToBase", "BaseCurrency",
+            "RealizedPnLBase", "BrokerUnrealizedPnLUSD",
         ]
     )
     for p in positions:
@@ -430,6 +433,13 @@ def export_positions_csv(positions: list[Position]) -> str:
                 p.realized_pnl_usd if p.realized_pnl_usd is not None else "",
                 r_mult,
                 _csv_safe_text(p.notes),
+                _csv_safe_text(p.source),
+                _csv_safe_text(p.broker_ref),
+                p.commission_usd if p.commission_usd is not None else "",
+                p.fx_rate_to_base if p.fx_rate_to_base is not None else "",
+                _csv_safe_text(p.base_currency or ""),
+                p.realized_pnl_base if p.realized_pnl_base is not None else "",
+                p.broker_unrealized_pnl_usd if p.broker_unrealized_pnl_usd is not None else "",
             ]
         )
     return buf.getvalue()

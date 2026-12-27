@@ -556,7 +556,9 @@ const brokerMod = createBrokerModule({
   getState: () => appState,
   renderAll,
   onMutation: invalidateRefresh,
+  switchTab,
 });
+brokerMod.bindEvents();
 
 // ── SINGLE DELEGATED EVENT DISPATCHER (CSP script-src 'self', zero inline onclick) ─
 function dispatchDataAction(el, e) {
@@ -661,6 +663,9 @@ function dispatchDataAction(el, e) {
       syncActiveProfile({ triggerBtn: el, closeSettings: false });
       break;
     }
+    case "broker-topbar-toggle": brokerMod.togglePopover(); break;
+    case "broker-topbar-portfolio": brokerMod.openPortfolioFromPopover(); break;
+    case "broker-topbar-preview": brokerMod.previewFromPopover(); break;
     case "broker-preview": brokerMod.previewSync(); break;
     case "broker-apply": brokerMod.applySync(); break;
     case "broker-cancel": brokerMod.cancelPreview(); break;

@@ -206,6 +206,7 @@ class ClosedTradeRowDict(TypedDict):
     return_pct: float
     r_multiple: float
     notes: str
+    source: NotRequired[str]
 
 
 class PortfolioAnalyticsDict(TypedDict):

@@ -69,6 +69,10 @@ class Position:
     broker_ref: str = ""          # Optional broker conId / tradeID for idempotent sync
     broker_unrealized_pnl_usd: float | None = None
     broker_mark_as_of: str | None = None
+    commission_usd: float | None = None
+    fx_rate_to_base: float | None = None
+    base_currency: str | None = None
+    realized_pnl_base: float | None = None
 
 
 def load_positions(path: Path | None) -> list[Position]:
@@ -119,6 +123,16 @@ def load_positions(path: Path | None) -> list[Position]:
                         else None
                     ),
                     broker_mark_as_of=str(row["broker_mark_as_of"]) if row.get("broker_mark_as_of") else None,
+                    commission_usd=(
+                        float(row["commission_usd"]) if row.get("commission_usd") is not None else None
+                    ),
+                    fx_rate_to_base=(
+                        float(row["fx_rate_to_base"]) if row.get("fx_rate_to_base") is not None else None
+                    ),
+                    base_currency=str(row["base_currency"]) if row.get("base_currency") else None,
+                    realized_pnl_base=(
+                        float(row["realized_pnl_base"]) if row.get("realized_pnl_base") is not None else None
+                    ),
                 )
             )
         except (ValueError, TypeError, KeyError) as exc:

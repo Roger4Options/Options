@@ -176,7 +176,7 @@ class TestHAAStrategy(unittest.TestCase):
                         "--preset",
                         "balanced",
                         "--account",
-                        "190000",
+                        "100000",
                         "--deposit",
                         "0",
                         "--collateral-pct",
@@ -191,7 +191,7 @@ class TestHAAStrategy(unittest.TestCase):
                     ]
                 )
             self.assertEqual(rc, 0)
-            self.assertIn("190,000 PLN", md_pln.read_text(encoding="utf-8"))
+            self.assertIn("100,000 PLN", md_pln.read_text(encoding="utf-8"))
             self.assertEqual(json.loads(j_pln.read_text(encoding="utf-8"))["currency"], "PLN")
 
 

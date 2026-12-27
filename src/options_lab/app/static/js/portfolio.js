@@ -193,9 +193,12 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     const closeBtn = qtp.triggered
       ? `<button type="button" class="success sm" data-action="close-pos" data-id="${encPid}" title="${esc(qtp.note)}">Close (+50% TP)</button>`
       : `<button type="button" class="danger sm" data-action="close-pos" data-id="${encPid}">Close</button>`;
+    const srcTag = p.source === "ibkr_flex"
+      ? ` <span class="badge b-armed" title="Synced read-only from IBKR Flex">IBKR</span>`
+      : (p.source === "ike_external" ? ` <span class="badge b-neutral" title="External IKE account">IKE</span>` : "");
     return `
     <tr style="${qtp.triggered ? "background:rgba(34,197,94,0.06);" : ""}">
-      <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(sleeveShortLabel(p.sleeve))} · ${esc(p.entry_date)}</div></td>
+      <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(sleeveShortLabel(p.sleeve))} · ${esc(p.entry_date)}${srcTag}</div></td>
       <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(humanCategory(p.category))}</div></td>
       <td class="nowrap">${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(String(p.direction || "").toUpperCase())} x${esc(p.qty)}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? "b-invalid" : (mk.dte <= 14 ? "b-approach" : "b-neutral")}">${esc(mk.dte_label)}</span>` : ""}</td>
       <td class="mono right nowrap">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
@@ -272,9 +275,12 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
   renderJournalCurve(jrn.equity_curve || []);
   document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {
     const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
+    const srcBadge = tr.source === "ibkr_flex"
+      ? ` <span class="badge b-armed" title="Synced from IBKR Flex">IBKR</span>`
+      : (tr.source === "ike_external" ? ` <span class="badge b-neutral">IKE</span>` : "");
     return `<tr>
       <td class="mono">${esc(tr.exit_date)}</td>
-      <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(sleeveShortLabel(tr.sleeve))})</span></td>
+      <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(sleeveShortLabel(tr.sleeve))})</span>${srcBadge}</td>
       <td>${esc(humanInstrument(tr.instrument))} x${esc(tr.qty)}</td>
       <td class="mono right">${fmtUsd(tr.risk_usd)}</td>
       <td class="mono right" style="color:${col}"><b>${tr.return_pct >= 0 ? "+" : ""}${esc(tr.return_pct)}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)})</span></td>

@@ -12,7 +12,7 @@ import {
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
-import { renderBrokerSyncPanel } from "../../src/options_lab/app/static/js/broker.js";
+import { renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -350,6 +350,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
           entry_date: "2026-12-27",
           buying_power_usd: 5000,
           risk_usd: 750,
+          source: "ibkr_flex",
         },
       ],
       totUnrl: 205,
@@ -365,30 +366,35 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(!kpiHtml.includes("TF:"));
     assert.ok(!kpiHtml.includes("MR:"));
     assert.ok(elements.get("posBody").innerHTML.includes('data-action="void-pos"'));
+    assert.ok(elements.get("posBody").innerHTML.includes(">IBKR<"));
 
-    // Verify Level 2A Broker Sync panel renders masked account, multi-currency cash, and preview diff safely
+    // Verify Level 2A Broker Sync panel + Topbar multi-currency cash popover render safely
     const brokerEl = makeEl();
+    const topbarEl = makeEl();
     elements.set("brokerSyncBox", brokerEl);
+    elements.set("brokerTopbarHost", topbarEl);
+    const sampleBrokerStatus = {
+      configured: true,
+      read_only: true,
+      masked_account_id: "U***543",
+      last_sync_at: "2026-12-27T12:00:00",
+      base_currency: "PLN",
+      net_liquidation_base: 80000,
+      net_liquidation_usd: 20000,
+      usd_to_base_fx: 4.0,
+      cash_balances: [
+        { currency: "USD", ending_cash: 10000, ending_settled_cash: 10000 },
+        { currency: "PLN", ending_cash: 25000, ending_settled_cash: 25000 },
+      ],
+    };
     renderBrokerSyncPanel(
-      {
-        configured: true,
-        read_only: true,
-        masked_account_id: "U***543",
-        last_sync_at: "2026-12-27T12:00:00",
-        base_currency: "PLN",
-        net_liquidation_base: 77225,
-        net_liquidation_usd: 20872,
-        cash_balances: [
-          { currency: "USD", ending_cash: 4200, ending_settled_cash: 4200 },
-          { currency: "PLN", ending_cash: 30646, ending_settled_cash: 30646 },
-        ],
-      },
+      sampleBrokerStatus,
       {
         masked_account_id: "U***543",
         as_of: "2026-12-26",
         base_currency: "PLN",
-        net_liquidation_base: 77225,
-        ibkr_usd_total_est: 20872,
+        net_liquidation_base: 80000,
+        ibkr_usd_total_est: 20000,
         new_open_positions: [{ action: "add_open", symbol: "SPXS", sleeve: "haa", detail: "UCITS ETF" }],
         updated_open_positions: [],
         closed_open_positions: [],
@@ -399,10 +405,18 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
       false
     );
     assert.ok(brokerEl.innerHTML.includes("U***543"));
-    assert.ok(brokerEl.innerHTML.includes("77,225 PLN (~$20,872)"));
-    assert.ok(brokerEl.innerHTML.includes("30,646 PLN"));
+    assert.ok(brokerEl.innerHTML.includes("80,000 PLN (~$20,000)"));
+    assert.ok(brokerEl.innerHTML.includes("FX 4.0000"));
+    assert.ok(brokerEl.innerHTML.includes("25,000 PLN"));
     assert.ok(brokerEl.innerHTML.includes("Accept &amp; Apply Sync"));
     assert.ok(brokerEl.innerHTML.includes("2 manual/IKE untouched"));
+
+    renderBrokerTopbarPill(sampleBrokerStatus, true, false);
+    assert.ok(topbarEl.innerHTML.includes("IBKR U***543"));
+    assert.ok(topbarEl.innerHTML.includes("80,000 PLN (~$20.0k)"));
+    assert.ok(topbarEl.innerHTML.includes("4.0000 PLN/USD"));
+    assert.ok(topbarEl.innerHTML.includes("25,000 PLN"));
+    assert.ok(topbarEl.innerHTML.includes('data-action="broker-topbar-preview"'));
   } finally {
     globalThis.document = origDoc;
   }

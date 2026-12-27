@@ -262,18 +262,18 @@ def preview_flex_reconciliation(
     }
 
 
-def _find_matching_closed_pnl(
+def _find_matching_closed_trade(
     pos: Position,
     trades: Sequence[BrokerTradeDict],
     used_trade_refs: set[str],
-) -> tuple[float, str]:
+) -> tuple[float, str, BrokerTradeDict | None]:
     for tr in trades:
         if tr["broker_ref"] in used_trade_refs:
             continue
         if tr["symbol"].upper() == pos.symbol.upper():
             used_trade_refs.add(tr["broker_ref"])
-            return round(tr["realized_pnl_usd"] + tr["commission_usd"], 2), tr["trade_date"]
-    return 0.0, dt.date.today().isoformat()
+            return round(tr["realized_pnl_usd"] + tr["commission_usd"], 2), tr["trade_date"], tr
+    return 0.0, dt.date.today().isoformat(), None
 
 
 def apply_flex_reconciliation(
@@ -310,6 +310,8 @@ def apply_flex_reconciliation(
             cur.entry_price = _resolve_entry_price(bp, cur.entry_date, cache_dir, existing_entry_price=cur.entry_price)
             cur.broker_unrealized_pnl_usd = round(bp["unrealized_pnl_usd"], 2) if bp["has_unrealized_pnl"] else None
             cur.broker_mark_as_of = snapshot["as_of"] if bp["has_unrealized_pnl"] else None
+            cur.fx_rate_to_base = bp["fx_rate_to_base"]
+            cur.base_currency = snapshot["base_currency"]
 
         # 2. Add new IBKR open positions
         for add_item in diff["new_open_positions"]:
@@ -340,6 +342,8 @@ def apply_flex_reconciliation(
                     broker_ref=bp["broker_ref"],
                     broker_unrealized_pnl_usd=round(bp["unrealized_pnl_usd"], 2) if bp["has_unrealized_pnl"] else None,
                     broker_mark_as_of=snapshot["as_of"] if bp["has_unrealized_pnl"] else None,
+                    fx_rate_to_base=bp["fx_rate_to_base"],
+                    base_currency=snapshot["base_currency"],
                 )
             )
             existing_refs.add(bp["broker_ref"])
@@ -350,10 +354,15 @@ def apply_flex_reconciliation(
             cur = open_ibkr_by_ref.get(cls_item["broker_ref"])
             if cur is None or cur.source != "ibkr_flex":
                 continue
-            pnl_val, ex_date = _find_matching_closed_pnl(cur, closed_trades, used_trade_refs)
+            pnl_val, ex_date, matched_tr = _find_matching_closed_trade(cur, closed_trades, used_trade_refs)
             cur.status = "closed"
             cur.exit_date = ex_date
             cur.realized_pnl_usd = pnl_val
+            if matched_tr is not None:
+                cur.commission_usd = round(matched_tr["commission_usd"], 2)
+                cur.fx_rate_to_base = matched_tr["fx_rate_to_base"]
+                cur.base_currency = snapshot["base_currency"]
+                cur.realized_pnl_base = round(matched_tr["realized_pnl_base"] + matched_tr["commission_base"], 2)
 
         # 4. Append remaining closed IBKR trades idempotently for Journal / PIT-38 Tax CSV
         tr_by_ref = {t["broker_ref"]: t for t in closed_trades}
@@ -365,6 +374,7 @@ def apply_flex_reconciliation(
             if tr is None:
                 continue
             net_pnl_usd = round(tr["realized_pnl_usd"] + tr["commission_usd"], 2)
+            net_pnl_base = round(tr["realized_pnl_base"] + tr["commission_base"], 2)
             notional_usd = round(abs(tr["proceeds_usd"]), 2)
             pid = _next_unique_id(existing_ids, tr["inferred_sleeve"], tr["trade_date"], tr["symbol"], "IBKRC")
             positions.append(
@@ -388,6 +398,10 @@ def apply_flex_reconciliation(
                     )[:240],
                     source="ibkr_flex",
                     broker_ref=tref,
+                    commission_usd=round(tr["commission_usd"], 2),
+                    fx_rate_to_base=tr["fx_rate_to_base"],
+                    base_currency=snapshot["base_currency"],
+                    realized_pnl_base=net_pnl_base,
                 )
             )
             existing_refs.add(tref)

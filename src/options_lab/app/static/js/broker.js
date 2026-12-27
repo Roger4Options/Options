@@ -1,4 +1,4 @@
-// Level 2A Read-Only IBKR Flex Sync panel (env-var credentials only, Preview -> Accept flow).
+// Level 2A Read-Only IBKR Flex Sync panel & Topbar multi-currency cash popover (env-var auth only).
 
 import { esc, fmtUsd } from "./formatters.js";
 
@@ -10,6 +10,83 @@ function fmtCcy(ccy, val) {
   if (c === "USD") return `$${s}`;
   if (c === "EUR") return `€${s}`;
   return `${s} ${c}`;
+}
+
+function fmtShortUsd(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n >= 1000) return `$${(n / 1000).toFixed(1)}k`;
+  return fmtUsd(n);
+}
+
+export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false) {
+  const host = document.getElementById("brokerTopbarHost");
+  if (!host) return;
+  const st = status || {};
+  const hasSync = Boolean(st.masked_account_id || Number(st.net_liquidation_base || 0) > 0);
+  if (!st.configured && !hasSync) {
+    host.innerHTML = "";
+    return;
+  }
+
+  const baseCcy = String(st.base_currency || "USD").toUpperCase();
+  const nlvBase = Number(st.net_liquidation_base || 0);
+  const nlvUsd = Number(st.net_liquidation_usd || 0);
+  const fx = Number(st.usd_to_base_fx || 1);
+  const dotCls = st.configured ? (nlvBase > 0 ? "dot-ok" : "dot-warn") : "dot-off";
+  const acctLbl = st.masked_account_id ? `IBKR ${st.masked_account_id}` : "IBKR Flex";
+  let valPart = "";
+  if (nlvBase > 0) {
+    const usdSub = baseCcy !== "USD" && nlvUsd > 0 ? ` (~${fmtShortUsd(nlvUsd)})` : "";
+    valPart = ` · ${fmtCcy(baseCcy, nlvBase)}${usdSub}`;
+  } else if (st.configured) {
+    valPart = " · Ready";
+  } else {
+    valPart = " · Local";
+  }
+
+  let popHtml = "";
+  if (popoverOpen) {
+    const cashRows = (st.cash_balances || []).length
+      ? (st.cash_balances || []).map(c => `
+          <div class="broker-cash-row">
+            <span class="mono"><b>${esc(c.currency)}</b></span>
+            <span class="mono"><b>${esc(fmtCcy(c.currency, c.ending_cash))}</b> <span class="muted">(Settled ${esc(fmtCcy(c.currency, c.ending_settled_cash))})</span></span>
+          </div>`).join("")
+      : `<div class="muted" style="padding:4px 0;">No cash snapshot synced yet.</div>`;
+    const fxRow = baseCcy !== "USD" && fx > 1.01
+      ? `<div class="muted" style="font-size:11px;margin-top:2px;">FX: <span class="mono">${esc(fx.toFixed(4))} ${esc(baseCcy)}/USD</span> &middot; Est. <b class="mono">${esc(fmtUsd(nlvUsd))}</b></div>`
+      : "";
+    const syncBtn = st.configured
+      ? `<button type="button" class="primary sm" data-action="broker-topbar-preview" ${busy ? "disabled" : ""}>${busy ? "Fetching..." : "Preview Sync"}</button>`
+      : `<span class="badge b-neutral">Token Not Set</span>`;
+    popHtml = `
+      <div class="broker-popover" role="dialog" aria-label="IBKR Account Cash Breakdown">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+          <strong>${esc(acctLbl)}</strong>
+          <span class="badge ${st.configured ? "b-entry" : "b-neutral"}">${st.configured ? "READ-ONLY" : "LOCAL"}</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:6px;">
+          Last sync: <span class="mono">${esc(st.last_sync_at || "never")}</span>
+          ${nlvBase > 0 ? ` &middot; NLV <b class="mono">${esc(fmtCcy(baseCcy, nlvBase))}</b>` : ""}
+          ${fxRow}
+        </div>
+        <div style="border-top:1px solid var(--border);margin:6px 0;padding-top:4px;">
+          ${cashRows}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;">
+          ${syncBtn}
+          <button type="button" class="ghost sm" data-action="broker-topbar-portfolio">Open Portfolio &rarr;</button>
+        </div>
+      </div>`;
+  }
+
+  host.innerHTML = `
+    <button type="button" class="broker-pill" data-action="broker-topbar-toggle" aria-expanded="${popoverOpen ? "true" : "false"}" title="IBKR Read-Only Broker Cash &amp; Sync">
+      <span class="${dotCls}"></span>
+      <span class="mono">${esc(acctLbl + valPart)}</span>
+    </button>
+    ${popHtml}`;
 }
 
 export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) {
@@ -24,7 +101,11 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
   const nlvBase = Number(st.net_liquidation_base || 0);
   const nlvUsd = Number(st.net_liquidation_usd || 0);
   const baseCcy = String(st.base_currency || "USD").toUpperCase();
+  const fx = Number(st.usd_to_base_fx || 1);
   const usdHint = baseCcy !== "USD" && nlvUsd > 0 ? ` (~${fmtUsd(nlvUsd)})` : "";
+  const fxChip = baseCcy !== "USD" && fx > 1.01
+    ? `<span class="badge b-neutral mono" title="USD to ${esc(baseCcy)} Flex FX rate">FX ${esc(fx.toFixed(4))}</span>`
+    : "";
   const nlvTxt = nlvBase > 0
     ? ` &middot; NLV <b>${esc(fmtCcy(baseCcy, nlvBase))}${esc(usdHint)}</b>`
     : "";
@@ -43,6 +124,7 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
           <span class="muted">Last sync: <b class="mono">${esc(st.last_sync_at || "never")}</b>${nlvTxt}</span>
           ${cashChips}
+          ${fxChip}
         </div>
         <button type="button" class="primary sm" data-action="broker-preview" ${busy ? "disabled" : ""}>${busy ? "Fetching Flex..." : "Preview IBKR Sync"}</button>
       </div>`;
@@ -110,13 +192,50 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
     </div>`;
 }
 
-export function createBrokerModule({ api, showToast, getState, renderAll, onMutation }) {
+export function createBrokerModule({ api, showToast, getState, renderAll, onMutation, switchTab }) {
   let pendingDiff = null;
   let busy = false;
+  let popoverOpen = false;
 
   function renderCurrent() {
     const st = getState();
-    renderBrokerSyncPanel(st && st.broker_status, pendingDiff, busy);
+    const bs = st && st.broker_status;
+    renderBrokerTopbarPill(bs, popoverOpen, busy);
+    renderBrokerSyncPanel(bs, pendingDiff, busy);
+  }
+
+  function bindEvents() {
+    document.addEventListener("click", (e) => {
+      if (!popoverOpen) return;
+      const host = document.getElementById("brokerTopbarHost");
+      if (host && !host.contains(e.target)) {
+        popoverOpen = false;
+        renderCurrent();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && popoverOpen) {
+        popoverOpen = false;
+        renderCurrent();
+      }
+    });
+  }
+
+  function togglePopover() {
+    popoverOpen = !popoverOpen;
+    renderCurrent();
+  }
+
+  function openPortfolioFromPopover() {
+    popoverOpen = false;
+    renderCurrent();
+    if (switchTab) switchTab("portfolio");
+  }
+
+  async function previewFromPopover() {
+    popoverOpen = false;
+    if (switchTab) switchTab("portfolio");
+    await previewSync();
   }
 
   async function previewSync() {
@@ -161,5 +280,14 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     renderCurrent();
   }
 
-  return { renderCurrent, previewSync, applySync, cancelPreview };
+  return {
+    bindEvents,
+    renderCurrent,
+    togglePopover,
+    openPortfolioFromPopover,
+    previewFromPopover,
+    previewSync,
+    applySync,
+    cancelPreview,
+  };
 }
