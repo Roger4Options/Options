@@ -112,6 +112,19 @@ def build_position_chart_payload(
     chart["position_id"] = pos.id
     chart["entry_date"] = pos.entry_date
     chart["spread_suggestions"] = []  # Hide pre-trade spread narrower for already-open positions
+    bp_u = float(pos.buying_power_usd or 0.0)
+    risk_u = float(pos.risk_usd or 0.0)
+    b_unrl = float(pos.broker_unrealized_pnl_usd) if getattr(pos, "broker_unrealized_pnl_usd", None) is not None else None
+    chart["position_mark"] = {
+        "source": str(getattr(pos, "source", "manual") or "manual"),
+        "buying_power_usd": round(bp_u, 2),
+        "risk_usd": round(risk_u, 2),
+        "broker_unrealized_pnl_usd": round(b_unrl, 2) if b_unrl is not None else None,
+        "broker_mark_as_of": getattr(pos, "broker_mark_as_of", None),
+        "est_mark_value_usd": round(bp_u + b_unrl, 2) if (b_unrl is not None and bp_u > 0) else None,
+        "unrealized_bp_pct": round((b_unrl / bp_u) * 100.0, 1) if (b_unrl is not None and bp_u > 0) else None,
+        "unrealized_r": round(b_unrl / risk_u, 2) if (b_unrl is not None and risk_u > 0) else None,
+    }
     return chart
 
 

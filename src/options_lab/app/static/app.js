@@ -36,6 +36,7 @@ import { createBrokerModule } from "./js/broker.js";
 let appState = null;
 let lastStateSig = "";
 let activeFilter = "ALL";
+let selectedTaxYear = "";
 let selectedStrategyDetail = null;
 let activeTodaySleeve = null;
 let boardSaveBusy = false;
@@ -398,7 +399,7 @@ function renderAll(state, force = false) {
   document.getElementById("armedSummaryHint").textContent = `Monitoring ${armedCount} armed setups across watchlist`;
   renderActionDesk(queue, armedCount, false);
   renderRadarTable();
-  renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr });
+  renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr, selectedTaxYear });
   brokerMod.renderCurrent();
   renderAlertsFeedList(alerts);
 }
@@ -430,7 +431,7 @@ const modalsMod = createModalsModule({
   onMutation: invalidateRefresh,
 });
 modalsMod.bindEvents();
-const { closeAllModals, openFillModal, openManualFillModal, closePos, voidPos, syncActiveProfile } = modalsMod;
+const { closeAllModals, openFillModal, openManualFillModal, closePos, voidPos, editPos, syncActiveProfile } = modalsMod;
 
 const vizMod = createVizModalModule({
   api,
@@ -574,6 +575,11 @@ function dispatchDataAction(el, e) {
     case "dismiss-sig": if (el.dataset.key) dismissSig(el.dataset.key); break;
     case "close-pos": if (el.dataset.id) closePos(safeDecode(el.dataset.id)); break;
     case "void-pos": if (el.dataset.id) voidPos(safeDecode(el.dataset.id)); break;
+    case "edit-pos": if (el.dataset.id) editPos(safeDecode(el.dataset.id)); break;
+    case "set-tax-year":
+      selectedTaxYear = el.dataset.year || "ALL";
+      if (appState) renderAll(appState, true);
+      break;
     case "copy-ticket": copyInspectorTicket(el); break;
     case "apply-spread-preset": applySpreadPreset(Number(el.dataset.idx || 0)); break;
     case "inspect-symbol": if (el.dataset.sym) inspectGlobalSymbol(safeDecode(el.dataset.sym)); break;

@@ -288,6 +288,44 @@ def close_position(
         raise KeyError(f"Position id not found: {position_id}")
 
 
+def update_position(
+    path: Path,
+    position_id: str,
+    *,
+    sleeve: str | None = None,
+    stop_price: float | None = None,
+    k1_price: float | None = None,
+    target_price: float | None = None,
+    notes: str | None = None,
+) -> Position:
+    """Update Sleeve, Stop/K1/Target (pass 0 to clear), or Notes on an open position."""
+    norm_sleeve = _normalize_sleeve(sleeve) if sleeve is not None else None
+    sp_f = _require_finite(stop_price, "stop_price") if stop_price is not None else None
+    k1_f = _require_finite(k1_price, "k1_price") if k1_price is not None else None
+    tp_f = _require_finite(target_price, "target_price") if target_price is not None else None
+    if (sp_f is not None and sp_f < 0) or (k1_f is not None and k1_f < 0) or (tp_f is not None and tp_f < 0):
+        raise ValueError("Stop, K1, and Target prices must be non-negative.")
+    with _positions_file_lock(path):
+        positions = load_positions(path)
+        for p in positions:
+            if p.id == position_id:
+                if p.status != "open":
+                    raise ValueError(f"Position '{position_id}' is closed and cannot be edited.")
+                if norm_sleeve is not None:
+                    p.sleeve = norm_sleeve
+                if sp_f is not None:
+                    p.stop_price = round(sp_f, 2) if sp_f > 0 else None
+                if k1_f is not None:
+                    p.k1_price = round(k1_f, 2) if k1_f > 0 else None
+                if tp_f is not None:
+                    p.target_price = round(tp_f, 2) if tp_f > 0 else None
+                if notes is not None:
+                    p.notes = str(notes).strip()[:240]
+                save_positions(path, positions)
+                return p
+        raise KeyError(f"Position id not found: {position_id}")
+
+
 def delete_position(path: Path, position_id: str) -> Position:
     """Remove a mistyped open position without polluting closed-trade journal or tax CSV."""
     with _positions_file_lock(path):

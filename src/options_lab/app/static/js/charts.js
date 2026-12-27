@@ -151,6 +151,19 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     return (a === "—" && b === "—") ? "Defined-Risk Spread" : `${a} / ${b}`;
   };
 
+  const pm = (c.is_open_position && c.position_mark) ? c.position_mark : null;
+  const hasBrokerMark = Boolean(pm && pm.broker_unrealized_pnl_usd != null);
+  const brokerMarkCard = hasBrokerMark
+    ? (() => {
+        const upnl = Number(pm.broker_unrealized_pnl_usd);
+        const col = upnl >= 0 ? "var(--green)" : "var(--red)";
+        const costTxt = pm.buying_power_usd > 0 ? `${fmtUsd(pm.buying_power_usd)} &rarr; ${fmtUsd(pm.est_mark_value_usd)}` : "";
+        const pctTxt = pm.unrealized_bp_pct != null ? ` (${pm.unrealized_bp_pct >= 0 ? "+" : ""}${esc(pm.unrealized_bp_pct)}%)` : "";
+        const asOf = pm.broker_mark_as_of ? ` · ${esc(pm.broker_mark_as_of)}` : "";
+        return `<div class="viz-stat"><span>IBKR Exact Mark${asOf}</span><b class="mono" style="color:${col}">${upnl >= 0 ? "+" : ""}${fmtUsd(upnl)}${pctTxt}${costTxt ? ` <span class="muted" style="font-weight:500;">(${costTxt})</span>` : ""}</b></div>`;
+      })()
+    : "";
+
   if (isMr) {
     document.getElementById("vizMetrics").innerHTML = `
       <div class="viz-stat"><span>Live / Micro</span><b class="mono">${esc(lv.live)} (${esc(mrm.micro || "Micro")})</b></div>
@@ -159,6 +172,7 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       <div class="viz-stat"><span>SMA200 Regime</span><b class="mono" style="color:${mrm.above_trend ? "var(--green)" : "var(--red)"}">${mrm.above_trend ? "ABOVE" : "BELOW"} (${esc(mrm.trend_ma ?? "—")})</b></div>
       <div class="viz-stat"><span>SMA5 / Prev High Exit</span><b class="mono" style="color:var(--green)">${esc(mrm.sma5 ?? "—")} / ${esc(mrm.prev_high ?? "—")}</b></div>
       <div class="viz-stat"><span>Hard Stop (-3&times;ATR)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
+      ${brokerMarkCard}
     `;
   } else if (fib) {
     document.getElementById("vizMetrics").innerHTML = `
@@ -167,7 +181,7 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       <div class="viz-stat"><span>Fib Hard Stop (69.44%)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
       <div class="viz-stat"><span>Fib Anchor (0% / 100%)</span><b class="mono">${esc(fib.anchor_low)} / ${esc(fib.anchor_high)}</b></div>
       <div class="viz-stat"><span>Primary Target (MA200)</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
-      <div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>
+      ${hasBrokerMark ? brokerMarkCard : `<div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>`}
     `;
   } else {
     const trigLbl = c.is_open_position ? "Entry Fill" : "Entry Trigger";
@@ -178,7 +192,7 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       <div class="viz-stat"><span>Hard Stop (SL)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
       <div class="viz-stat"><span>K1 Milestone</span><b class="mono" style="color:var(--text)">${fmtPx(lv.k1)}</b></div>
       <div class="viz-stat"><span>Primary Target</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
-      <div class="viz-stat"><span>${c.is_open_position ? "Live R/R" : "Live / Trigger R/R"}</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>
+      ${hasBrokerMark ? brokerMarkCard : `<div class="viz-stat"><span>${c.is_open_position ? "Live R/R" : "Live / Trigger R/R"}</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>`}
     `;
   }
 

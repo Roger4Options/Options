@@ -95,7 +95,7 @@ export function renderTimefliesStatusCard({ cap, macro, sigs, queue, upMac, stra
   }).join("");
 }
 
-export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr }) {
+export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr, selectedTaxYear = "" }) {
   const exp = state.directional_exposure || {};
   const capCol = exp.cap_breached ? "var(--red)" : (exp.near_cap ? "var(--amber)" : "var(--green)");
   const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
@@ -206,7 +206,7 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       <td class="mono right">${maxPotHtml}</td>
       <td class="mono right nowrap">${esc(p.stop_price ?? "—")} / ${esc(p.k1_price ?? "—")} / ${esc(p.target_price ?? (p.exit_by_date || "—"))}</td>
       <td class="right" style="white-space:nowrap;">
-        <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-pos-viz" data-id="${encPid}">Chart</button>${closeBtn}<button type="button" class="ghost sm" style="margin-left:4px;color:var(--muted);" data-action="void-pos" data-id="${encPid}" title="Delete mistyped open trade (excluded from Journal &amp; Tax CSV)">Void</button>
+        <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-pos-viz" data-id="${encPid}">Chart</button><button type="button" class="ghost sm" style="margin-right:4px;" data-action="edit-pos" data-id="${encPid}" title="Edit Sleeve, Stop, K1, Target &amp; Notes (kept across IBKR syncs)">Edit</button>${closeBtn}<button type="button" class="ghost sm" style="margin-left:4px;color:var(--muted);" data-action="void-pos" data-id="${encPid}" title="Delete mistyped open trade (excluded from Journal &amp; Tax CSV)">Void</button>
       </td>
     </tr>`;
   }).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:26px;">No open live positions yet. Click "Mark Filled" on any entry signal to log one.</td></tr>`;
@@ -272,6 +272,38 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       <div class="sub">${jrn.has_estimated_marks ? "Linear/Fut exact · Options BS/tent est." : "Live mark-to-market"}</div>
     </div>
   `;
+  const taxHost = document.getElementById("taxSummaryHost");
+  if (taxHost) {
+    const tMap = (jrn && jrn.tax_summary) || {};
+    const years = Object.keys(tMap).filter(k => k !== "ALL").sort().reverse();
+    const activeYr = tMap[selectedTaxYear] ? selectedTaxYear : (years[0] || "ALL");
+    const row = tMap[activeYr] || {
+      taxable_trades: 0, taxable_pnl_usd: 0, taxable_pnl_pln: 0,
+      commissions_usd: 0, commissions_pln: 0, est_belka_tax_pln: 0,
+      ike_taxfree_trades: 0, ike_taxfree_pnl_pln: 0,
+    };
+    const yrBtns = [...years, "ALL"].map(y =>
+      `<button type="button" class="${y === activeYr ? "primary" : "ghost"} sm" data-action="set-tax-year" data-year="${esc(y)}">${esc(y === "ALL" ? "All Years" : y)}</button>`
+    ).join("");
+    const fmtPln = (v) => `${Math.round(Number(v) || 0).toLocaleString("en-US")} PLN`;
+    const tCol = row.taxable_pnl_pln >= 0 ? "var(--green)" : "var(--red)";
+    const csvQs = activeYr === "ALL" ? "taxable_only=1" : `year=${encodeURIComponent(activeYr)}&taxable_only=1`;
+    taxHost.innerHTML = `
+      <div class="quick-risk-card" style="margin-bottom:0;padding:10px 14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+            <strong>Polish PIT-38 / Belka Summary</strong>
+            <span style="display:inline-flex;gap:4px;">${yrBtns}</span>
+            <span class="muted">&middot; Taxable (${esc(row.taxable_trades)}): <b class="mono" style="color:${tCol}">${row.taxable_pnl_pln >= 0 ? "+" : ""}${esc(fmtPln(row.taxable_pnl_pln))}</b> (${row.taxable_pnl_usd >= 0 ? "+" : ""}${fmtUsd(row.taxable_pnl_usd)})</span>
+            <span class="muted">&middot; Comm: <b class="mono">${fmtUsd(row.commissions_usd)}</b></span>
+            <span class="muted">&middot; Est. 19% Belka: <b class="mono" style="color:var(--amber)">${esc(fmtPln(row.est_belka_tax_pln))}</b></span>
+            ${row.ike_taxfree_trades > 0 ? `<span class="badge b-entry mono">IKE 0% Tax: ${row.ike_taxfree_pnl_pln >= 0 ? "+" : ""}${esc(fmtPln(row.ike_taxfree_pnl_pln))}</span>` : ""}
+          </div>
+          <a href="/api/journal/export.csv?${csvQs}" download="options_lab_pit38_${esc(activeYr.toLowerCase())}.csv" class="btn-link" style="font-size:11.5px;padding:4px 9px;">PIT-38 CSV (${esc(activeYr)})</a>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:4px;">Informational estimate using synced execution FX — verify final PIT-38 amounts against official NBP D-1 rates &amp; IBKR annual tax statement.</div>
+      </div>`;
+  }
   renderJournalCurve(jrn.equity_curve || []);
   document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {
     const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";

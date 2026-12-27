@@ -12,7 +12,7 @@ import {
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
-import { renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
+import { createBrokerModule, renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -281,7 +281,7 @@ test("strategy_board.js renders Playbook, 6 cards, dual USD/PLN HAA detail, and 
   }
 });
 
-test("portfolio.js renders 6-sleeve attribution and respects active vs inactive sleeves", () => {
+test("portfolio.js renders 6-sleeve attribution and respects active vs inactive sleeves", async () => {
   const elements = new Map();
   const makeEl = () => ({ innerHTML: "", textContent: "", style: {} });
   for (const id of [
@@ -293,6 +293,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     "posUnrlHeader",
     "posBody",
     "journalKpis",
+    "taxSummaryHost",
     "journalCurveHost",
     "closedBody",
   ]) {
@@ -337,6 +338,32 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
         equity_curve: [],
         closed_trades: [],
         open_marks: {},
+        tax_summary: {
+          "2026": {
+            year: "2026",
+            taxable_trades: 2,
+            taxable_pnl_usd: 500,
+            taxable_pnl_pln: 2000,
+            commissions_usd: 4,
+            commissions_pln: 16,
+            est_belka_tax_pln: 380,
+            ike_taxfree_trades: 1,
+            ike_taxfree_pnl_usd: 250,
+            ike_taxfree_pnl_pln: 1000,
+          },
+          ALL: {
+            year: "ALL",
+            taxable_trades: 2,
+            taxable_pnl_usd: 500,
+            taxable_pnl_pln: 2000,
+            commissions_usd: 4,
+            commissions_pln: 16,
+            est_belka_tax_pln: 380,
+            ike_taxfree_trades: 1,
+            ike_taxfree_pnl_usd: 250,
+            ike_taxfree_pnl_pln: 1000,
+          },
+        },
       },
       openPos: [
         {
@@ -366,9 +393,15 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(!kpiHtml.includes("TF:"));
     assert.ok(!kpiHtml.includes("MR:"));
     assert.ok(elements.get("posBody").innerHTML.includes('data-action="void-pos"'));
+    assert.ok(elements.get("posBody").innerHTML.includes('data-action="edit-pos"'));
     assert.ok(elements.get("posBody").innerHTML.includes(">IBKR<"));
+    const taxHtml = elements.get("taxSummaryHost").innerHTML;
+    assert.ok(taxHtml.includes("Polish PIT-38 / Belka Summary"));
+    assert.ok(taxHtml.includes("380 PLN"));
+    assert.ok(taxHtml.includes("IKE 0% Tax"));
+    assert.ok(taxHtml.includes("year=2026&taxable_only=1"));
 
-    // Verify Level 2A Broker Sync panel + Topbar multi-currency cash popover render safely
+    // Verify Level 2A Broker Sync panel + Cash Deployment bar + FX Sync checkbox + Stale Topbar pill
     const brokerEl = makeEl();
     const topbarEl = makeEl();
     elements.set("brokerSyncBox", brokerEl);
@@ -377,11 +410,14 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
       configured: true,
       read_only: true,
       masked_account_id: "U***543",
-      last_sync_at: "2026-12-27T12:00:00",
+      last_sync_at: "2026-12-20T12:00:00",
       base_currency: "PLN",
       net_liquidation_base: 80000,
       net_liquidation_usd: 20000,
       usd_to_base_fx: 4.0,
+      is_stale: true,
+      age_hours: 120,
+      pending_changes_count: 2,
       cash_balances: [
         { currency: "USD", ending_cash: 10000, ending_settled_cash: 10000 },
         { currency: "PLN", ending_cash: 25000, ending_settled_cash: 25000 },
@@ -395,6 +431,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
         base_currency: "PLN",
         net_liquidation_base: 80000,
         ibkr_usd_total_est: 20000,
+        usd_to_base_fx: 4.0,
         new_open_positions: [{ action: "add_open", symbol: "SPXS", sleeve: "haa", detail: "UCITS ETF" }],
         updated_open_positions: [],
         closed_open_positions: [],
@@ -402,11 +439,14 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
         preserved_manual_or_ike_count: 2,
         warnings: [],
       },
-      false
+      false,
+      [{ symbol: "MCD", source: "ibkr_flex", buying_power_usd: 2000 }]
     );
     assert.ok(brokerEl.innerHTML.includes("U***543"));
     assert.ok(brokerEl.innerHTML.includes("80,000 PLN (~$20,000)"));
     assert.ok(brokerEl.innerHTML.includes("FX 4.0000"));
+    assert.ok(brokerEl.innerHTML.includes("Cash vs. Deployed:"));
+    assert.ok(brokerEl.innerHTML.includes("chkBrokerSyncFx"));
     assert.ok(brokerEl.innerHTML.includes("25,000 PLN"));
     assert.ok(brokerEl.innerHTML.includes("Accept &amp; Apply Sync"));
     assert.ok(brokerEl.innerHTML.includes("2 manual/IKE untouched"));
@@ -415,8 +455,34 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(topbarEl.innerHTML.includes("IBKR U***543"));
     assert.ok(topbarEl.innerHTML.includes("80,000 PLN (~$20.0k)"));
     assert.ok(topbarEl.innerHTML.includes("4.0000 PLN/USD"));
+    assert.ok(topbarEl.innerHTML.includes("2 upd"));
+    assert.ok(topbarEl.innerHTML.includes("2 Flex update(s) ready"));
     assert.ok(topbarEl.innerHTML.includes("25,000 PLN"));
     assert.ok(topbarEl.innerHTML.includes('data-action="broker-topbar-preview"'));
+
+    // Verify applySync() preserves checked chkBrokerSyncHaa BEFORE re-rendering innerHTML
+    const chkHaa = { checked: true };
+    const chkFx = { checked: false };
+    elements.set("chkBrokerSyncHaa", chkHaa);
+    elements.set("chkBrokerSyncFx", chkFx);
+    let sentBody = null;
+    const mod = createBrokerModule({
+      api: async (url, method, body) => {
+        if (url === "/api/broker/preview") {
+          return { diff: { masked_account_id: "U***543", as_of: "2026-12-26", base_currency: "PLN", net_liquidation_base: 80000, ibkr_usd_total_est: 20000, usd_to_base_fx: 4.0, new_open_positions: [], updated_open_positions: [], closed_open_positions: [], new_closed_trades: [], preserved_manual_or_ike_count: 0, warnings: [] } };
+        }
+        sentBody = body;
+        return { state: { broker_status: sampleBrokerStatus } };
+      },
+      showToast: () => {},
+      getState: () => ({ broker_status: sampleBrokerStatus, positions: { open_positions: [] } }),
+      renderAll: () => {},
+    });
+    await mod.previewSync();
+    chkHaa.checked = true;
+    chkFx.checked = false;
+    await mod.applySync();
+    assert.deepEqual(sentBody, { update_haa_ibkr: true, update_usd_pln: false });
   } finally {
     globalThis.document = origDoc;
   }

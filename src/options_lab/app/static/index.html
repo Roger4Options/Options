@@ -167,6 +167,7 @@
       </div>
 
       <div class="journal-kpis" id="journalKpis"></div>
+      <div id="taxSummaryHost" style="margin-bottom:14px;"></div>
 
       <div class="split-2">
         <div class="chart-box" id="journalCurveHost"></div>
@@ -649,6 +650,45 @@
       <div class="modal-foot">
         <button type="button" id="btnCancelClosePos" class="ghost">Cancel</button>
         <button type="button" id="btnConfirmClosePos" class="danger">Confirm Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: EDIT OPEN POSITION (Sleeve + Stop/K1/Target/Notes) ═══════ -->
+  <div class="modal-backdrop" id="editPosModal" role="dialog" aria-modal="true" aria-labelledby="editPosTitle" aria-hidden="true">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <div>
+          <h3 id="editPosTitle">Edit Position</h3>
+          <div class="muted" id="editPosSubtitle" style="margin-top:3px;">Sleeve &amp; levels are preserved across future IBKR Flex syncs.</div>
+        </div>
+      </div>
+      <div id="editPosSuggestRow" style="display:none;margin-bottom:10px;padding:8px 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel-2);font-size:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span id="editPosSuggestText" class="muted"></span>
+          <button type="button" id="btnApplyRadarLevels" class="primary sm">Apply Radar Levels</button>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row" style="grid-column: 1 / -1;">
+          <label for="eSleeve">Strategy Sleeve</label>
+          <select id="eSleeve">
+            <option value="jdb">JDB Convexity</option>
+            <option value="haa">HAA Collateral</option>
+            <option value="timeflies">TimeFlies 5-Leg</option>
+            <option value="mean_reversion">2-Day Dips (RSI2+IBS)</option>
+            <option value="jade_lizard">Jade Lizard</option>
+            <option value="vix_curl">VIX Panic Curl</option>
+          </select>
+        </div>
+        <div class="form-row"><label for="eStop">Hard Stop (SL)</label><input id="eStop" type="number" step="0.01" min="0" placeholder="Leave blank to clear" /></div>
+        <div class="form-row"><label for="eK1">K1 Milestone</label><input id="eK1" type="number" step="0.01" min="0" placeholder="Optional" /></div>
+        <div class="form-row" style="grid-column: 1 / -1;"><label for="eTarget">Primary Target</label><input id="eTarget" type="number" step="0.01" min="0" placeholder="Optional" /></div>
+      </div>
+      <div class="form-row"><label for="eNotes">Notes</label><input id="eNotes" type="text" maxlength="240" /></div>
+      <div class="modal-foot">
+        <button type="button" id="btnCancelEditPos" class="ghost">Cancel</button>
+        <button type="button" id="btnSaveEditPos" class="success">Save Changes</button>
       </div>
     </div>
   </div>

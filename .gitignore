@@ -35,6 +35,7 @@ config/social.json
 data/ibkr_*.xml
 data/broker_*.json
 options_lab_journal*.csv
+options_lab_pit38*.csv
 scripts/start_options_lab.ps1
 docs/guides/operating_cadence.md
 out/

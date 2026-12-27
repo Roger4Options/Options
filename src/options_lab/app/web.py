@@ -93,6 +93,7 @@ from options_lab.portfolio.positions import (
     close_position,
     delete_position,
     load_positions,
+    update_position,
 )
 
 logger = logging.getLogger(__name__)
@@ -177,6 +178,7 @@ class SignalAppController:
         self._op_lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._broker_pending_changes: int = 0
 
         saved_active = self.db.get_meta("active_profile")
         default_name = (profile_override.get("name") if profile_override else None) or profile_name or saved_active or "small_20k"
@@ -363,6 +365,21 @@ class SignalAppController:
                 elif status["base_currency"] == "PLN":
                     fx = status["usd_to_base_fx"] if status["usd_to_base_fx"] > 1.01 else self._configured_usd_pln()
                     status["net_liquidation_usd"] = round(status["net_liquidation_base"] / fx, 2)
+        age_h: float | None = None
+        is_stale = False
+        ls = str(status.get("last_sync_at") or "")
+        if ls and ls != "never":
+            try:
+                dt_last = dt.datetime.fromisoformat(ls.replace("Z", "+00:00"))
+                if dt_last.tzinfo is None:
+                    dt_last = dt_last.replace(tzinfo=dt.UTC)
+                age_h = round(max(0.0, (dt.datetime.now(dt.UTC) - dt_last).total_seconds() / 3600.0), 1)
+                is_stale = age_h >= 24.0
+            except ValueError:
+                pass
+        status["age_hours"] = age_h
+        status["is_stale"] = is_stale
+        status["pending_changes_count"] = int(self._broker_pending_changes)
         return status
 
     def preview_broker_sync(self) -> ReconcileDiffDict:
@@ -372,15 +389,36 @@ class SignalAppController:
                 self.broker.fallback_usd_pln = self._configured_usd_pln()
             snapshot = self.broker.fetch_snapshot()
             positions = load_positions(self.positions_path)
-            return preview_flex_reconciliation(snapshot, positions, cache_dir=self.cache_dir)
+            diff = preview_flex_reconciliation(snapshot, positions, cache_dir=self.cache_dir)
+            self._broker_pending_changes = (
+                len(diff["new_open_positions"])
+                + len(diff["updated_open_positions"])
+                + len(diff["closed_open_positions"])
+                + len(diff["new_closed_trades"])
+            )
+            return diff
 
-    def apply_broker_sync(self, *, update_haa_ibkr: bool = False) -> ReconcileDiffDict:
+    def start_broker_startup_check(self) -> None:
+        """Non-destructively peek at IBKR Flex in a background daemon thread so stale/new fills surface in Topbar."""
+        if not self.broker.is_configured:
+            return
+
+        def _bg_peek() -> None:
+            try:
+                self.preview_broker_sync()
+            except (OSError, RuntimeError, ValueError):
+                logger.debug("Non-destructive IBKR Flex startup peek skipped", exc_info=True)
+
+        threading.Thread(target=_bg_peek, name="options-lab-flex-peek", daemon=True).start()
+
+    def apply_broker_sync(self, *, update_haa_ibkr: bool = False, update_usd_pln: bool = False) -> ReconcileDiffDict:
         """Fetch read-only IBKR Flex snapshot, reconcile positions atomically, and save masked metadata."""
         with self._op_lock:
             if isinstance(self.broker, IBKRFlexAdapter):
                 self.broker.fallback_usd_pln = self._configured_usd_pln()
             snapshot = self.broker.fetch_snapshot()
             diff = apply_flex_reconciliation(self.positions_path, snapshot, cache_dir=self.cache_dir)
+            self._broker_pending_changes = 0
             now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
             public_meta = {
                 "masked_account_id": snapshot["masked_account_id"],
@@ -393,11 +431,16 @@ class SignalAppController:
             }
             self.db.set_meta("broker_status_json", json.dumps(public_meta, allow_nan=False))
 
-            updated_haa = False
+            board_updates: dict[str, Any] = {}
             if update_haa_ibkr and diff["ibkr_usd_total_est"] > 0:
-                self.update_strategy_board_settings({"haa_ibkr_usd": diff["ibkr_usd_total_est"]})
-                updated_haa = True
-            diff["updated_haa_ibkr_usd"] = updated_haa
+                board_updates["haa_ibkr_usd"] = diff["ibkr_usd_total_est"]
+            fx_live = float(snapshot.get("usd_to_base_fx") or 0.0)
+            if update_usd_pln and snapshot["base_currency"] == "PLN" and 1.01 < fx_live <= 20.0:
+                board_updates["usd_pln_rate"] = round(fx_live, 4)
+            if board_updates:
+                self.update_strategy_board_settings(board_updates)
+            diff["updated_haa_ibkr_usd"] = "haa_ibkr_usd" in board_updates
+            diff["updated_usd_pln_rate"] = "usd_pln_rate" in board_updates
 
             self.db.add_alert(
                 "INFO",
@@ -648,6 +691,41 @@ class SignalAppController:
             )
             return {"position_id": pos_id, "symbol": removed.symbol, "status": "deleted"}
 
+    def edit_open_position(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Edit Sleeve, Stop/K1/Target, or Notes on an open position (preserved across IBKR Flex syncs)."""
+        pos_id = str(body.get("id") or "").strip()
+        if not pos_id:
+            raise ValueError("Missing position 'id'.")
+        sleeve = str(body["sleeve"]).strip().lower() if body.get("sleeve") is not None else None
+
+        def _opt_px(key: str) -> float | None:
+            if key not in body:
+                return None
+            raw = body.get(key)
+            if raw is None or str(raw).strip() == "":
+                return 0.0  # Clear field cleanly
+            return _finite_float(raw, key, min_val=0.0)
+
+        notes = str(body["notes"]) if "notes" in body and body.get("notes") is not None else None
+        with self._op_lock:
+            pos = update_position(
+                self.positions_path,
+                pos_id,
+                sleeve=sleeve,
+                stop_price=_opt_px("stop_price"),
+                k1_price=_opt_px("k1_price"),
+                target_price=_opt_px("target_price"),
+                notes=notes,
+            )
+            return {
+                "position_id": pos.id,
+                "sleeve": pos.sleeve,
+                "stop_price": pos.stop_price,
+                "k1_price": pos.k1_price,
+                "target_price": pos.target_price,
+                "notes": pos.notes,
+            }
+
     def log_manual_position(self, body: Mapping[str, Any]) -> MarkFilledResultDict:
         """Log a filled position directly from Jade Lizard, VIX Curl, or HAA drawers into Portfolio."""
         with self._op_lock:
@@ -808,6 +886,7 @@ def run_web_app(
     )
 
     ctrl.start_background_watcher()
+    ctrl.start_broker_startup_check()
     server = ThreadingHTTPServer((host, port), _make_handler(ctrl))
     url = f"http://{host}:{port}"
     print(f"\n=== Options Lab Signal-to-Entry App running at {url} ===", flush=True)

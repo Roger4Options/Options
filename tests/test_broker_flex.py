@@ -608,6 +608,178 @@ class TestBrokerFlexLevel2A(unittest.TestCase):
             self.assertIn("Source,BrokerRef,CommissionUSD,FxRateToBase,BaseCurrency,RealizedPnLBase,BrokerUnrealizedPnLUSD", csv_out)
             self.assertIn("ibkr_flex,IBKR-TRD:T777888,-1.25,4.1,PLN,404.88,", csv_out)
 
+    def test_phase2a_polish_edit_position_fx_sync_pit38_chart_mark_and_stale_status(self) -> None:
+        from options_lab.app.journal import compute_pit38_summary, export_positions_csv
+        from options_lab.app.visualizer import build_position_chart_payload
+
+        pln_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabPolish" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U5566778" fromDate="20261201" toDate="20261226" whenGenerated="20261227;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="80000.00" />
+      <OpenPositions>
+        <OpenPosition levelOfDetail="SUMMARY" conid="500101" symbol="MCD   270617P00260000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 260 P" currency="USD" position="1"
+          positionValue="620.00" costBasisMoney="700.00" fifoPnlUnrealized="0" fxRateToBase="3.95" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="500102" symbol="MCD   270617P00240000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 240 P" currency="USD" position="-1"
+          positionValue="-270.00" costBasisMoney="-250.00" fifoPnlUnrealized="0" fxRateToBase="3.95" multiplier="100" expiry="20270617" />
+      </OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="EXECUTION" tradeID="T91001" symbol="XSP  261222P00580000" underlyingSymbol="XSP"
+          assetCategory="OPT" description="XSP 22DEC26 580 P" currency="USD" tradeDate="20261222"
+          buySell="BUY" openCloseIndicator="C" quantity="1" tradePrice="0.50" proceeds="-50.0"
+          ibCommission="-1.00" fifoPnlRealized="201.0" fxRateToBase="4.00" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap = parse_flex_statement_xml(pln_xml)
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            cache_dir = tdir / "cache"
+            cache_dir.mkdir()
+            (cache_dir / "MCD_30y_1d.csv").write_text(
+                "date,open,high,low,close\n"
+                + "\n".join(f"2026-11-{d:02d},280.0,285.0,278.0,282.0" for d in range(1, 29))
+                + "\n2026-12-26,286.0,290.0,285.0,288.0\n",
+                encoding="utf-8",
+            )
+            ctrl = SignalAppController(
+                ROOT,
+                profile_name="small_20k",
+                db_path=tdir / "signals.db",
+                positions_path=tdir / "positions.json",
+                alerts_cfg_path=tdir / "alerts.json",
+                cache_dir=cache_dir,
+            )
+            # Pre-seed an external IKE tax-free closed trade in 2026 so PIT-38 separates taxable vs 0% IKE
+            save_positions(
+                ctrl.positions_path,
+                [
+                    Position(
+                        id="HAA-2026-11-30-SPXS",
+                        sleeve="haa",
+                        status="closed",
+                        symbol="SPXS",
+                        category="IKE_External",
+                        instrument="etf_ucits",
+                        direction="long",
+                        qty=10,
+                        entry_date="2026-06-01",
+                        exit_date="2026-11-30",
+                        buying_power_usd=5000.0,
+                        risk_usd=750.0,
+                        realized_pnl_usd=500.0,
+                        source="ike_external",
+                        base_currency="PLN",
+                        realized_pnl_base=2000.0,
+                    )
+                ],
+            )
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(ctrl))
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                hdrs = {
+                    "Host": f"127.0.0.1:{port}",
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                    "X-OptionsLab-Client": "1",
+                }
+                captured_board: dict[str, object] = {}
+                with (
+                    mock.patch.object(ctrl.broker, "fetch_snapshot", return_value=snap),
+                    mock.patch.object(ctrl, "update_strategy_board_settings", side_effect=lambda b: captured_board.update(b)),
+                ):
+                    # 1. Sync with update_usd_pln=True updates FX rate (3.95) in HAA settings
+                    conn.request(
+                        "POST",
+                        "/api/broker/sync",
+                        body=json.dumps({"update_haa_ibkr": True, "update_usd_pln": True}),
+                        headers=hdrs,
+                    )
+                    r1 = conn.getresponse()
+                    d1 = json.loads(r1.read().decode("utf-8"))
+                    self.assertEqual(r1.status, 200)
+                    self.assertTrue(d1["diff"]["updated_usd_pln_rate"])
+                    self.assertEqual(captured_board["usd_pln_rate"], 3.95)
+
+                    # 2. Edit synced MCD position (change sleeve + set Stop/K1/Target/Notes)
+                    open_mcd = next(p for p in load_positions(ctrl.positions_path) if p.symbol == "MCD")
+                    conn.request(
+                        "POST",
+                        "/api/positions/edit",
+                        body=json.dumps(
+                            {
+                                "id": open_mcd.id,
+                                "sleeve": "vix_curl",
+                                "stop_price": 305.5,
+                                "k1_price": 265.0,
+                                "target_price": 240.0,
+                                "notes": "Custom structural levels",
+                            }
+                        ),
+                        headers=hdrs,
+                    )
+                    r2 = conn.getresponse()
+                    d2 = json.loads(r2.read().decode("utf-8"))
+                    self.assertEqual(r2.status, 200)
+                    self.assertEqual(d2["result"]["stop_price"], 305.5)
+
+                    # Re-syncing IBKR Flex MUST NEVER overwrite user's edited Sleeve, Stop, K1, Target, or Notes!
+                    apply_flex_reconciliation(ctrl.positions_path, snap, cache_dir=cache_dir)
+                    after_resync = next(p for p in load_positions(ctrl.positions_path) if p.id == open_mcd.id)
+                    self.assertEqual(after_resync.sleeve, "vix_curl")
+                    self.assertEqual(after_resync.stop_price, 305.5)
+                    self.assertEqual(after_resync.k1_price, 265.0)
+                    self.assertEqual(after_resync.target_price, 240.0)
+                    self.assertEqual(after_resync.notes, "Custom structural levels")
+
+                    # 3. Position chart payload includes exact IBKR mark (Cost $450 -> Mark $350, -$100)
+                    chart = build_position_chart_payload(after_resync, cache_dir, live_price=288.0)
+                    pm = chart["position_mark"]
+                    self.assertEqual(pm["buying_power_usd"], 450.0)
+                    self.assertEqual(pm["broker_unrealized_pnl_usd"], -100.0)
+                    self.assertEqual(pm["est_mark_value_usd"], 350.0)
+
+                    # 4. PIT-38 tax summary separates IBKR taxable (+800 PLN -> 152 PLN 19% Belka) vs IKE (2000 PLN 0% tax)
+                    all_pos = load_positions(ctrl.positions_path)
+                    tax = compute_pit38_summary(all_pos)
+                    self.assertIn("2026", tax)
+                    self.assertEqual(tax["2026"]["taxable_trades"], 1)
+                    self.assertAlmostEqual(tax["2026"]["taxable_pnl_pln"], 800.0, places=2)
+                    self.assertAlmostEqual(tax["2026"]["est_belka_tax_pln"], 152.0, places=2)
+                    self.assertEqual(tax["2026"]["ike_taxfree_trades"], 1)
+                    self.assertAlmostEqual(tax["2026"]["ike_taxfree_pnl_pln"], 2000.0, places=2)
+
+                    # Year-filtered taxable-only CSV excludes open MCD and excludes IKE SPXS!
+                    conn.request("GET", "/api/journal/export.csv?year=2026&taxable_only=1", headers={"Host": f"127.0.0.1:{port}"})
+                    rcsv = conn.getresponse()
+                    csv_body = rcsv.read().decode("utf-8")
+                    self.assertEqual(rcsv.status, 200)
+                    self.assertIn("XSP", csv_body)
+                    self.assertNotIn("SPXS", csv_body)
+                    self.assertNotIn("MCD", csv_body)
+                    self.assertEqual(export_positions_csv(all_pos, year="2025", taxable_only=True).count("\n"), 1)
+
+                    # 5. Stale sync detection (>24h ago sets is_stale=True)
+                    ctrl.db.set_meta(
+                        "broker_status_json",
+                        json.dumps({"masked_account_id": "U***778", "last_sync_at": "2026-12-20T12:00:00+00:00", "base_currency": "PLN", "net_liquidation_base": 80000.0}),
+                    )
+                    st = ctrl.get_broker_status()
+                    self.assertTrue(st["is_stale"])
+                    self.assertGreater(st["age_hours"] or 0.0, 24.0)
+                conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

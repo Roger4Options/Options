@@ -7,6 +7,8 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
   let manualFillMeta = null;
   let closePosIdPending = null;
   let voidPosIdPending = null;
+  let editPosIdPending = null;
+  let editPosSuggestedSig = null;
   let lastSyncedAcct = 20000;
   let lastTierAcct = 20000;
   let syncBusy = false;
@@ -192,6 +194,36 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       okBtn.className = "danger";
     }
     openDialog(document.getElementById("closePosModal"));
+  }
+
+  function editPos(id) {
+    const appState = getState();
+    const openList = (appState && appState.positions && appState.positions.open_positions) || [];
+    const pos = openList.find(p => p.id === id);
+    if (!pos) return;
+    editPosIdPending = id;
+    const sigs = (appState && appState.signals) || [];
+    editPosSuggestedSig = sigs.find(
+      s => String(s.symbol || "").toUpperCase() === String(pos.symbol || "").toUpperCase() && (Number(s.stop_price) > 0 || Number(s.target_price) > 0)
+    ) || null;
+    document.getElementById("editPosTitle").textContent = `Edit ${pos.symbol} (${pos.id})`;
+    const slvSel = document.getElementById("eSleeve");
+    if (slvSel && [...slvSel.options].some(o => o.value === pos.sleeve)) slvSel.value = pos.sleeve;
+    document.getElementById("eStop").value = pos.stop_price != null && Number(pos.stop_price) > 0 ? String(pos.stop_price) : "";
+    document.getElementById("eK1").value = pos.k1_price != null && Number(pos.k1_price) > 0 ? String(pos.k1_price) : "";
+    document.getElementById("eTarget").value = pos.target_price != null && Number(pos.target_price) > 0 ? String(pos.target_price) : "";
+    document.getElementById("eNotes").value = String(pos.notes || "");
+    const sugRow = document.getElementById("editPosSuggestRow");
+    if (sugRow) {
+      if (editPosSuggestedSig) {
+        sugRow.style.display = "block";
+        document.getElementById("editPosSuggestText").textContent =
+          `Radar match: SL ${editPosSuggestedSig.stop_price || "—"} / K1 ${editPosSuggestedSig.k1_price || "—"} / Target ${editPosSuggestedSig.target_price || "—"}`;
+      } else {
+        sugRow.style.display = "none";
+      }
+    }
+    openDialog(document.getElementById("editPosModal"));
   }
 
   function updateCustomVisibility() {
@@ -380,6 +412,64 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       voidPosIdPending = null;
       closeDialog(document.getElementById("closePosModal"));
     };
+    const cancelEditBtn = document.getElementById("btnCancelEditPos");
+    if (cancelEditBtn) {
+      cancelEditBtn.onclick = () => {
+        editPosIdPending = null;
+        editPosSuggestedSig = null;
+        closeDialog(document.getElementById("editPosModal"));
+      };
+    }
+    const applyRadarBtn = document.getElementById("btnApplyRadarLevels");
+    if (applyRadarBtn) {
+      applyRadarBtn.onclick = () => {
+        if (!editPosSuggestedSig) return;
+        if (Number(editPosSuggestedSig.stop_price) > 0) document.getElementById("eStop").value = String(editPosSuggestedSig.stop_price);
+        if (Number(editPosSuggestedSig.k1_price) > 0) document.getElementById("eK1").value = String(editPosSuggestedSig.k1_price);
+        if (Number(editPosSuggestedSig.target_price) > 0) document.getElementById("eTarget").value = String(editPosSuggestedSig.target_price);
+        showToast("Loaded Radar Stop / K1 / Target levels — click Save Changes to apply.", "info");
+      };
+    }
+    const saveEditBtn = document.getElementById("btnSaveEditPos");
+    if (saveEditBtn) {
+      saveEditBtn.onclick = async (e) => {
+        if (!editPosIdPending) return;
+        const btn = e.currentTarget;
+        const orig = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Saving...";
+        try {
+          if (onMutation) onMutation();
+          const parseOpt = (elId) => {
+            const raw = String(document.getElementById(elId)?.value || "").trim();
+            if (!raw) return "";
+            const n = parseFloat(raw);
+            if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid price in ${elId}`);
+            return n;
+          };
+          const res = await api("/api/positions/edit", "POST", {
+            id: editPosIdPending,
+            sleeve: document.getElementById("eSleeve").value,
+            stop_price: parseOpt("eStop"),
+            k1_price: parseOpt("eK1"),
+            target_price: parseOpt("eTarget"),
+            notes: document.getElementById("eNotes").value,
+          });
+          if (onMutation) onMutation();
+          const savedId = editPosIdPending;
+          editPosIdPending = null;
+          editPosSuggestedSig = null;
+          closeDialog(document.getElementById("editPosModal"));
+          renderAll(res.state, true);
+          showToast(`Saved levels & sleeve for ${savedId} (protected from Flex overwrite).`, "success");
+        } catch (err) {
+          showToast(err.message || "Could not save position edits.", "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      };
+    }
     document.getElementById("btnConfirmClosePos").onclick = async (e) => {
       if (!closePosIdPending && !voidPosIdPending) return;
       const btn = e.currentTarget;
@@ -516,6 +606,7 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     openManualFillModal,
     closePos,
     voidPos,
+    editPos,
     syncActiveProfile,
     openSettingsModal,
     closeSettingsModal,

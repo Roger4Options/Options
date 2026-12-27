@@ -209,6 +209,19 @@ class ClosedTradeRowDict(TypedDict):
     source: NotRequired[str]
 
 
+class Pit38YearSummaryDict(TypedDict):
+    year: str
+    taxable_trades: int
+    taxable_pnl_usd: float
+    taxable_pnl_pln: float
+    commissions_usd: float
+    commissions_pln: float
+    est_belka_tax_pln: float
+    ike_taxfree_trades: int
+    ike_taxfree_pnl_usd: float
+    ike_taxfree_pnl_pln: float
+
+
 class PortfolioAnalyticsDict(TypedDict):
     open_marks: dict[str, OpenPositionMarkDict]
     total_unrealized_pnl_usd: float | None
@@ -227,6 +240,7 @@ class PortfolioAnalyticsDict(TypedDict):
     by_sleeve: dict[str, SleeveAnalyticsDict]
     equity_curve: list[EquityCurvePointDict]
     closed_trades: list[ClosedTradeRowDict]
+    tax_summary: NotRequired[dict[str, Pit38YearSummaryDict]]
 
 
 class CategoryExposureDict(TypedDict):

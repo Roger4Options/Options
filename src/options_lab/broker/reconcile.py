@@ -251,6 +251,7 @@ def preview_flex_reconciliation(
         "base_currency": snapshot["base_currency"],
         "net_liquidation_base": snapshot["net_liquidation_base"],
         "ibkr_usd_total_est": _estimate_ibkr_usd_total(snapshot),
+        "usd_to_base_fx": snapshot["usd_to_base_fx"],
         "cash_balances": list(snapshot.get("cash_balances") or []),
         "new_open_positions": new_open,
         "updated_open_positions": updated_open,

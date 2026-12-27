@@ -98,6 +98,9 @@ class BrokerStatusDict(TypedDict):
     usd_to_base_fx: float
     cash_balances: list[BrokerCashBalanceDict]
     missing_env_vars: list[str]
+    is_stale: NotRequired[bool]
+    age_hours: NotRequired[float | None]
+    pending_changes_count: NotRequired[int]
 
 
 class ReconcileItemDict(TypedDict):
@@ -117,6 +120,7 @@ class ReconcileDiffDict(TypedDict):
     base_currency: str
     net_liquidation_base: float
     ibkr_usd_total_est: float
+    usd_to_base_fx: NotRequired[float]
     cash_balances: list[BrokerCashBalanceDict]
     new_open_positions: list[ReconcileItemDict]
     updated_open_positions: list[ReconcileItemDict]
@@ -126,3 +130,4 @@ class ReconcileDiffDict(TypedDict):
     warnings: list[str]
     applied: bool
     updated_haa_ibkr_usd: NotRequired[bool]
+    updated_usd_pln_rate: NotRequired[bool]

@@ -63,12 +63,25 @@ def _get_state(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
     h._send_json(ctrl.get_state())
 
 
-def _get_journal_csv(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
-    csv_bytes = export_positions_csv(load_positions(ctrl.positions_path)).encode("utf-8")
+def _get_journal_csv(h: Any, ctrl: Any, qs: dict[str, list[str]]) -> None:
+    raw_yr = (qs.get("year") or [""])[0].strip()
+    year: str | None = None
+    if raw_yr and raw_yr.upper() != "ALL":
+        if not (len(raw_yr) == 4 and raw_yr.isdigit()):
+            h._send_json({"ok": False, "error": "Invalid 'year' parameter (expected 4-digit YYYY)."}, status=HTTPStatus.BAD_REQUEST)
+            return
+        year = raw_yr
+    taxable_only = (qs.get("taxable_only") or [""])[0].strip().lower() in ("1", "true", "yes")
+    csv_bytes = export_positions_csv(
+        load_positions(ctrl.positions_path),
+        year=year,
+        taxable_only=taxable_only,
+    ).encode("utf-8")
+    fname = f"options_lab_pit38_{year or 'all'}.csv" if taxable_only else (f"options_lab_journal_{year}.csv" if year else "options_lab_journal.csv")
     h._send_bytes(
         csv_bytes,
         "text/csv; charset=utf-8",
-        extra_headers={"Content-Disposition": 'attachment; filename="options_lab_journal.csv"'},
+        extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 
@@ -200,6 +213,11 @@ def _post_positions_add(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "result": res, "state": ctrl.get_state()}
 
 
+def _post_positions_edit(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    res = ctrl.edit_open_position(body)
+    return {"ok": True, "result": res, "state": ctrl.get_state()}
+
+
 def _post_discovery_inspect(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     sym = str(body.get("symbol", "")).strip()
     res = ctrl.discovery_inspect_symbol(sym, refresh_cache=bool(body.get("refresh_cache", False)))
@@ -261,7 +279,10 @@ def _post_broker_preview(ctrl: Any, _body: Mapping[str, Any]) -> ApiResponseDict
 
 
 def _post_broker_sync(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
-    diff = ctrl.apply_broker_sync(update_haa_ibkr=bool(body.get("update_haa_ibkr", False)))
+    diff = ctrl.apply_broker_sync(
+        update_haa_ibkr=bool(body.get("update_haa_ibkr", False)),
+        update_usd_pln=bool(body.get("update_usd_pln", False)),
+    )
     return {"ok": True, "diff": diff, "state": ctrl.get_state()}
 
 
@@ -276,6 +297,7 @@ _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]]
     "/api/signals/fill": _post_signals_fill,
     "/api/signals/dismiss": _post_signals_dismiss,
     "/api/positions/add": _post_positions_add,
+    "/api/positions/edit": _post_positions_edit,
     "/api/positions/close": _post_positions_close,
     "/api/positions/delete": _post_positions_delete,
     "/api/discovery/inspect": _post_discovery_inspect,

@@ -41,6 +41,7 @@ from options_lab.core.types import (
     EquityCurvePointDict,
     NetDirection,
     OpenPositionMarkDict,
+    Pit38YearSummaryDict,
     PortfolioAnalyticsDict,
     SleeveAnalyticsDict,
 )
@@ -213,7 +214,78 @@ def compute_portfolio_analytics(
         "by_sleeve": by_sleeve,
         "equity_curve": curve,
         "closed_trades": list(reversed(closed_rows)),
+        "tax_summary": compute_pit38_summary(positions),
     }
+
+
+def compute_pit38_summary(
+    positions: list[Position],
+    fallback_usd_pln: float = 4.0,
+) -> dict[str, Pit38YearSummaryDict]:
+    """Compute informational annual Polish PIT-38 / 19% Belka tax summary separating taxable vs IKE (0%)."""
+    closed = [p for p in positions if p.status == "closed"]
+    buckets: dict[str, dict[str, float | int]] = {}
+
+    def _ensure(yr: str) -> dict[str, float | int]:
+        return buckets.setdefault(
+            yr,
+            {
+                "taxable_trades": 0,
+                "taxable_pnl_usd": 0.0,
+                "taxable_pnl_pln": 0.0,
+                "commissions_usd": 0.0,
+                "commissions_pln": 0.0,
+                "ike_taxfree_trades": 0,
+                "ike_taxfree_pnl_usd": 0.0,
+                "ike_taxfree_pnl_pln": 0.0,
+            },
+        )
+
+    _ensure("ALL")
+    for p in closed:
+        dstr = str(p.exit_date or p.entry_date or "")
+        yr = dstr[:4] if len(dstr) >= 4 and dstr[:4].isdigit() else "ALL"
+        pnl_usd = float(p.realized_pnl_usd or 0.0)
+        fx = float(p.fx_rate_to_base or 0.0)
+        if fx <= 1.01 or str(p.base_currency or "").upper() != "PLN":
+            fx = fallback_usd_pln
+        if p.realized_pnl_base is not None and str(p.base_currency or "").upper() == "PLN":
+            pnl_pln = float(p.realized_pnl_base)
+        else:
+            pnl_pln = pnl_usd * fx
+        comm_usd = abs(float(p.commission_usd or 0.0))
+        comm_pln = comm_usd * fx
+        is_ike = str(p.source or "").lower() == "ike_external"
+        for key in ("ALL",) if yr == "ALL" else ("ALL", yr):
+            b = _ensure(key)
+            if is_ike:
+                b["ike_taxfree_trades"] = int(b["ike_taxfree_trades"]) + 1
+                b["ike_taxfree_pnl_usd"] = float(b["ike_taxfree_pnl_usd"]) + pnl_usd
+                b["ike_taxfree_pnl_pln"] = float(b["ike_taxfree_pnl_pln"]) + pnl_pln
+            else:
+                b["taxable_trades"] = int(b["taxable_trades"]) + 1
+                b["taxable_pnl_usd"] = float(b["taxable_pnl_usd"]) + pnl_usd
+                b["taxable_pnl_pln"] = float(b["taxable_pnl_pln"]) + pnl_pln
+                b["commissions_usd"] = float(b["commissions_usd"]) + comm_usd
+                b["commissions_pln"] = float(b["commissions_pln"]) + comm_pln
+
+    out: dict[str, Pit38YearSummaryDict] = {}
+    for yr in sorted(buckets.keys(), key=lambda k: (0 if k != "ALL" else 1, k), reverse=True):
+        b = buckets[yr]
+        tax_pln = round(float(b["taxable_pnl_pln"]), 2)
+        out[yr] = {
+            "year": yr,
+            "taxable_trades": int(b["taxable_trades"]),
+            "taxable_pnl_usd": round(float(b["taxable_pnl_usd"]), 2),
+            "taxable_pnl_pln": tax_pln,
+            "commissions_usd": round(float(b["commissions_usd"]), 2),
+            "commissions_pln": round(float(b["commissions_pln"]), 2),
+            "est_belka_tax_pln": round(max(0.0, tax_pln) * 0.19, 2),
+            "ike_taxfree_trades": int(b["ike_taxfree_trades"]),
+            "ike_taxfree_pnl_usd": round(float(b["ike_taxfree_pnl_usd"]), 2),
+            "ike_taxfree_pnl_pln": round(float(b["ike_taxfree_pnl_pln"]), 2),
+        }
+    return out
 
 
 EQUITY_BETA_CATEGORIES: frozenset[str] = frozenset(
@@ -394,8 +466,24 @@ def _csv_safe_text(val: Any) -> str:
     return s
 
 
-def export_positions_csv(positions: list[Position]) -> str:
-    """Export full trade ledger (open + closed) as UTF-8 CSV for Excel / EU PIT-38 tax reporting."""
+def export_positions_csv(
+    positions: list[Position],
+    *,
+    year: str | None = None,
+    taxable_only: bool = False,
+) -> str:
+    """Export trade ledger as UTF-8 CSV for Excel / EU PIT-38 tax reporting (optional year & taxable filter)."""
+    yr_clean = str(year or "").strip()
+    filtered: list[Position] = []
+    for p in positions:
+        if taxable_only and (p.status != "closed" or str(p.source or "").lower() == "ike_external"):
+            continue
+        if yr_clean and yr_clean.upper() != "ALL":
+            ref_d = str(p.exit_date or p.entry_date or "")
+            if not ref_d.startswith(yr_clean):
+                continue
+        filtered.append(p)
+
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -407,7 +495,7 @@ def export_positions_csv(positions: list[Position]) -> str:
             "RealizedPnLBase", "BrokerUnrealizedPnLUSD",
         ]
     )
-    for p in positions:
+    for p in filtered:
         r_mult = (
             round(float(p.realized_pnl_usd) / p.risk_usd, 2)
             if (p.realized_pnl_usd is not None and p.risk_usd > 0)

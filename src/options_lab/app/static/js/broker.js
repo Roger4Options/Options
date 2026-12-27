@@ -33,7 +33,10 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
   const nlvBase = Number(st.net_liquidation_base || 0);
   const nlvUsd = Number(st.net_liquidation_usd || 0);
   const fx = Number(st.usd_to_base_fx || 1);
-  const dotCls = st.configured ? (nlvBase > 0 ? "dot-ok" : "dot-warn") : "dot-off";
+  const isStale = Boolean(st.is_stale);
+  const ageH = st.age_hours != null && Number.isFinite(Number(st.age_hours)) ? Number(st.age_hours) : null;
+  const pendingCnt = Number(st.pending_changes_count || 0);
+  const dotCls = st.configured ? ((nlvBase > 0 && !isStale && pendingCnt === 0) ? "dot-ok" : "dot-warn") : "dot-off";
   const acctLbl = st.masked_account_id ? `IBKR ${st.masked_account_id}` : "IBKR Flex";
   let valPart = "";
   if (nlvBase > 0) {
@@ -44,6 +47,10 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
   } else {
     valPart = " · Local";
   }
+  const staleLbl = isStale && ageH != null ? `Stale (${Math.round(ageH / 24)}d ago)` : (isStale ? "Stale (>24h)" : "");
+  const pendingChip = pendingCnt > 0
+    ? `<span class="badge b-approach" style="margin-left:4px;padding:1px 6px;font-size:10px;">${esc(pendingCnt)} upd</span>`
+    : (isStale ? `<span class="badge b-approach" style="margin-left:4px;padding:1px 6px;font-size:10px;">Stale</span>` : "");
 
   let popHtml = "";
   if (popoverOpen) {
@@ -57,6 +64,9 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
     const fxRow = baseCcy !== "USD" && fx > 1.01
       ? `<div class="muted" style="font-size:11px;margin-top:2px;">FX: <span class="mono">${esc(fx.toFixed(4))} ${esc(baseCcy)}/USD</span> &middot; Est. <b class="mono">${esc(fmtUsd(nlvUsd))}</b></div>`
       : "";
+    const statusNote = pendingCnt > 0
+      ? `<div style="font-size:11.5px;color:var(--amber);margin-top:4px;">${esc(pendingCnt)} Flex update(s) ready to review in Portfolio.</div>`
+      : (staleLbl ? `<div style="font-size:11.5px;color:var(--amber);margin-top:4px;">${esc(staleLbl)} — click Preview Sync to refresh.</div>` : "");
     const syncBtn = st.configured
       ? `<button type="button" class="primary sm" data-action="broker-topbar-preview" ${busy ? "disabled" : ""}>${busy ? "Fetching..." : "Preview Sync"}</button>`
       : `<span class="badge b-neutral">Token Not Set</span>`;
@@ -70,6 +80,7 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
           Last sync: <span class="mono">${esc(st.last_sync_at || "never")}</span>
           ${nlvBase > 0 ? ` &middot; NLV <b class="mono">${esc(fmtCcy(baseCcy, nlvBase))}</b>` : ""}
           ${fxRow}
+          ${statusNote}
         </div>
         <div style="border-top:1px solid var(--border);margin:6px 0;padding-top:4px;">
           ${cashRows}
@@ -81,17 +92,78 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
       </div>`;
   }
 
+  const tipTitle = staleLbl
+    ? `IBKR Read-Only Broker (${staleLbl}) — click to view cash or refresh`
+    : "IBKR Read-Only Broker Cash & Sync";
   host.innerHTML = `
-    <button type="button" class="broker-pill" data-action="broker-topbar-toggle" aria-expanded="${popoverOpen ? "true" : "false"}" title="IBKR Read-Only Broker Cash &amp; Sync">
+    <button type="button" class="broker-pill" data-action="broker-topbar-toggle" aria-expanded="${popoverOpen ? "true" : "false"}" title="${esc(tipTitle)}">
       <span class="${dotCls}"></span>
       <span class="mono">${esc(acctLbl + valPart)}</span>
+      ${pendingChip}
     </button>
     ${popHtml}`;
 }
 
-export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) {
+function buildCashDeploymentBar(st, openPositions = []) {
+  const nlvUsd = Number(st.net_liquidation_usd || 0);
+  const cashList = st.cash_balances || [];
+  if (nlvUsd <= 0 || !cashList.length) return "";
+  const fx = Number(st.usd_to_base_fx || 4.0) > 1.01 ? Number(st.usd_to_base_fx) : 4.0;
+  const toUsd = (ccy, val) => {
+    const c = String(ccy || "USD").toUpperCase();
+    const n = Number(val) || 0;
+    if (c === "USD") return n;
+    if (c === "PLN") return n / fx;
+    if (c === "EUR") return n * 1.08;
+    return n;
+  };
+  const segs = [];
+  let cashUsdTot = 0;
+  const colors = { USD: "#38bdf8", PLN: "#a78bfa", EUR: "#fbbf24" };
+  for (const c of cashList) {
+    const u = Math.max(0, toUsd(c.currency, c.ending_cash));
+    if (u <= 0) continue;
+    cashUsdTot += u;
+    segs.push({ label: `${c.currency} Cash`, usd: u, color: colors[c.currency] || "#94a3b8" });
+  }
+  const deployedUsd = (openPositions || [])
+    .filter(p => p && p.source !== "ike_external")
+    .reduce((acc, p) => acc + Math.max(0, Number(p.buying_power_usd || 0)), 0);
+  if (deployedUsd > 0) segs.push({ label: "Deployed BP", usd: deployedUsd, color: "#22c55e" });
+  const denom = Math.max(nlvUsd, cashUsdTot + deployedUsd, 1);
+  const cashPct = Math.min(100, Math.round((cashUsdTot / nlvUsd) * 100));
+  const depPct = Math.min(100, Math.round((deployedUsd / nlvUsd) * 100));
+  const idleHint = cashPct >= 65
+    ? ` &middot; <span style="color:var(--amber);">${cashPct}% sitting in cash (HAA target ~70% UCITS collateral)</span>`
+    : "";
+  const barHtml = segs.map(s => {
+    const w = Math.max(1, (s.usd / denom) * 100);
+    return `<div style="width:${w.toFixed(1)}%;background:${s.color};height:100%;" title="${esc(s.label)}: ${esc(fmtUsd(Math.round(s.usd)))} (${Math.round((s.usd / nlvUsd) * 100)}%)"></div>`;
+  }).join("");
+  const legHtml = segs.map(s =>
+    `<span style="display:inline-flex;align-items:center;gap:4px;"><i style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${s.color};"></i>${esc(s.label)} ${Math.round((s.usd / nlvUsd) * 100)}%</span>`
+  ).join(" &middot; ");
+  return `
+    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11.5px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px;">
+        <span class="muted"><b>Cash vs. Deployed:</b> ${cashPct}% Cash (${esc(fmtUsd(Math.round(cashUsdTot)))}) &middot; ${depPct}% Deployed (${esc(fmtUsd(Math.round(deployedUsd)))})${idleHint}</span>
+        <span class="muted mono" style="font-size:11px;">${legHtml}</span>
+      </div>
+      <div style="display:flex;height:6px;border-radius:999px;overflow:hidden;background:var(--panel-2);gap:1px;">${barHtml}</div>
+    </div>`;
+}
+
+export function renderBrokerSyncPanel(
+  status,
+  pendingDiff = null,
+  busy = false,
+  openPositions = [],
+  opts = {}
+) {
   const host = document.getElementById("brokerSyncBox");
   if (!host) return;
+  const alignHaaChecked = Boolean(opts.alignHaaChecked);
+  const syncFxChecked = opts.syncFxChecked !== undefined ? Boolean(opts.syncFxChecked) : true;
   const st = status || { configured: false, read_only: true, cash_balances: [], missing_env_vars: ["IBKR_FLEX_TOKEN", "IBKR_FLEX_QUERY_ID"] };
   const cashChips = (st.cash_balances || []).map(c =>
     `<span class="badge b-neutral mono" title="Settled: ${esc(fmtCcy(c.currency, c.ending_settled_cash))}">${esc(c.currency)} ${esc(fmtCcy(c.currency, c.ending_cash))}</span>`
@@ -156,6 +228,13 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
     const pNlvTag = pNlv > 0
       ? ` &middot; NLV ${fmtCcy(pBase, pNlv)}${pBase !== "USD" && pNlvUsd > 0 ? ` (~${fmtUsd(pNlvUsd)})` : ""}`
       : "";
+    const pFx = Number(pendingDiff.usd_to_base_fx || 0);
+    const fxChkHtml = pBase === "PLN" && pFx > 1.01
+      ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+            <input type="checkbox" id="chkBrokerSyncFx" style="width:auto;" ${syncFxChecked ? "checked" : ""} />
+            Sync live FX (<span class="mono">${esc(pFx.toFixed(4))} PLN/USD</span>) to HAA Settings
+          </label>`
+      : "";
     previewHtml = `
       <div style="margin-top:10px;padding:12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-elevated);">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
@@ -165,10 +244,13 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
         ${listHtml}
         ${warnsHtml}
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
-            <input type="checkbox" id="chkBrokerSyncHaa" style="width:auto;" />
-            Also align IBKR HAA Base to ${esc(fmtUsd(pendingDiff.ibkr_usd_total_est))} (External IKE PLN untouched)
-          </label>
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+              <input type="checkbox" id="chkBrokerSyncHaa" style="width:auto;" ${alignHaaChecked ? "checked" : ""} />
+              Also align IBKR HAA Base to ${esc(fmtUsd(pendingDiff.ibkr_usd_total_est))} (External IKE PLN untouched)
+            </label>
+            ${fxChkHtml}
+          </div>
           <div style="display:flex;gap:8px;">
             <button type="button" class="ghost sm" data-action="broker-cancel" ${busy ? "disabled" : ""}>Cancel</button>
             <button type="button" class="success sm" data-action="broker-apply" ${busy ? "disabled" : ""}>${busy ? "Applying..." : "Accept &amp; Apply Sync"}</button>
@@ -177,6 +259,7 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
       </div>`;
   }
 
+  const deployBarHtml = buildCashDeploymentBar(st, openPositions);
   host.innerHTML = `
     <div class="quick-risk-card" style="margin-bottom:0;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
@@ -188,6 +271,7 @@ export function renderBrokerSyncPanel(status, pendingDiff = null, busy = false) 
         <span class="muted" style="font-size:11.5px;">Env-var auth only &middot; Zero order transmit</span>
       </div>
       ${bodyHtml}
+      ${deployBarHtml}
       ${previewHtml}
     </div>`;
 }
@@ -196,15 +280,30 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
   let pendingDiff = null;
   let busy = false;
   let popoverOpen = false;
+  let alignHaaChecked = false;
+  let syncFxChecked = true;
+
+  function captureCheckboxState() {
+    const chk = document.getElementById("chkBrokerSyncHaa");
+    const chkFx = document.getElementById("chkBrokerSyncFx");
+    if (chk) alignHaaChecked = Boolean(chk.checked);
+    if (chkFx) syncFxChecked = Boolean(chkFx.checked);
+  }
 
   function renderCurrent() {
+    if (pendingDiff) captureCheckboxState();
     const st = getState();
     const bs = st && st.broker_status;
+    const openPos = (st && st.positions && st.positions.open_positions) || [];
     renderBrokerTopbarPill(bs, popoverOpen, busy);
-    renderBrokerSyncPanel(bs, pendingDiff, busy);
+    renderBrokerSyncPanel(bs, pendingDiff, busy, openPos, { alignHaaChecked, syncFxChecked });
   }
 
   function bindEvents() {
+    document.addEventListener("change", (e) => {
+      if (e.target && e.target.id === "chkBrokerSyncHaa") alignHaaChecked = Boolean(e.target.checked);
+      if (e.target && e.target.id === "chkBrokerSyncFx") syncFxChecked = Boolean(e.target.checked);
+    });
     document.addEventListener("click", (e) => {
       if (!popoverOpen) return;
       const host = document.getElementById("brokerTopbarHost");
@@ -245,6 +344,8 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     try {
       const res = await api("/api/broker/preview", "POST", {}, { timeoutMs: 45000 });
       pendingDiff = res.diff || null;
+      alignHaaChecked = false;
+      syncFxChecked = true;
       showToast("IBKR Flex preview loaded (no changes saved yet).", "info");
     } catch (err) {
       showToast(err.message || "IBKR Flex preview failed.", "error");
@@ -256,15 +357,23 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
 
   async function applySync() {
     if (busy) return;
+    // Capture checkbox states BEFORE renderCurrent() rebuilds innerHTML!
+    captureCheckboxState();
+    const updateHaa = alignHaaChecked;
+    const updateFx = syncFxChecked;
     busy = true;
     renderCurrent();
     try {
       if (onMutation) onMutation();
-      const chk = document.getElementById("chkBrokerSyncHaa");
-      const updateHaa = Boolean(chk && chk.checked);
-      const res = await api("/api/broker/sync", "POST", { update_haa_ibkr: updateHaa }, { timeoutMs: 45000 });
+      const res = await api(
+        "/api/broker/sync",
+        "POST",
+        { update_haa_ibkr: updateHaa, update_usd_pln: updateFx },
+        { timeoutMs: 45000 }
+      );
       if (onMutation) onMutation();
       pendingDiff = null;
+      alignHaaChecked = false;
       renderAll(res.state, true);
       showToast("IBKR Flex portfolio & cash synced (manual/IKE positions preserved).", "success");
     } catch (err) {
