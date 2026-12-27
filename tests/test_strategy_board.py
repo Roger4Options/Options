@@ -321,7 +321,7 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
             ):
                 board_2m = build_strategy_board(
                     signals=[],
-                    macro={"regime_verdict": "BULL"},
+                    macro={"jdb_macro_verdict": "BULL TREND / LONG-ONLY BIAS"},
                     cache_dir=cache,
                     account_usd=2_000_000.0,
                     settings={},
@@ -329,6 +329,7 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
                     capital={"strategy_mode": "jdb_only", "enable_mean_reversion": False},
                 )
             by_id = {c["id"]: c for c in board_2m["cards"]}
+            self.assertIn("BULL TREND", by_id["jdb"]["subline"])
             self.assertEqual(by_id["timeflies"]["status"], "INACTIVE")
             self.assertEqual(by_id["timeflies"]["badge"], "OFF IN PROFILE")
             self.assertIn("> $35k", by_id["timeflies"]["headline"])

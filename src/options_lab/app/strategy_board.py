@@ -518,7 +518,7 @@ def _build_jdb_card(
     entries = [s for s in jdb_sigs if s.get("state") == "ENTRY_SIGNAL"]
     appr = [s for s in jdb_sigs if s.get("state") == "APPROACHING"]
     armed = [s for s in jdb_sigs if s.get("state") == "ARMED"]
-    regime = str(macro.get("regime_verdict") or "Synced")
+    regime = str(macro.get("jdb_macro_verdict") or macro.get("regime_verdict") or "Synced")
     if entries:
         syms = ", ".join(str(s["symbol"]) for s in entries[:4])
         badge, tone, status = f"{len(entries)} READY", "green", "ENTRY_SIGNAL"
