@@ -1,6 +1,7 @@
-// Level 2A Read-Only IBKR Flex Sync panel & Topbar multi-currency cash popover (env-var auth only).
+// Level 2A Read-Only IBKR Flex Sync & Level 2B Paper TWS Live Chains controller (env-var/loopback auth only).
 
 import { esc, fmtUsd } from "./formatters.js";
+import { renderLiveChainCard, renderTwsStatusCard } from "./tws_quotes.js";
 
 function fmtCcy(ccy, val) {
   const n = Number(val);
@@ -19,12 +20,14 @@ function fmtShortUsd(val) {
   return fmtUsd(n);
 }
 
-export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false) {
+export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false, twsStatus = null) {
   const host = document.getElementById("brokerTopbarHost");
   if (!host) return;
   const st = status || {};
+  const tws = twsStatus || {};
+  const twsConn = Boolean(tws.connected);
   const hasSync = Boolean(st.masked_account_id || Number(st.net_liquidation_base || 0) > 0);
-  if (!st.configured && !hasSync) {
+  if (!st.configured && !hasSync && !twsConn) {
     host.innerHTML = "";
     return;
   }
@@ -51,6 +54,9 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
   const pendingChip = pendingCnt > 0
     ? `<span class="badge b-approach" style="margin-left:4px;padding:1px 6px;font-size:10px;">${esc(pendingCnt)} upd</span>`
     : (isStale ? `<span class="badge b-approach" style="margin-left:4px;padding:1px 6px;font-size:10px;">Stale</span>` : "");
+  const twsChip = twsConn
+    ? `<span class="badge b-entry" style="margin-left:4px;padding:1px 6px;font-size:10px;">TWS ${esc(tws.account_mode || "PAPER")}</span>`
+    : "";
 
   let popHtml = "";
   if (popoverOpen) {
@@ -99,7 +105,7 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
     <button type="button" class="broker-pill" data-action="broker-topbar-toggle" aria-expanded="${popoverOpen ? "true" : "false"}" title="${esc(tipTitle)}">
       <span class="${dotCls}"></span>
       <span class="mono">${esc(acctLbl + valPart)}</span>
-      ${pendingChip}
+      ${pendingChip}${twsChip}
     </button>
     ${popHtml}`;
 }
@@ -260,6 +266,7 @@ export function renderBrokerSyncPanel(
   }
 
   const deployBarHtml = buildCashDeploymentBar(st, openPositions);
+  const twsCardHtml = renderTwsStatusCard(opts.twsStatus, Boolean(opts.twsBusy));
   host.innerHTML = `
     <div class="quick-risk-card" style="margin-bottom:0;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
@@ -273,12 +280,14 @@ export function renderBrokerSyncPanel(
       ${bodyHtml}
       ${deployBarHtml}
       ${previewHtml}
-    </div>`;
+    </div>
+    ${twsCardHtml}`;
 }
 
 export function createBrokerModule({ api, showToast, getState, renderAll, onMutation, switchTab }) {
   let pendingDiff = null;
   let busy = false;
+  let twsBusy = false;
   let popoverOpen = false;
   let alignHaaChecked = false;
   let syncFxChecked = true;
@@ -294,9 +303,15 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     if (pendingDiff) captureCheckboxState();
     const st = getState();
     const bs = st && st.broker_status;
+    const twsSt = st && st.tws_status;
     const openPos = (st && st.positions && st.positions.open_positions) || [];
-    renderBrokerTopbarPill(bs, popoverOpen, busy);
-    renderBrokerSyncPanel(bs, pendingDiff, busy, openPos, { alignHaaChecked, syncFxChecked });
+    renderBrokerTopbarPill(bs, popoverOpen, busy, twsSt);
+    renderBrokerSyncPanel(bs, pendingDiff, busy, openPos, {
+      alignHaaChecked,
+      syncFxChecked,
+      twsStatus: twsSt,
+      twsBusy,
+    });
   }
 
   function bindEvents() {
@@ -389,6 +404,50 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     renderCurrent();
   }
 
+  async function connectTws() {
+    if (twsBusy) return;
+    const portEl = document.getElementById("twsPortSelect");
+    const mdtEl = document.getElementById("twsMdtSelect");
+    const port = portEl ? Number(portEl.value) : 4002;
+    const mdt = mdtEl ? Number(mdtEl.value) : 3;
+    twsBusy = true;
+    renderCurrent();
+    try {
+      if (onMutation) onMutation();
+      const res = await api(
+        "/api/broker/tws/connect",
+        "POST",
+        { host: "127.0.0.1", port, market_data_type: mdt },
+        { timeoutMs: 20000 }
+      );
+      if (onMutation) onMutation();
+      if (res.state) renderAll(res.state, true);
+      const ts = res.tws_status || {};
+      if (ts.connected) {
+        showToast(`IBKR TWS ${ts.account_mode || "PAPER"} connected (${ts.masked_account_id || "Read-Only"}).`, "success");
+      } else {
+        showToast(ts.error || ts.hint || "IBKR Paper TWS not reachable.", "warn");
+      }
+    } catch (err) {
+      showToast(err.message || "IBKR TWS connection probe failed.", "error");
+    } finally {
+      twsBusy = false;
+      renderCurrent();
+    }
+  }
+
+  async function quoteStrategyChain(strategyKind) {
+    const host = document.getElementById("sbLiveChainHost");
+    if (!host || !strategyKind) return;
+    host.innerHTML = `<div class="muted" style="margin-top:8px;font-size:12px;">Fetching IBKR live option chain &amp; Greeks...</div>`;
+    try {
+      const res = await api("/api/broker/quote-chain", "POST", { strategy: strategyKind }, { timeoutMs: 25000 });
+      host.innerHTML = renderLiveChainCard(res.chain);
+    } catch (err) {
+      host.innerHTML = `<div style="margin-top:8px;font-size:12px;color:var(--red);">${esc(err.message || "Could not load option chain.")}</div>`;
+    }
+  }
+
   return {
     bindEvents,
     renderCurrent,
@@ -398,5 +457,7 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     previewSync,
     applySync,
     cancelPreview,
+    connectTws,
+    quoteStrategyChain,
   };
 }

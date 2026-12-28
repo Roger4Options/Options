@@ -425,15 +425,37 @@ def _estimate_open_unrealized(
     pos: Position,
     quote: LiveQuote | None,
     today: dt.date | None = None,
+    *,
+    live_tws_pnl_usd: float | None = None,
+    live_tws_source: str | None = None,
 ) -> OpenUnrealizedDict:
     """
     Compute live unrealized PnL ($ and R-multiple) for any open position:
+      - Live IBKR TWS mark when connected (`live_tws_pnl_usd`, tagged `ibkr_live` / `ibkr_delayed`).
       - Exact broker unrealized mark when synced via IBKR Flex (`broker_unrealized_pnl_usd`).
       - Exact live mark for `linear_shares` and `cme_micro_future`.
       - Conservative Black-Scholes / TimeFlies tent estimate (clearly tagged `is_estimate=True`)
         for `option_spread`, `jdb_original`, and `option_5leg`.
     """
     bp, risk = float(pos.buying_power_usd or 0.0), float(pos.risk_usd or 0.0)
+    if live_tws_pnl_usd is not None:
+        live_px = float(quote.price) if quote is not None else None
+        ep_opt = float(pos.entry_price) if (pos.entry_price is not None and pos.entry_price > 0) else None
+        mv_pct = round(((live_px / ep_opt) - 1.0) * 100.0, 2) if (live_px is not None and ep_opt is not None) else None
+        upnl = round(float(live_tws_pnl_usd), 2)
+        src = live_tws_source or "ibkr_live"
+        lbl = "LIVE IBKR TWS mark" if src == "ibkr_live" else "DELAYED IBKR TWS mark"
+        return {
+            "live_price": live_px,
+            "unrealized_pnl_usd": upnl,
+            "unrealized_r": round(upnl / risk, 2) if risk > 0 else None,
+            "unrealized_bp_pct": round((upnl / bp) * 100.0, 1) if bp > 0 else None,
+            "underlying_move_pct": mv_pct,
+            "is_estimate": False,
+            "mark_note": lbl,
+            "pricing_source": src,
+        }
+
     if pos.broker_unrealized_pnl_usd is not None:
         live_px = float(quote.price) if quote is not None else None
         ep_opt = float(pos.entry_price) if (pos.entry_price is not None and pos.entry_price > 0) else None
@@ -448,6 +470,7 @@ def _estimate_open_unrealized(
             "underlying_move_pct": mv_pct,
             "is_estimate": False,
             "mark_note": note,
+            "pricing_source": "ibkr_flex",
         }
 
     if quote is None or pos.entry_price is None or pos.entry_price <= 0:

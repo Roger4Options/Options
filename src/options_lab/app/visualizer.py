@@ -117,6 +117,7 @@ def build_position_chart_payload(
     b_unrl = float(pos.broker_unrealized_pnl_usd) if getattr(pos, "broker_unrealized_pnl_usd", None) is not None else None
     chart["position_mark"] = {
         "source": str(getattr(pos, "source", "manual") or "manual"),
+        "pricing_source": "ibkr_flex" if b_unrl is not None else "bs_estimate",
         "buying_power_usd": round(bp_u, 2),
         "risk_usd": round(risk_u, 2),
         "broker_unrealized_pnl_usd": round(b_unrl, 2) if b_unrl is not None else None,
@@ -325,6 +326,7 @@ def _build_jdb_chart(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80
             "distance_pct": float(sig.get("distance_pct", 0.0)),
             "stop_dist_pct": round(abs(live_px - stop) / live_px * 100.0, 2) if live_px > 0 and stop > 0 else 0.0,
         },
+        "pricing_source": "bs_estimate",
         "spread_suggestions": (
             []
             if sleeve == "mean_reversion"
@@ -591,6 +593,7 @@ def _build_timeflies_chart(sig: Mapping[str, Any]) -> dict[str, Any]:
 
     return {
         "chart_type": "timeflies_payoff",
+        "pricing_source": "bs_estimate",
         "signal_key": sig["signal_key"],
         "symbol": sym,
         "state": sig.get("state", ""),

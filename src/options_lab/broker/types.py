@@ -7,6 +7,8 @@ from typing import Literal, NotRequired, TypedDict
 from options_lab.core.types import Direction, SleeveName
 
 BrokerSource = Literal["manual", "ibkr_flex", "ike_external"]
+TWSAccountMode = Literal["PAPER", "LIVE", "OFFLINE"]
+PricingSource = Literal["ibkr_live", "ibkr_delayed", "bs_estimate"]
 
 
 class BrokerCashBalanceDict(TypedDict):
@@ -131,3 +133,88 @@ class ReconcileDiffDict(TypedDict):
     applied: bool
     updated_haa_ibkr_usd: NotRequired[bool]
     updated_usd_pln_rate: NotRequired[bool]
+
+
+class TWSStatusDict(TypedDict):
+    installed: bool
+    configured: bool
+    connected: bool
+    read_only: bool
+    host: str
+    port: int
+    client_id: int
+    account_mode: TWSAccountMode
+    masked_account_id: str
+    market_data_type: int
+    last_check_at: str
+    live_read_allowed: bool
+    error: NotRequired[str]
+    hint: NotRequired[str]
+
+
+class OptionLegRequestDict(TypedDict):
+    symbol: str
+    expiry: str
+    strike: float
+    right: Literal["C", "P"]
+    action: Literal["BUY", "SELL"]
+    qty: int
+    label: NotRequired[str]
+    sec_type: NotRequired[Literal["OPT", "FUT", "STK"]]
+    exchange: NotRequired[str]
+
+
+class LiveOptionQuoteDict(TypedDict):
+    symbol: str
+    con_id: int
+    expiry: str
+    strike: float
+    right: Literal["C", "P"]
+    action: Literal["BUY", "SELL"]
+    qty: int
+    label: str
+    bid: float | None
+    ask: float | None
+    mid: float | None
+    last: float | None
+    iv_pct: float | None
+    delta: float | None
+    gamma: float | None
+    theta: float | None
+    vega: float | None
+    open_interest: int | None
+    volume: int | None
+    half_spread_pct: float | None
+    liquidity_ok: bool
+    oi_ok: bool
+    pricing_source: PricingSource
+    warnings: list[str]
+
+
+class LiveNetGreeksDict(TypedDict):
+    delta: float | None
+    gamma: float | None
+    theta: float | None
+    vega: float | None
+
+
+class LiveChainQuoteResultDict(TypedDict):
+    connected: bool
+    read_only: bool
+    account_mode: TWSAccountMode
+    pricing_source: PricingSource
+    symbol: str
+    strategy: str
+    underlying_spot: float | None
+    as_of: str
+    legs: list[LiveOptionQuoteDict]
+    net_mid: float
+    net_worst: float
+    price_kind: Literal["debit", "credit"]
+    net_greeks: LiveNetGreeksDict
+    max_half_spread_pct: float
+    min_open_interest: int | None
+    liquidity_ok: bool
+    oi_ok: bool
+    strategy_checks: dict[str, object]
+    warnings: list[str]

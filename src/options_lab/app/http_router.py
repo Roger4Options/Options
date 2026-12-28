@@ -139,6 +139,10 @@ def _get_broker_status(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
     h._send_json({"ok": True, "broker_status": ctrl.get_broker_status()})
 
 
+def _get_broker_tws_status(h: Any, ctrl: Any, _qs: dict[str, list[str]]) -> None:
+    h._send_json({"ok": True, "tws_status": ctrl.get_tws_status()})
+
+
 _GET_API_ROUTES: dict[str, Callable[[Any, Any, dict[str, list[str]]], None]] = {
     "/api/state": _get_state,
     "/api/journal/export.csv": _get_journal_csv,
@@ -149,6 +153,7 @@ _GET_API_ROUTES: dict[str, Callable[[Any, Any, dict[str, list[str]]], None]] = {
     "/api/discovery/watchlist": _get_discovery_watchlist,
     "/api/jdb-feed": _get_jdb_feed,
     "/api/broker/status": _get_broker_status,
+    "/api/broker/tws/status": _get_broker_tws_status,
 }
 
 
@@ -286,6 +291,16 @@ def _post_broker_sync(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
     return {"ok": True, "diff": diff, "state": ctrl.get_state()}
 
 
+def _post_broker_tws_connect(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    tws_status = ctrl.probe_tws_connection(body)
+    return {"ok": True, "tws_status": tws_status, "state": ctrl.get_state()}
+
+
+def _post_broker_quote_chain(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseDict:
+    chain = ctrl.quote_broker_chain(body)
+    return {"ok": True, "chain": chain}
+
+
 _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]] = {
     "/api/sync": _post_sync,
     "/api/custom-sync": _post_custom_sync,
@@ -293,6 +308,8 @@ _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]]
     "/api/strategy-board/settings": _post_strategy_board_settings,
     "/api/broker/preview": _post_broker_preview,
     "/api/broker/sync": _post_broker_sync,
+    "/api/broker/tws/connect": _post_broker_tws_connect,
+    "/api/broker/quote-chain": _post_broker_quote_chain,
     "/api/tools/spread-check": _post_spread_check,
     "/api/signals/fill": _post_signals_fill,
     "/api/signals/dismiss": _post_signals_dismiss,

@@ -1,7 +1,8 @@
-// Entry & Open-Position Chart Modal + Broker Spread Auditor controller.
+// Entry & Open-Position Chart Modal + Broker Spread Auditor + Level 2B Live IBKR Chain controller.
 
 import { esc, isBlockedSignal, safeDecode } from "./formatters.js";
 import { renderJdbChart as renderJdbChartView, renderTimefliesChart } from "./charts.js";
+import { pricingSourceBadge, renderLiveChainCard } from "./tws_quotes.js";
 
 export function createVizModalModule({
   api,
@@ -13,13 +14,27 @@ export function createVizModalModule({
 }) {
   let vizSignalKey = null;
   let vizChartContext = null;
+  let vizTfContext = null;
   let spreadAuditBusy = false;
 
   function renderJdbChart(c) {
+    vizTfContext = null;
+    const tfBar = document.getElementById("tfLiveChainBar");
+    if (tfBar) tfBar.style.display = "none";
     renderJdbChartView(c, {
       onContext: (ctx) => { vizChartContext = ctx; },
       onApplyPreset: (idx) => applySpreadPreset(idx),
     });
+  }
+
+  function renderTfWithLiveBar(c) {
+    vizChartContext = null;
+    vizTfContext = c;
+    renderTimefliesChart(c);
+    const tfBar = document.getElementById("tfLiveChainBar");
+    const tfHost = document.getElementById("tfLiveChainHost");
+    if (tfHost) tfHost.innerHTML = "";
+    if (tfBar) tfBar.style.display = (c && c.front_expiry && c.back_expiry) ? "block" : "none";
   }
 
   function applySpreadPreset(idx) {
@@ -33,12 +48,20 @@ export function createVizModalModule({
     document.getElementById("saLAsk").value = +(estL * 1.03).toFixed(2);
     document.getElementById("saSBid").value = +(estS * 0.96).toFixed(2);
     document.getElementById("saSAsk").value = +(estS * 1.04).toFixed(2);
-    document.getElementById("spreadAuditResult").textContent = "Preset loaded — replace Bid/Ask with live broker quotes and click Audit.";
+    document.getElementById("spreadAuditResult").textContent = "Preset loaded — pull live IBKR quotes or type Bid/Ask and click Audit.";
+    const liveHost = document.getElementById("spreadLiveChainHost");
+    if (liveHost) liveHost.innerHTML = "";
   }
 
   function resetVizLoading(titleText, loadingText) {
     document.getElementById("spreadAuditPanel").style.display = "none";
     document.getElementById("spreadAuditResult").textContent = "";
+    const liveHost = document.getElementById("spreadLiveChainHost");
+    if (liveHost) liveHost.innerHTML = "";
+    const tfBar = document.getElementById("tfLiveChainBar");
+    if (tfBar) tfBar.style.display = "none";
+    const tfHost = document.getElementById("tfLiveChainHost");
+    if (tfHost) tfHost.innerHTML = "";
     document.getElementById("vizTitle").textContent = titleText;
     document.getElementById("vizSubtitle").textContent = "";
     document.getElementById("vizMetrics").innerHTML = "";
@@ -52,6 +75,7 @@ export function createVizModalModule({
     const req = chartGuard.next();
     vizSignalKey = key;
     vizChartContext = null;
+    vizTfContext = null;
     const fillBtn = document.getElementById("btnVizFill");
     const appState = getState();
     const sigObj = appState && (appState.signals || []).find(x => x.signal_key === key);
@@ -65,7 +89,7 @@ export function createVizModalModule({
       const res = await api(`/api/signals/chart?key=${encodeURIComponent(key)}`, "GET", null, { signal: req.signal });
       if (!chartGuard.isCurrent(req.id)) return;
       const c = res.chart;
-      if (c.chart_type === "timeflies_payoff") renderTimefliesChart(c);
+      if (c.chart_type === "timeflies_payoff") renderTfWithLiveBar(c);
       else renderJdbChart(c);
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -78,6 +102,7 @@ export function createVizModalModule({
     const req = chartGuard.next();
     vizSignalKey = null;
     vizChartContext = null;
+    vizTfContext = null;
     document.getElementById("btnVizFill").style.display = "none";
     resetVizLoading(`Loading Open Position Chart (${posId})...`, "Fetching live position chart...");
     openDialog(document.getElementById("vizModal"));
@@ -85,7 +110,7 @@ export function createVizModalModule({
       const res = await api(`/api/positions/chart?id=${encodeURIComponent(posId)}`, "GET", null, { signal: req.signal });
       if (!chartGuard.isCurrent(req.id)) return;
       const c = res.chart;
-      if (c.chart_type === "timeflies_payoff") renderTimefliesChart(c);
+      if (c.chart_type === "timeflies_payoff") renderTfWithLiveBar(c);
       else renderJdbChart(c);
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -97,9 +122,103 @@ export function createVizModalModule({
   function resetContext() {
     vizSignalKey = null;
     vizChartContext = null;
+    vizTfContext = null;
+  }
+
+  function formatAuditSummary(a, pricingSource = null) {
+    const col = String(a.verdict || "").startsWith("PASS") ? "var(--green)" : "var(--red)";
+    const srcHtml = pricingSource ? `${pricingSourceBadge(pricingSource)} ` : "";
+    return `${srcHtml}<b style="color:${col}">[${esc(a.verdict)}]</b> Mid Debit $${esc(a.mid_debit)} (Worst $${esc(a.worst_debit)}) · R/R <b>${esc(a.rr_mid)}x</b> (Worst ${esc(a.rr_worst)}x) · Half-Spread ${esc(a.max_half_spread_pct)}% · BE ${esc(a.breakeven_mid)} · <b>${esc(a.contracts_1r)}x</b> for 1R ($${esc(a.total_risk_usd)})`;
+  }
+
+  async function pullLiveSpreadQuotes() {
+    if (!vizChartContext || spreadAuditBusy) return;
+    const kLong = parseFloat(document.getElementById("saKLong").value);
+    const kShort = parseFloat(document.getElementById("saKShort").value);
+    if (!Number.isFinite(kLong) || !Number.isFinite(kShort) || kLong <= 0 || kShort <= 0) {
+      document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">Enter valid Long &amp; Short strikes first.</span>`;
+      return;
+    }
+    const expEl = document.getElementById("saExpiry");
+    const expiry = expEl ? String(expEl.value || "").trim() : "";
+    const appState = getState();
+    const risk1r = (appState && appState.capital && appState.capital.jdb_1r_usd) ? appState.capital.jdb_1r_usd : 500;
+    const spot = (vizChartContext.levels && vizChartContext.levels.live) || 0;
+    spreadAuditBusy = true;
+    const liveHost = document.getElementById("spreadLiveChainHost");
+    if (liveHost) liveHost.innerHTML = `<div class="muted" style="margin-top:8px;font-size:12px;">Pulling IBKR option quotes &amp; Greeks...</div>`;
+    try {
+      const res = await api("/api/broker/quote-chain", "POST", {
+        strategy: "jdb_spread",
+        symbol: vizChartContext.symbol,
+        direction: vizChartContext.direction,
+        long_strike: kLong,
+        short_strike: kShort,
+        expiry,
+        spot,
+        risk_usd: risk1r,
+      }, { timeoutMs: 25000 });
+      const ch = res.chain || {};
+      const legs = ch.legs || [];
+      const lLeg = legs.find(x => x.action === "BUY") || legs[0];
+      const sLeg = legs.find(x => x.action === "SELL") || legs[1];
+      if (lLeg && lLeg.bid != null && lLeg.ask != null) {
+        document.getElementById("saLBid").value = Number(lLeg.bid).toFixed(2);
+        document.getElementById("saLAsk").value = Number(lLeg.ask).toFixed(2);
+      }
+      if (sLeg && sLeg.bid != null && sLeg.ask != null) {
+        document.getElementById("saSBid").value = Number(sLeg.bid).toFixed(2);
+        document.getElementById("saSAsk").value = Number(sLeg.ask).toFixed(2);
+      }
+      if (expEl && !expiry && lLeg && lLeg.expiry) expEl.value = lLeg.expiry;
+      const audit = ch.strategy_checks && ch.strategy_checks.spread_audit;
+      if (audit) {
+        document.getElementById("spreadAuditResult").innerHTML = formatAuditSummary(audit, ch.pricing_source);
+      } else {
+        document.getElementById("spreadAuditResult").innerHTML = `${pricingSourceBadge(ch.pricing_source)} Quotes loaded into Bid/Ask fields.`;
+      }
+      if (liveHost) liveHost.innerHTML = renderLiveChainCard(ch);
+    } catch (err) {
+      document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`;
+      if (liveHost) liveHost.innerHTML = "";
+    } finally {
+      spreadAuditBusy = false;
+    }
+  }
+
+  async function pullLiveTimefliesQuotes() {
+    if (!vizTfContext || spreadAuditBusy) return;
+    const tfHost = document.getElementById("tfLiveChainHost");
+    if (!tfHost) return;
+    spreadAuditBusy = true;
+    tfHost.innerHTML = `<div class="muted" style="margin-top:8px;font-size:12px;">Pulling live IBKR 5-leg TimeFlies chain &amp; Greeks...</div>`;
+    try {
+      const res = await api("/api/broker/quote-chain", "POST", {
+        strategy: "timeflies",
+        signal_key: vizSignalKey || "",
+        symbol: vizTfContext.symbol,
+        front_expiry: vizTfContext.front_expiry,
+        back_expiry: vizTfContext.back_expiry,
+        combo_a: vizTfContext.combo_a,
+        combo_b: vizTfContext.combo_b,
+        lots: vizTfContext.lots || 1,
+        spot: vizTfContext.spot || 0,
+        iv_pct: (vizTfContext.vol_metrics && vizTfContext.vol_metrics.atm_iv_pct) || 18,
+      }, { timeoutMs: 25000 });
+      tfHost.innerHTML = renderLiveChainCard(res.chain);
+    } catch (err) {
+      tfHost.innerHTML = `<div style="margin-top:8px;font-size:12px;color:var(--red);">${esc(err.message)}</div>`;
+    } finally {
+      spreadAuditBusy = false;
+    }
   }
 
   function bindEvents() {
+    const pullBtn = document.getElementById("btnPullLiveSpread");
+    if (pullBtn) pullBtn.onclick = pullLiveSpreadQuotes;
+    const pullTfBtn = document.getElementById("btnPullLiveTf");
+    if (pullTfBtn) pullTfBtn.onclick = pullLiveTimefliesQuotes;
+
     document.getElementById("btnRunSpreadAudit").onclick = async () => {
       if (!vizChartContext || spreadAuditBusy) return;
       const fields = {
@@ -123,10 +242,7 @@ export function createVizModalModule({
           ...fields,
           risk_usd: risk1r,
         });
-        const a = res.audit || {};
-        const col = String(a.verdict || "").startsWith("PASS") ? "var(--green)" : "var(--red)";
-        document.getElementById("spreadAuditResult").innerHTML =
-          `<b style="color:${col}">[${esc(a.verdict)}]</b> Mid Debit $${esc(a.mid_debit)} (Worst $${esc(a.worst_debit)}) · R/R <b>${esc(a.rr_mid)}x</b> (Worst ${esc(a.rr_worst)}x) · Half-Spread ${esc(a.max_half_spread_pct)}% · BE ${esc(a.breakeven_mid)} · <b>${esc(a.contracts_1r)}x</b> for 1R ($${esc(a.total_risk_usd)})`;
+        document.getElementById("spreadAuditResult").innerHTML = formatAuditSummary(res.audit || {});
       } catch (err) {
         document.getElementById("spreadAuditResult").innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`;
       } finally {
@@ -151,6 +267,8 @@ export function createVizModalModule({
     openPositionVizModal,
     renderJdbChart,
     applySpreadPreset,
+    pullLiveSpreadQuotes,
+    pullLiveTimefliesQuotes,
     resetContext,
   };
 }

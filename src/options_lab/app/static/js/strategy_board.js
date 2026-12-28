@@ -383,6 +383,7 @@ function renderJadeLizardDetailHtml(card, settings) {
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         ${symBtns}
         ${presetBtns}
+        <button type="button" class="ghost sm" data-action="quote-strategy-chain" data-kind="jade_lizard">Live IBKR Chain</button>
         <button type="button" class="${isEnter ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="jade_lizard">Log Trade</button>
         <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
       </div>
@@ -399,6 +400,7 @@ function renderJadeLizardDetailHtml(card, settings) {
     </div>
 
     <div class="ticket" style="margin-top:10px;">${esc(ticketStr)}</div>
+    <div id="sbLiveChainHost" aria-live="polite"></div>
     ${cmpHtml}`;
 }
 
@@ -433,6 +435,7 @@ function renderVixCurlDetailHtml(card) {
         </div>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="ghost sm" data-action="quote-strategy-chain" data-kind="vix_curl_b1">Live B1 Chain</button>
         <button type="button" class="${String(b1.status || "").startsWith("ENTER") ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="vix_curl_b1">Log B1 (XSP)</button>
         <button type="button" class="${String(b2.status || "").startsWith("ENTER") ? "success" : "ghost"} sm" data-action="open-manual-fill" data-kind="vix_curl_b2">Log B2 (MES)</button>
         <button type="button" class="ghost sm" data-action="close-strategy-detail">Close</button>
@@ -456,7 +459,8 @@ function renderVixCurlDetailHtml(card) {
         </div>
         <div class="muted" style="margin-top:6px;font-size:12px;">${esc(b2.action_note || b2.note || "")}</div>
       </div>
-    </div>`;
+    </div>
+    <div id="sbLiveChainHost" aria-live="polite"></div>`;
 }
 
 export function renderStrategyBoardView({

@@ -121,6 +121,7 @@ class OpenUnrealizedDict(TypedDict):
     underlying_move_pct: float | None
     is_estimate: bool
     mark_note: str
+    pricing_source: NotRequired[str]
 
 
 class OpenMaxPotentialDict(TypedDict):
@@ -392,6 +393,7 @@ class DashboardSnapshotDict(TypedDict):
     active_watchlist: NotRequired[str]
     strategy_board: NotRequired["StrategyBoardDict"]
     broker_status: NotRequired[Any]
+    tws_status: NotRequired[Any]
 
 
 # ---------------------------------------------------------------------------
@@ -842,6 +844,8 @@ class ApiResponseDict(TypedDict, total=False):
     chart: Any
     results: list[YahooSearchResultDict]
     broker_status: Any
+    tws_status: Any
+    chain: Any
     diff: Any
 
 

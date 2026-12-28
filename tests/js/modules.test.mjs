@@ -13,6 +13,7 @@ import {
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
 import { createBrokerModule, renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
+import { pricingSourceBadge, renderLiveChainCard, renderTwsStatusCard } from "../../src/options_lab/app/static/js/tws_quotes.js";
 
 test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd handles NaN/0", () => {
   assert.equal(esc("`alert(1)`"), "&#96;alert(1)&#96;");
@@ -483,6 +484,144 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     chkFx.checked = false;
     await mod.applySync();
     assert.deepEqual(sentBody, { update_haa_ibkr: true, update_usd_pln: false });
+  } finally {
+    globalThis.document = origDoc;
+  }
+});
+
+test("tws_quotes.js & viz_modal.js render Paper TWS status, live chain Greeks, warnings, and Spread Auditor auto-fill", async () => {
+  assert.ok(pricingSourceBadge("ibkr_live").includes("LIVE IBKR"));
+  assert.ok(pricingSourceBadge("ibkr_delayed").includes("DELAYED IBKR"));
+  assert.ok(pricingSourceBadge("bs_estimate").includes("BS EST."));
+
+  const cardOff = renderTwsStatusCard({ installed: false, connected: false, port: 7497, market_data_type: 3, hint: "Install ib_async" });
+  assert.ok(cardOff.includes("ib_async NOT INSTALLED"));
+  assert.ok(cardOff.includes("127.0.0.1:7497"));
+
+  const cardOn = renderTwsStatusCard({
+    installed: true,
+    connected: true,
+    account_mode: "PAPER",
+    masked_account_id: "DU***789",
+    port: 4002,
+    market_data_type: 1,
+    last_check_at: "2026-12-28T14:00:00",
+  });
+  assert.ok(cardOn.includes("PAPER CONNECTED"));
+  assert.ok(cardOn.includes("DU***789"));
+
+  const chainHtml = renderLiveChainCard({
+    connected: true,
+    account_mode: "PAPER",
+    pricing_source: "ibkr_live",
+    symbol: "XSP",
+    strategy: "jade_lizard",
+    underlying_spot: 600,
+    price_kind: "credit",
+    net_mid: 3.7,
+    net_worst: 3.4,
+    net_greeks: { delta: 4.5, gamma: -0.02, theta: 18.2, vega: -11.4 },
+    liquidity_ok: false,
+    oi_ok: false,
+    strategy_checks: {
+      call_width_pts: 3.0,
+      mid_credit_per_lot: 3.7,
+      total_credit_usd: 370,
+      est_bpr_usd: 1130,
+      no_upside_risk: true,
+      verdict: "PASS_ZERO_UPSIDE_RISK",
+    },
+    legs: [
+      { label: "Short Put -590P", action: "SELL", qty: 1, expiry: "2027-01-22", bid: 5.1, ask: 5.3, mid: 5.2, iv_pct: 19.5, delta: -0.25, theta: -0.08, open_interest: 45, half_spread_pct: 6.2 },
+    ],
+    warnings: ["<script>xss</script> wide spread"],
+  });
+  assert.ok(chainHtml.includes("LIVE IBKR"));
+  assert.ok(chainHtml.includes("WIDE SPREAD"));
+  assert.ok(chainHtml.includes("LOW OI"));
+  assert.ok(chainHtml.includes("Zero Upside Risk PASS"));
+  assert.ok(!chainHtml.includes("<script>"));
+
+  // Test Spread Auditor 1-click auto-fill via viz_modal.js
+  const elements = new Map();
+  const makeEl = (val = "") => ({ value: val, innerHTML: "", textContent: "", style: {}, querySelectorAll: () => [] });
+  for (const id of [
+    "saKLong", "saKShort", "saLBid", "saLAsk", "saSBid", "saSAsk", "saExpiry",
+    "spreadAuditPanel", "spreadPresets", "spreadAuditResult", "spreadLiveChainHost",
+    "tfLiveChainBar", "tfLiveChainHost", "vizTitle", "vizSubtitle", "vizTicket",
+    "vizMetrics", "vizLegend", "vizSvgHost", "btnPullLiveSpread", "btnPullLiveTf",
+    "btnRunSpreadAudit", "btnCloseViz", "btnVizFill",
+  ]) {
+    elements.set(id, makeEl());
+  }
+  const origDoc = globalThis.document;
+  globalThis.document = { getElementById: (id) => elements.get(id) };
+  try {
+    const vizMod = createVizModalModule({
+      api: async (url) => {
+        if (url === "/api/broker/quote-chain") {
+          return {
+            ok: true,
+            chain: {
+              connected: true,
+              account_mode: "PAPER",
+              pricing_source: "ibkr_live",
+              symbol: "MCD",
+              strategy: "jdb_spread",
+              underlying_spot: 280,
+              price_kind: "debit",
+              net_mid: 3.05,
+              net_worst: 3.2,
+              net_greeks: { delta: -17, theta: -1.0, vega: 4.0 },
+              liquidity_ok: true,
+              oi_ok: true,
+              strategy_checks: {
+                spread_audit: {
+                  verdict: "PASS_5X",
+                  mid_debit: 3.05,
+                  worst_debit: 3.2,
+                  rr_mid: 5.56,
+                  rr_worst: 5.25,
+                  max_half_spread_pct: 2.04,
+                  breakeven_mid: 256.95,
+                  contracts_1r: 1,
+                  total_risk_usd: 305,
+                },
+              },
+              legs: [
+                { label: "Long 260P", action: "BUY", qty: 1, expiry: "2027-06-18", bid: 5.4, ask: 5.6, mid: 5.5, iv_pct: 25, delta: -0.34, theta: -0.03, open_interest: 650, half_spread_pct: 1.82 },
+                { label: "Short 240P", action: "SELL", qty: 1, expiry: "2027-06-18", bid: 2.4, ask: 2.5, mid: 2.45, iv_pct: 27, delta: -0.17, theta: -0.02, open_interest: 420, half_spread_pct: 2.04 },
+              ],
+              warnings: [],
+            },
+          };
+        }
+        return {};
+      },
+      openDialog: () => {},
+      closeDialog: () => {},
+      chartGuard: { next: () => ({ id: 1, signal: null }), isCurrent: () => true },
+      getState: () => ({ capital: { jdb_1r_usd: 400 } }),
+      onOpenFill: () => {},
+    });
+    vizMod.renderJdbChart({
+      symbol: "MCD",
+      direction: "short",
+      sleeve: "jdb",
+      levels: { live: 280 },
+      metrics: {},
+      bars: [],
+      spread_suggestions: [{ tier_label: "Medium", legs: "260P/240P", long_strike: 260, short_strike: 240, est_debit: 3.1, est_rr: 5.4, contracts_1r: 1, fits_1r: true }],
+    });
+    await vizMod.pullLiveSpreadQuotes();
+    assert.equal(elements.get("saLBid").value, "5.40");
+    assert.equal(elements.get("saLAsk").value, "5.60");
+    assert.equal(elements.get("saSBid").value, "2.40");
+    assert.equal(elements.get("saSAsk").value, "2.50");
+    assert.equal(elements.get("saExpiry").value, "2027-06-18");
+    assert.ok(elements.get("spreadAuditResult").innerHTML.includes("LIVE IBKR"));
+    assert.ok(elements.get("spreadAuditResult").innerHTML.includes("PASS_5X"));
+    assert.ok(elements.get("spreadLiveChainHost").innerHTML.includes("Long 260P"));
   } finally {
     globalThis.document = origDoc;
   }

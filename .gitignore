@@ -9,6 +9,8 @@ build/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
 
 # Virtual environments & IDEs
 .venv/
@@ -33,10 +35,14 @@ config/social.json
 .env
 .env.*
 data/ibkr_*.xml
+data/ibkr_*.json
+data/tws_*.json
 data/broker_*.json
+data/live_quotes_*.json
+config/ibkr*.json
 options_lab_journal*.csv
 options_lab_pit38*.csv
-scripts/start_options_lab.ps1
+scripts/start_options_lab*.ps1
 docs/guides/operating_cadence.md
 out/
 reports/*.json

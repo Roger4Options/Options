@@ -30,6 +30,14 @@ pytest = "^8.3.0"
 ruff = "^0.8.0"
 mypy = "^1.13.0"
 
+[tool.poetry.group.ibkr]
+optional = true
+
+[tool.poetry.group.ibkr.dependencies]
+# Optional Level 2B/2C dependency for local read-only TWS / IB Gateway live option chains & Greeks.
+# Install with: poetry install --with ibkr (or pip install ib_async). Base app stays zero-dependency.
+ib-async = ">=2.0.0"
+
 [tool.poetry.scripts]
 options-lab = "options_lab.cli:main"
 

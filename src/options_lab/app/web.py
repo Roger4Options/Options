@@ -65,9 +65,27 @@ from options_lab.app.visualizer import (
     build_signal_chart_payload,
 )
 from options_lab.broker.ibkr_flex import IBKRFlexAdapter
+from options_lab.broker.ibkr_tws import IBKRTWSAdapter
 from options_lab.broker.protocol import BrokerAdapter
 from options_lab.broker.reconcile import apply_flex_reconciliation, preview_flex_reconciliation
-from options_lab.broker.types import BrokerStatusDict, ReconcileDiffDict
+from options_lab.broker.tws_controller import (
+    get_flex_broker_status as _get_flex_broker_status,
+)
+from options_lab.broker.tws_controller import (
+    get_tws_status as _get_tws_status,
+)
+from options_lab.broker.tws_controller import (
+    probe_tws_connection as _probe_tws_connection,
+)
+from options_lab.broker.tws_controller import (
+    quote_broker_chain as _quote_broker_chain,
+)
+from options_lab.broker.types import (
+    BrokerStatusDict,
+    LiveChainQuoteResultDict,
+    ReconcileDiffDict,
+    TWSStatusDict,
+)
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
 from options_lab.core.paths import resolve_user_data_dir
 from options_lab.core.types import (
@@ -163,6 +181,7 @@ class SignalAppController:
         self.db = SignalDB(db_path or (data_dir / "signals.db"))
         self.notifier = AlertNotifier(load_alert_config(self.alerts_cfg_path))
         self.broker: BrokerAdapter = IBKRFlexAdapter()
+        self.tws: IBKRTWSAdapter = IBKRTWSAdapter()
         self.poll_interval_sec = max(30, poll_interval_sec)
         self.market_hours_only = market_hours_only
         self.profile_override = profile_override
@@ -319,6 +338,7 @@ class SignalAppController:
                     break
         snap["active_watchlist"] = active_wl
         snap["broker_status"] = self.get_broker_status()
+        snap["tws_status"] = self.get_tws_status()
         return snap
 
     def _configured_usd_pln(self) -> float:
@@ -338,49 +358,7 @@ class SignalAppController:
 
     def get_broker_status(self) -> BrokerStatusDict:
         """Return read-only broker status (masked account + multi-currency cash; zero secrets)."""
-        status = self.broker.get_status()
-        raw = self.db.get_meta("broker_status_json") or "{}"
-        try:
-            saved = json.loads(raw)
-        except (ValueError, TypeError):
-            saved = {}
-        if isinstance(saved, dict):
-            if saved.get("masked_account_id"):
-                status["masked_account_id"] = str(saved["masked_account_id"])
-            if saved.get("last_sync_at"):
-                status["last_sync_at"] = str(saved["last_sync_at"])
-            if saved.get("base_currency"):
-                status["base_currency"] = str(saved["base_currency"])
-            if isinstance(saved.get("net_liquidation_base"), int | float):
-                status["net_liquidation_base"] = float(saved["net_liquidation_base"])
-            if isinstance(saved.get("net_liquidation_usd"), int | float):
-                status["net_liquidation_usd"] = float(saved["net_liquidation_usd"])
-            if isinstance(saved.get("usd_to_base_fx"), int | float):
-                status["usd_to_base_fx"] = float(saved["usd_to_base_fx"])
-            if isinstance(saved.get("cash_balances"), list):
-                status["cash_balances"] = saved["cash_balances"]
-            if status["net_liquidation_usd"] <= 0.0 and status["net_liquidation_base"] > 0.0:
-                if status["base_currency"] == "USD":
-                    status["net_liquidation_usd"] = round(status["net_liquidation_base"], 2)
-                elif status["base_currency"] == "PLN":
-                    fx = status["usd_to_base_fx"] if status["usd_to_base_fx"] > 1.01 else self._configured_usd_pln()
-                    status["net_liquidation_usd"] = round(status["net_liquidation_base"] / fx, 2)
-        age_h: float | None = None
-        is_stale = False
-        ls = str(status.get("last_sync_at") or "")
-        if ls and ls != "never":
-            try:
-                dt_last = dt.datetime.fromisoformat(ls.replace("Z", "+00:00"))
-                if dt_last.tzinfo is None:
-                    dt_last = dt_last.replace(tzinfo=dt.UTC)
-                age_h = round(max(0.0, (dt.datetime.now(dt.UTC) - dt_last).total_seconds() / 3600.0), 1)
-                is_stale = age_h >= 24.0
-            except ValueError:
-                pass
-        status["age_hours"] = age_h
-        status["is_stale"] = is_stale
-        status["pending_changes_count"] = int(self._broker_pending_changes)
-        return status
+        return _get_flex_broker_status(self)
 
     def preview_broker_sync(self) -> ReconcileDiffDict:
         """Fetch read-only IBKR Flex snapshot and return non-destructive diff preview (zero writes)."""
@@ -451,6 +429,17 @@ class SignalAppController:
                 f"Read-only Flex sync completed ({diff['preserved_manual_or_ike_count']} manual/IKE positions preserved untouched).",
             )
             return diff
+
+    def get_tws_status(self) -> TWSStatusDict:
+        return _get_tws_status(self)
+
+    def probe_tws_connection(self, body: Mapping[str, Any]) -> TWSStatusDict:
+        with self._op_lock:
+            return _probe_tws_connection(self, body)
+
+    def quote_broker_chain(self, body: Mapping[str, Any]) -> LiveChainQuoteResultDict:
+        with self._op_lock:
+            return _quote_broker_chain(self, body)
 
     def _active_account_usd(self) -> float:
         cap_raw = self.db.get_meta("capital_summary_json") or "{}"

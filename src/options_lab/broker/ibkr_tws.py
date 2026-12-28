@@ -1,0 +1,683 @@
+"""
+Read-Only IBKR TWS / IB Gateway Live Option Chain & Greeks Adapter (Level 2B).
+
+Security & Zero-Dependency Guarantees:
+  - Base Options Lab runtime has ZERO third-party dependencies. `ib_async` is imported
+    lazily only when installed (`poetry install --with ibkr` or `pip install ib_async`).
+  - Strictly enforces loopback-only host (`127.0.0.1`, `localhost`, `::1`).
+  - Strictly restricts ports to official IBKR TWS/Gateway sockets (Paper `7497`/`4002`
+    by default; Live `7496`/`4001` blocked unless `IBKR_ALLOW_LIVE_READ=1`).
+  - Hard-locked `readonly=True` on every socket session; zero order-entry methods.
+  - Masks account IDs (`DU***789` / `U***456`) and never stores secrets on disk.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import importlib
+import importlib.util
+import math
+import os
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from options_lab.broker.protocol import mask_account_id
+from options_lab.broker.types import (
+    LiveOptionQuoteDict,
+    OptionLegRequestDict,
+    PricingSource,
+    TWSAccountMode,
+    TWSStatusDict,
+)
+
+ALLOWED_TWS_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+PAPER_TWS_PORTS = frozenset({7497, 4002})
+LIVE_TWS_PORTS = frozenset({7496, 4001})
+ALLOWED_TWS_PORTS = PAPER_TWS_PORTS | LIVE_TWS_PORTS
+
+DEFAULT_TWS_HOST = "127.0.0.1"
+DEFAULT_TWS_PORT = 4002  # IB Gateway Paper default (7497 for TWS Paper)
+DEFAULT_TWS_CLIENT_ID = 41
+DEFAULT_TWS_TIMEOUT_SEC = 5.0
+DEFAULT_MARKET_DATA_TYPE = 3  # 1=Live, 3=Delayed, 4=Delayed-Frozen (Paper-safe default)
+
+MAX_HALF_SPREAD_PCT = 5.0
+MIN_OPEN_INTEREST = 100
+
+_INDEX_SPEC_MAP: dict[str, tuple[str, str, str]] = {
+    "^GSPC": ("SPX", "CBOE", "SPXW"),
+    "SPX": ("SPX", "CBOE", "SPXW"),
+    "XSP": ("XSP", "CBOE", "XSP"),
+    "^RUT": ("RUT", "RUSSELL", "RUTW"),
+    "RUT": ("RUT", "RUSSELL", "RUTW"),
+    "^VIX": ("VIX", "CBOE", "VIX"),
+    "VIX": ("VIX", "CBOE", "VIX"),
+}
+
+
+def is_ib_async_installed() -> bool:
+    """Return True if the optional `ib_async` package is importable."""
+    return importlib.util.find_spec("ib_async") is not None
+
+
+def validate_loopback_host(host: str) -> str:
+    """Reject any non-loopback IBKR TWS/Gateway host immediately."""
+    cleaned = str(host or "").strip().lower()
+    if cleaned not in ALLOWED_TWS_HOSTS:
+        raise ValueError(
+            f"Forbidden IBKR TWS host '{host}'. Only loopback hosts {sorted(ALLOWED_TWS_HOSTS)} are permitted."
+        )
+    return cleaned
+
+
+def validate_tws_port(port: int, *, allow_live_read: bool = False) -> tuple[int, TWSAccountMode]:
+    """Enforce official IBKR TWS/Gateway ports and Paper-first guard."""
+    try:
+        p = int(port)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid IBKR TWS port: {port!r}") from exc
+    if p not in ALLOWED_TWS_PORTS:
+        raise ValueError(
+            f"Unsupported IBKR port {p}. Allowed official ports: "
+            f"Paper (7497 TWS / 4002 Gateway) or Live (7496 TWS / 4001 Gateway)."
+        )
+    if p in LIVE_TWS_PORTS:
+        if not allow_live_read:
+            raise ValueError(
+                f"Live IBKR port {p} is blocked by Paper-first guard. "
+                "Use Paper port 7497/4002, or set IBKR_ALLOW_LIVE_READ=1 for read-only live quotes."
+            )
+        return p, "LIVE"
+    return p, "PAPER"
+
+
+def normalize_ibkr_expiry(expiry: str) -> str:
+    """Normalize ISO 'YYYY-MM-DD' or 'YYYYMMDD' expiry string into IBKR 'YYYYMMDD' format."""
+    digits = re.sub(r"[^0-9]", "", str(expiry or "").strip())
+    if len(digits) != 8:
+        raise ValueError(f"Invalid option expiry '{expiry}': expected YYYY-MM-DD or YYYYMMDD.")
+    dt.date(int(digits[:4]), int(digits[4:6]), int(digits[6:8]))
+    return digits
+
+
+def format_iso_expiry(yyyymmdd: str) -> str:
+    """Convert 'YYYYMMDD' to 'YYYY-MM-DD'."""
+    d = normalize_ibkr_expiry(yyyymmdd)
+    return f"{d[:4]}-{d[4:6]}-{d[6:8]}"
+
+
+def _is_third_friday(yyyymmdd: str) -> bool:
+    d = dt.date(int(yyyymmdd[:4]), int(yyyymmdd[4:6]), int(yyyymmdd[6:8]))
+    return d.weekday() == 4 and 15 <= d.day <= 21
+
+
+def _clean_positive_float(val: object) -> float | None:
+    if val is None or isinstance(val, bool) or not isinstance(val, int | float | str):
+        return None
+    try:
+        f = float(val)
+    except ValueError:
+        return None
+    if not math.isfinite(f) or f < 0.0:
+        return None
+    return f
+
+
+def _clean_signed_float(val: object) -> float | None:
+    if val is None or isinstance(val, bool) or not isinstance(val, int | float | str):
+        return None
+    try:
+        f = float(val)
+    except ValueError:
+        return None
+    if not math.isfinite(f):
+        return None
+    return f
+
+
+def _clean_nonneg_int(val: object) -> int | None:
+    f = _clean_positive_float(val)
+    if f is None:
+        return None
+    return int(round(f))
+
+
+def _pricing_source_for_mdt(market_data_type: int) -> PricingSource:
+    return "ibkr_live" if int(market_data_type) in (1, 2) else "ibkr_delayed"
+
+
+def _extract_ticker_greeks(ticker: Any) -> Any:
+    for attr in ("modelGreeks", "lastGreeks", "bidGreeks", "askGreeks"):
+        g = getattr(ticker, attr, None)
+        if g is not None and (
+            _clean_signed_float(getattr(g, "delta", None)) is not None
+            or _clean_positive_float(getattr(g, "impliedVol", None)) is not None
+        ):
+            return g
+    return None
+
+
+def _extract_open_interest(ticker: Any, right: Literal["C", "P"]) -> int | None:
+    primary = "callOpenInterest" if right == "C" else "putOpenInterest"
+    for attr in (primary, "openInterest"):
+        oi = _clean_nonneg_int(getattr(ticker, attr, None))
+        if oi is not None:
+            return oi
+    return None
+
+
+def parse_tws_option_ticker(
+    leg: OptionLegRequestDict,
+    ticker: Any,
+    *,
+    pricing_source: PricingSource = "ibkr_live",
+) -> LiveOptionQuoteDict:
+    """Parse an `ib_async.Ticker` (or mock equivalent) into a validated `LiveOptionQuoteDict`."""
+    bid = _clean_positive_float(getattr(ticker, "bid", None))
+    ask = _clean_positive_float(getattr(ticker, "ask", None))
+    last = _clean_positive_float(getattr(ticker, "last", None))
+    close_px = _clean_positive_float(getattr(ticker, "close", None))
+
+    mid: float | None = None
+    if bid is not None and ask is not None and bid > 0.0 and ask > 0.0 and ask >= bid:
+        mid = round(0.5 * (bid + ask), 4)
+    elif last is not None and last > 0.0:
+        mid = round(last, 4)
+    elif close_px is not None and close_px > 0.0:
+        mid = round(close_px, 4)
+
+    half_spread_pct: float | None = None
+    if bid is not None and ask is not None and bid > 0.0 and ask >= bid and mid is not None and mid > 0.0:
+        half_spread_pct = round(((ask - bid) / (2.0 * mid)) * 100.0, 2)
+
+    greeks = _extract_ticker_greeks(ticker)
+    raw_iv = _clean_positive_float(getattr(greeks, "impliedVol", None)) if greeks is not None else None
+    iv_pct = round(raw_iv * 100.0, 2) if (raw_iv is not None and raw_iv > 0.0) else None
+    delta = _clean_signed_float(getattr(greeks, "delta", None)) if greeks is not None else None
+    gamma = _clean_signed_float(getattr(greeks, "gamma", None)) if greeks is not None else None
+    theta = _clean_signed_float(getattr(greeks, "theta", None)) if greeks is not None else None
+    vega = _clean_signed_float(getattr(greeks, "vega", None)) if greeks is not None else None
+
+    oi = _extract_open_interest(ticker, leg["right"])
+    vol = _clean_nonneg_int(getattr(ticker, "volume", None))
+    contract = getattr(ticker, "contract", None)
+    con_id = int(getattr(contract, "conId", 0) or 0)
+
+    warnings: list[str] = []
+    if bid is None or ask is None or bid <= 0.0 or ask <= 0.0:
+        warnings.append(f"{leg['symbol']} {leg['strike']:g}{leg['right']}: missing live Bid/Ask quote")
+    liquidity_ok = half_spread_pct is not None and half_spread_pct <= MAX_HALF_SPREAD_PCT
+    if half_spread_pct is not None and half_spread_pct > MAX_HALF_SPREAD_PCT:
+        warnings.append(
+            f"{leg['symbol']} {leg['strike']:g}{leg['right']}: wide half-spread {half_spread_pct:.1f}% (> {MAX_HALF_SPREAD_PCT:.0f}%)"
+        )
+    oi_ok = oi is None or oi >= MIN_OPEN_INTEREST
+    if oi is not None and oi < MIN_OPEN_INTEREST:
+        warnings.append(
+            f"{leg['symbol']} {leg['strike']:g}{leg['right']}: low open interest {oi} (< {MIN_OPEN_INTEREST})"
+        )
+
+    lbl = str(leg.get("label") or f"{leg['action']} {leg['qty']}x {leg['strike']:g}{leg['right']}")
+    return {
+        "symbol": str(leg["symbol"]).upper(),
+        "con_id": con_id,
+        "expiry": format_iso_expiry(leg["expiry"]),
+        "strike": float(leg["strike"]),
+        "right": leg["right"],
+        "action": leg["action"],
+        "qty": max(1, int(leg["qty"])),
+        "label": lbl,
+        "bid": round(bid, 4) if bid is not None else None,
+        "ask": round(ask, 4) if ask is not None else None,
+        "mid": mid,
+        "last": round(last, 4) if last is not None else None,
+        "iv_pct": iv_pct,
+        "delta": round(delta, 4) if delta is not None else None,
+        "gamma": round(gamma, 5) if gamma is not None else None,
+        "theta": round(theta, 4) if theta is not None else None,
+        "vega": round(vega, 4) if vega is not None else None,
+        "open_interest": oi,
+        "volume": vol,
+        "half_spread_pct": half_spread_pct,
+        "liquidity_ok": liquidity_ok,
+        "oi_ok": oi_ok,
+        "pricing_source": pricing_source,
+        "warnings": warnings,
+    }
+
+
+def _build_option_contract(
+    ib_mod: Any,
+    leg: OptionLegRequestDict,
+    *,
+    expiry_override: str | None = None,
+    use_trading_class: bool = True,
+) -> Any:
+    raw_sym = str(leg["symbol"]).strip().upper()
+    exp_ib = normalize_ibkr_expiry(expiry_override or leg["expiry"])
+    strike = float(leg["strike"])
+    right = leg["right"]
+    exch = str(leg.get("exchange") or "SMART")
+    idx_spec = _INDEX_SPEC_MAP.get(raw_sym)
+    if idx_spec is not None:
+        ib_sym, _idx_exch, weekly_tc = idx_spec
+        tclass = ib_sym if (ib_sym in ("SPX", "RUT") and _is_third_friday(exp_ib)) else weekly_tc
+        if use_trading_class:
+            return ib_mod.Option(
+                symbol=ib_sym,
+                lastTradeDateOrContractMonth=exp_ib,
+                strike=strike,
+                right=right,
+                exchange=exch,
+                currency="USD",
+                tradingClass=tclass,
+            )
+        return ib_mod.Option(
+            symbol=ib_sym,
+            lastTradeDateOrContractMonth=exp_ib,
+            strike=strike,
+            right=right,
+            exchange=exch,
+            currency="USD",
+        )
+    if use_trading_class:
+        return ib_mod.Option(
+            symbol=raw_sym,
+            lastTradeDateOrContractMonth=exp_ib,
+            strike=strike,
+            right=right,
+            exchange=exch,
+            currency="USD",
+            tradingClass=raw_sym,
+        )
+    return ib_mod.Option(
+        symbol=raw_sym,
+        lastTradeDateOrContractMonth=exp_ib,
+        strike=strike,
+        right=right,
+        exchange=exch,
+        currency="USD",
+    )
+
+
+def _find_nearest_listed_expiry(
+    ib: Any,
+    und_contract: Any,
+    symbol: str,
+    requested_yyyymmdd: str,
+    max_day_diff: int = 7,
+) -> str | None:
+    """Query IBKR option chain params to snap holiday/non-standard expiries to the nearest listed expiry."""
+    if not hasattr(ib, "reqSecDefOptParams") or und_contract is None:
+        return None
+    con_id = int(getattr(und_contract, "conId", 0) or 0)
+    if con_id <= 0:
+        return None
+    sec_type = str(getattr(und_contract, "secType", "") or ("IND" if symbol.upper() in _INDEX_SPEC_MAP else "STK"))
+    ib_sym = _INDEX_SPEC_MAP[symbol.upper()][0] if symbol.upper() in _INDEX_SPEC_MAP else symbol.upper()
+    try:
+        chains = list(ib.reqSecDefOptParams(ib_sym, "", sec_type, con_id) or [])
+    except (OSError, RuntimeError, TimeoutError, ValueError):
+        return None
+    if not chains:
+        return None
+    std_chains = [
+        c
+        for c in chains
+        if str(getattr(c, "multiplier", "100")) == "100"
+        and str(getattr(c, "exchange", "")) in ("SMART", "CBOE", "RUSSELL")
+        and str(getattr(c, "tradingClass", "")) in (ib_sym, f"{ib_sym}W")
+    ]
+    pool = std_chains or chains
+    all_exps: set[str] = set()
+    for ch in pool:
+        for e in getattr(ch, "expirations", ()) or ():
+            if isinstance(e, str) and len(e) == 8 and e.isdigit():
+                all_exps.add(e)
+    if not all_exps:
+        return None
+    req_d = dt.date(int(requested_yyyymmdd[:4]), int(requested_yyyymmdd[4:6]), int(requested_yyyymmdd[6:8]))
+    best_exp: str | None = None
+    best_diff = max_day_diff + 1
+    for exp_s in sorted(all_exps):
+        try:
+            d = dt.date(int(exp_s[:4]), int(exp_s[4:6]), int(exp_s[6:8]))
+        except ValueError:
+            continue
+        diff = abs((d - req_d).days)
+        if diff < best_diff:
+            best_diff = diff
+            best_exp = exp_s
+    return best_exp
+
+
+def _qualify_single_leg(
+    ib: Any,
+    ib_mod: Any,
+    und_contract: Any,
+    leg: OptionLegRequestDict,
+) -> tuple[Any | None, str, str | None]:
+    """Qualify one option leg with fallback (without tradingClass, then nearest IBKR listed expiry)."""
+    req_exp = normalize_ibkr_expiry(leg["expiry"])
+    for use_tc in (True, False):
+        cand = _build_option_contract(ib_mod, leg, expiry_override=req_exp, use_trading_class=use_tc)
+        q_list = list(ib.qualifyContracts(cand) or [])
+        q0 = q_list[0] if q_list else None
+        if q0 is not None and int(getattr(q0, "conId", 0) or 0) > 0:
+            return q0, req_exp, None
+
+    snapped = _find_nearest_listed_expiry(ib, und_contract, leg["symbol"], req_exp)
+    if snapped and snapped != req_exp:
+        for use_tc in (True, False):
+            cand = _build_option_contract(ib_mod, leg, expiry_override=snapped, use_trading_class=use_tc)
+            q_list = list(ib.qualifyContracts(cand) or [])
+            q0 = q_list[0] if q_list else None
+            if q0 is not None and int(getattr(q0, "conId", 0) or 0) > 0:
+                note = f"Snapped expiry {format_iso_expiry(req_exp)} -> {format_iso_expiry(snapped)} (nearest IBKR listed expiry)"
+                return q0, snapped, note
+    return None, req_exp, f"IBKR could not qualify contract {leg['symbol']} {format_iso_expiry(req_exp)} {leg['strike']:g}{leg['right']}"
+
+
+def _classify_ibkr_error_codes(error_codes: set[int]) -> list[str]:
+    notes: list[str] = []
+    if 10197 in error_codes:
+        notes.append(
+            "IBKR Error 10197: Competing IBKR session active — log out of IBKR Client Portal / Mobile "
+            "so IB Gateway Paper can stream live/delayed option quotes."
+        )
+    if 354 in error_codes or 10089 in error_codes:
+        notes.append(
+            "IBKR Error 354/10089: Real-time market data subscription required — switch Data selector to "
+            "'Delayed (Paper Safe)' or enable Paper market data sharing in Live Client Portal."
+        )
+    return notes
+
+
+def _build_underlying_contract(ib_mod: Any, symbol: str) -> Any:
+    raw_sym = str(symbol).strip().upper()
+    idx_spec = _INDEX_SPEC_MAP.get(raw_sym)
+    if idx_spec is not None:
+        ib_sym, idx_exch, _tc = idx_spec
+        return ib_mod.Index(symbol=ib_sym, exchange=idx_exch, currency="USD")
+    return ib_mod.Stock(symbol=raw_sym, exchange="SMART", currency="USD")
+
+
+def _run_with_thread_event_loop(fn: Callable[[], Any]) -> Any:
+    """Ensure worker threads (such as ThreadingHTTPServer) have an asyncio event loop for ib_async."""
+    try:
+        asyncio.get_running_loop()
+        return fn()
+    except RuntimeError:
+        pass
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return fn()
+    finally:
+        try:
+            loop.close()
+        finally:
+            asyncio.set_event_loop(None)
+
+
+@dataclass
+class IBKRTWSConfig:
+    host: str = DEFAULT_TWS_HOST
+    port: int = DEFAULT_TWS_PORT
+    client_id: int = DEFAULT_TWS_CLIENT_ID
+    timeout_sec: float = DEFAULT_TWS_TIMEOUT_SEC
+    market_data_type: int = DEFAULT_MARKET_DATA_TYPE
+    allow_live_read: bool = False
+
+    @classmethod
+    def from_env(cls) -> IBKRTWSConfig:
+        host = os.environ.get("IBKR_TWS_HOST", DEFAULT_TWS_HOST).strip() or DEFAULT_TWS_HOST
+        raw_port = os.environ.get("IBKR_TWS_PORT", str(DEFAULT_TWS_PORT)).strip()
+        raw_cid = os.environ.get("IBKR_TWS_CLIENT_ID", str(DEFAULT_TWS_CLIENT_ID)).strip()
+        raw_mdt = os.environ.get("IBKR_TWS_MARKET_DATA_TYPE", str(DEFAULT_MARKET_DATA_TYPE)).strip()
+        allow_live = os.environ.get("IBKR_ALLOW_LIVE_READ", "").strip().lower() in ("1", "true", "yes")
+        port = int(raw_port) if raw_port.isdigit() else DEFAULT_TWS_PORT
+        cid = int(raw_cid) if raw_cid.isdigit() else DEFAULT_TWS_CLIENT_ID
+        mdt = int(raw_mdt) if raw_mdt in ("1", "2", "3", "4") else DEFAULT_MARKET_DATA_TYPE
+        return cls(
+            host=host,
+            port=port,
+            client_id=max(1, min(999, cid)),
+            market_data_type=mdt,
+            allow_live_read=allow_live,
+        )
+
+
+class IBKRTWSAdapter:
+    """Read-only Paper-first IBKR TWS / IB Gateway adapter for live option chains & Greeks."""
+
+    def __init__(
+        self,
+        config: IBKRTWSConfig | None = None,
+        *,
+        ib_module_loader: Callable[[], Any] | None = None,
+    ) -> None:
+        cfg = config or IBKRTWSConfig.from_env()
+        self.host = validate_loopback_host(cfg.host)
+        self.port, self.account_mode = validate_tws_port(cfg.port, allow_live_read=cfg.allow_live_read)
+        self.client_id = max(1, min(999, int(cfg.client_id)))
+        self.timeout_sec = max(1.0, min(20.0, float(cfg.timeout_sec)))
+        self.market_data_type = int(cfg.market_data_type) if int(cfg.market_data_type) in (1, 2, 3, 4) else 3
+        self.allow_live_read = bool(cfg.allow_live_read)
+        self._ib_module_loader = ib_module_loader
+        self._last_connected = False
+        self._last_masked_account = ""
+        self._last_check_at = "never"
+        self._last_error = ""
+
+    @property
+    def name(self) -> str:
+        return "ibkr_tws"
+
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    def is_installed(self) -> bool:
+        if self._ib_module_loader is not None:
+            return True
+        return is_ib_async_installed()
+
+    def _load_ib_module(self) -> Any:
+        if self._ib_module_loader is not None:
+            return self._ib_module_loader()
+        if not is_ib_async_installed():
+            raise RuntimeError(
+                "Optional dependency 'ib_async' is not installed. "
+                "Install with: poetry install --with ibkr (or pip install ib_async)."
+            )
+        return importlib.import_module("ib_async")
+
+    def get_status(self) -> TWSStatusDict:
+        installed = self.is_installed()
+        status: TWSStatusDict = {
+            "installed": installed,
+            "configured": installed,
+            "connected": self._last_connected,
+            "read_only": True,
+            "host": self.host,
+            "port": self.port,
+            "client_id": self.client_id,
+            "account_mode": self.account_mode if self._last_connected else "OFFLINE",
+            "masked_account_id": self._last_masked_account,
+            "market_data_type": self.market_data_type,
+            "last_check_at": self._last_check_at,
+            "live_read_allowed": self.allow_live_read,
+        }
+        if self._last_error:
+            status["error"] = self._last_error
+        if not installed:
+            status["hint"] = "Install optional ibkr extra (`poetry install --with ibkr` or `pip install ib_async`) to enable live Paper TWS chains."
+        elif not self._last_connected:
+            status["hint"] = f"Open IB Gateway / TWS Paper ({self.host}:{self.port}) with Read-Only API enabled and click Test Paper Connection."
+        return status
+
+    def _connect_readonly(self, ib_mod: Any) -> Any:
+        ib = ib_mod.IB()
+        # Hard-locked readonly=True for Level 2B (zero order entry)
+        ib.connect(
+            self.host,
+            self.port,
+            clientId=self.client_id,
+            readonly=True,
+            timeout=self.timeout_sec,
+        )
+        if hasattr(ib, "reqMarketDataType"):
+            ib.reqMarketDataType(self.market_data_type)
+        return ib
+
+    def _safe_disconnect(self, ib: Any) -> None:
+        if ib is None:
+            return
+        try:
+            ib.disconnect()
+        except (OSError, RuntimeError):
+            pass
+
+    def probe_connection(self) -> TWSStatusDict:
+        """Attempt a short-lived read-only loopback connection to TWS / IB Gateway and return masked status."""
+        now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        self._last_check_at = now_iso
+        if not self.is_installed():
+            self._last_connected = False
+            self._last_error = "Optional dependency 'ib_async' is not installed."
+            return self.get_status()
+
+        def _do_probe() -> TWSStatusDict:
+            ib_mod = self._load_ib_module()
+            ib = None
+            try:
+                ib = self._connect_readonly(ib_mod)
+                accts = list(ib.managedAccounts() or []) if hasattr(ib, "managedAccounts") else []
+                self._last_masked_account = mask_account_id(accts[0]) if accts else ""
+                self._last_connected = True
+                self._last_error = ""
+            except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+                self._last_connected = False
+                self._last_error = f"Could not reach IBKR TWS at {self.host}:{self.port}: {exc}"[:220]
+            finally:
+                self._safe_disconnect(ib)
+            return self.get_status()
+
+        return _run_with_thread_event_loop(_do_probe)
+
+    def fetch_option_quotes(
+        self,
+        symbol: str,
+        legs: Sequence[OptionLegRequestDict],
+    ) -> tuple[float | None, list[LiveOptionQuoteDict], list[str]]:
+        """
+        Snapshot live Bid/Ask/Mid/IV/Greeks/OI for a list of option legs from local read-only TWS.
+        Returns `(underlying_spot, leg_quotes, warnings)`.
+        """
+        if not legs:
+            raise ValueError("At least one option leg is required.")
+        now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        self._last_check_at = now_iso
+
+        def _do_fetch() -> tuple[float | None, list[LiveOptionQuoteDict], list[str]]:
+            ib_mod = self._load_ib_module()
+            ib = None
+            warnings: list[str] = []
+            seen_err_codes: set[int] = set()
+
+            def _on_ib_error(_req_id: Any, error_code: Any, _error_str: Any, _contract: Any = None) -> None:
+                try:
+                    seen_err_codes.add(int(error_code))
+                except (TypeError, ValueError):
+                    pass
+
+            try:
+                ib = self._connect_readonly(ib_mod)
+                err_ev = getattr(ib, "errorEvent", None)
+                if err_ev is not None and hasattr(err_ev, "__iadd__"):
+                    err_ev += _on_ib_error
+                accts = list(ib.managedAccounts() or []) if hasattr(ib, "managedAccounts") else []
+                self._last_masked_account = mask_account_id(accts[0]) if accts else ""
+                self._last_connected = True
+                self._last_error = ""
+
+                und_raw = _build_underlying_contract(ib_mod, symbol)
+                und_q_list = list(ib.qualifyContracts(und_raw) or [])
+                und_q = und_q_list[0] if (und_q_list and und_q_list[0] is not None) else None
+
+                qual_legs: list[Any | None] = []
+                eff_legs: list[OptionLegRequestDict] = []
+                for lg in legs:
+                    q_leg, used_exp, note = _qualify_single_leg(ib, ib_mod, und_q, lg)
+                    qual_legs.append(q_leg)
+                    if used_exp != normalize_ibkr_expiry(lg["expiry"]):
+                        lg_copy: OptionLegRequestDict = {**lg, "expiry": format_iso_expiry(used_exp)}
+                        eff_legs.append(lg_copy)
+                    else:
+                        eff_legs.append(lg)
+                    if note and note not in warnings:
+                        warnings.append(note)
+
+                req_slots: list[tuple[int, Any]] = []
+                if und_q is not None and int(getattr(und_q, "conId", 0) or 0) > 0:
+                    req_slots.append((-1, und_q))
+                for idx, ql in enumerate(qual_legs):
+                    if ql is not None and int(getattr(ql, "conId", 0) or 0) > 0:
+                        req_slots.append((idx, ql))
+
+                tkr_by_slot: dict[int, Any] = {}
+                if req_slots:
+                    raw_tkrs = list(ib.reqTickers(*[c for _, c in req_slots]) or [])
+                    for (slot, _c), tkr in zip(req_slots, raw_tkrs, strict=False):
+                        tkr_by_slot[slot] = tkr
+
+                und_spot: float | None = None
+                u_tkr = tkr_by_slot.get(-1)
+                if u_tkr is not None:
+                    und_spot = (
+                        _clean_positive_float(getattr(u_tkr, "last", None))
+                        or _clean_positive_float(getattr(u_tkr, "close", None))
+                        or (
+                            _clean_positive_float(u_tkr.marketPrice())
+                            if hasattr(u_tkr, "marketPrice")
+                            else None
+                        )
+                    )
+
+                psrc = _pricing_source_for_mdt(self.market_data_type)
+                out_legs: list[LiveOptionQuoteDict] = []
+                for idx, lg in enumerate(eff_legs):
+                    tkr = tkr_by_slot.get(idx)
+                    if tkr is None:
+                        out_legs.append(parse_tws_option_ticker(lg, object(), pricing_source=psrc))
+                    else:
+                        parsed = parse_tws_option_ticker(lg, tkr, pricing_source=psrc)
+                        if und_spot is None:
+                            g = _extract_ticker_greeks(tkr)
+                            und_spot = _clean_positive_float(getattr(g, "undPrice", None)) if g is not None else None
+                        out_legs.append(parsed)
+                        warnings.extend(parsed["warnings"])
+
+                for diag in _classify_ibkr_error_codes(seen_err_codes):
+                    if diag not in warnings:
+                        warnings.insert(0, diag)
+                return (round(und_spot, 2) if und_spot is not None else None), out_legs, warnings
+            except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+                self._last_connected = False
+                self._last_error = f"TWS quote fetch failed ({self.host}:{self.port}): {exc}"[:220]
+                raise RuntimeError(self._last_error) from exc
+            finally:
+                if ib is not None:
+                    err_ev = getattr(ib, "errorEvent", None)
+                    if err_ev is not None and hasattr(err_ev, "__isub__"):
+                        try:
+                            err_ev -= _on_ib_error
+                        except (ValueError, RuntimeError):
+                            pass
+                self._safe_disconnect(ib)
+
+        return _run_with_thread_event_loop(_do_fetch)
