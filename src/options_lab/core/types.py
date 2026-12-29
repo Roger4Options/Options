@@ -9,6 +9,8 @@ import dataclasses
 from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
+from options_lab.core.calibration_types import ModelCalibrationDict, StressScenarioDict
+
 # ---------------------------------------------------------------------------
 # Literal Domain Aliases
 # ---------------------------------------------------------------------------
@@ -286,6 +288,8 @@ class DirectionalExposureDict(TypedDict):
     by_category: dict[str, CategoryExposureDict]
     correlation_method: NotRequired[str]
     position_correlations: NotRequired[list[PositionCorrelationDict]]
+    beta_weighted_net_risk_usd: NotRequired[float]
+    beta_weighted_direction: NotRequired[NetDirection]
 
 
 class CorrelationCapCheckDict(TypedDict):
@@ -408,6 +412,8 @@ class DashboardSnapshotDict(TypedDict):
     jdb_feed: NotRequired["JdbFeedPayloadDict"]
     active_watchlist: NotRequired[str]
     strategy_board: NotRequired["StrategyBoardDict"]
+    stress_scenarios: NotRequired[list["StressScenarioDict"]]
+    model_calibration: NotRequired["ModelCalibrationDict"]
     broker_status: NotRequired[Any]
     tws_status: NotRequired[Any]
 

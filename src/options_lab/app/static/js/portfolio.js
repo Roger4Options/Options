@@ -120,7 +120,26 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
   const uncorrChipHtml = uncorrUsd > 0
     ? `<span class="exposure-chip num" title="${esc(uncorrTip)}">Uncorr <b style="color:var(--text-secondary);">${fmtUsd(uncorrUsd)}</b>${uncorrItems.length ? ` <span class="muted">(${esc(uncorrItems.map(x => x.symbol).join(", "))})</span>` : ""}</span>`
     : "";
+  const bwNet = exp.beta_weighted_net_risk_usd != null ? Number(exp.beta_weighted_net_risk_usd) : null;
+  const bwDir = exp.beta_weighted_direction || (bwNet != null ? (bwNet > 0 ? "LONG" : (bwNet < 0 ? "SHORT" : "FLAT")) : "FLAT");
+  const bwChipHtml = (bwNet != null && Math.abs(bwNet) >= 1 && Math.abs(Math.abs(bwNet) - Math.abs(Number(exp.net_risk_usd || 0))) >= 25)
+    ? `<span class="exposure-chip num" title="252-day SPY beta-weighted directional exposure across open positions">SPY &beta;-Wt <b style="color:${bwNet > 0 ? "var(--green)" : "var(--red)"};">${esc(bwDir)} ${fmtUsd(Math.abs(bwNet))}</b></span>`
+    : "";
   const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
+  const stressList = Array.isArray(state.stress_scenarios) ? state.stress_scenarios : [];
+  const stressStripHtml = stressList.length
+    ? `<div class="stress-strip" aria-label="4-Scenario SPY/VIX Stress Preview">
+        ${stressList.map(sc => {
+          const pVal = Number(sc.pnl_usd || 0);
+          const sCol = pVal >= 0 ? "var(--green)" : "var(--red)";
+          return `<div class="stress-cell" title="Estimated mark-to-market change across open positions (defined-risk spreads capped at max loss). Primary drivers: ${esc(sc.dominant_driver || "—")}">
+            <span class="stress-k">${esc(sc.label)}</span>
+            <span class="stress-v mono" style="color:${sCol};">${pVal >= 0 ? "+" : ""}${fmtUsd(Math.round(pVal))} <span class="muted">(${Number(sc.pnl_pct_acct) >= 0 ? "+" : ""}${esc(sc.pnl_pct_acct)}%)</span></span>
+            <span class="stress-drv muted">${esc(sc.dominant_driver || "—")}</span>
+          </div>`;
+        }).join("")}
+      </div>`
+    : "";
   const exposureInnerHtml = `
     <div class="exposure-row">
       <div class="exposure-group">
@@ -128,6 +147,7 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
         <span class="exposure-chip num">Long <b style="color:${longUsd > 0 ? "var(--green)" : "var(--muted)"};">${fmtUsd(longUsd)}</b></span>
         <span class="exposure-chip num">Short <b style="color:${shortUsd > 0 ? "var(--red)" : "var(--muted)"};">${fmtUsd(shortUsd)}</b></span>
         <span class="exposure-chip num">Net <b style="color:var(--text);">${esc(exp.net_direction || "FLAT")} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b></span>
+        ${bwChipHtml}
         ${uncorrChipHtml}
       </div>
       <div class="exposure-group" title="${esc(corrTip)}">
@@ -170,10 +190,10 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       }).join("")
     : "";
 
-  // Portfolio tab: Beta Exposure & Open Positions table (calm neutral card, compact inline meter)
+  // Portfolio tab: Beta Exposure & 4-Scenario Stress Preview
   const expBox = document.getElementById("betaExposureBox");
   if (expBox) {
-    expBox.innerHTML = exposureInnerHtml;
+    expBox.innerHTML = `${exposureInnerHtml}${stressStripHtml}`;
   }
 
   document.getElementById("posCount").textContent = openPos.length;
@@ -349,6 +369,108 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       <td class="mono right" style="color:${col}"><b>${tr.return_pct >= 0 ? "+" : ""}${esc(tr.return_pct)}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)})</span></td>
     </tr>`;
   }).join("") || `<tr><td colspan="5" class="muted" style="text-align:center;padding:26px;">No closed trades yet. Close an open position to build your live equity curve.</td></tr>`;
+
+  renderModelCalibrationCard(state.model_calibration);
+}
+
+export function renderModelCalibrationCard(cal) {
+  const host = document.getElementById("calibrationHost");
+  if (!host) return;
+  if (!cal || typeof cal !== "object") {
+    host.innerHTML = "";
+    return;
+  }
+  const totClosed = Number(cal.total_closed_trades || 0);
+  const disc = cal.discipline || {};
+  const qcal = cal.quote_calibration || { total_samples: 0, by_strategy: [] };
+  const sleeves = Array.isArray(cal.sleeves) ? cal.sleeves : [];
+  const advisories = Array.isArray(cal.advisories) ? cal.advisories : [];
+  const hasWatch = sleeves.some(s => s.drift_flag === "DRIFT_WATCH");
+  const pillCls = hasWatch ? "b-invalid" : (totClosed >= 10 ? "b-entry" : "b-neutral");
+  const pillTxt = hasWatch ? "DRIFT WATCH" : (totClosed >= 25 ? "CALIBRATED" : (totClosed >= 10 ? "EARLY SIGNAL" : "COLLECTING DATA"));
+
+  const discRowHtml = `
+    <div class="cal-disc-grid">
+      <div class="cal-disc-tile">
+        <span class="broker-tile-k">In-Policy Trades</span>
+        <span class="mono" style="font-size:13px;font-weight:700;">${esc(disc.in_policy_trades || 0)} trades · ${disc.in_policy_wr_pct != null ? `${esc(disc.in_policy_wr_pct)}% WR` : "—"} · ${disc.in_policy_avg_r != null ? `${disc.in_policy_avg_r >= 0 ? "+" : ""}${esc(disc.in_policy_avg_r)}R` : "—"}</span>
+        <span class="muted mono">Net ${(disc.in_policy_pnl_usd || 0) >= 0 ? "+" : ""}${fmtUsd(disc.in_policy_pnl_usd || 0)}</span>
+      </div>
+      <div class="cal-disc-tile">
+        <span class="broker-tile-k">Rule Overrides</span>
+        <span class="mono" style="font-size:13px;font-weight:700;color:${(disc.override_pnl_usd || 0) < 0 ? "var(--red)" : "var(--text)"};">${esc(disc.override_trades || 0)} trades · ${disc.override_wr_pct != null ? `${esc(disc.override_wr_pct)}% WR` : "—"} · ${disc.override_avg_r != null ? `${disc.override_avg_r >= 0 ? "+" : ""}${esc(disc.override_avg_r)}R` : "—"}</span>
+        <span class="muted mono">Net ${(disc.override_pnl_usd || 0) >= 0 ? "+" : ""}${fmtUsd(disc.override_pnl_usd || 0)}</span>
+      </div>
+    </div>`;
+
+  const slvRowsHtml = sleeves.map(s => {
+    const flagCls = s.drift_flag === "DRIFT_WATCH" ? "b-invalid" : (s.drift_flag === "ON_TRACK" ? "b-entry" : "b-neutral");
+    const wrCell = s.live_win_rate_pct != null
+      ? `<b>${esc(s.live_win_rate_pct)}%</b>${s.wilson_low_pct != null ? ` <span class="muted">(${esc(s.wilson_low_pct)}–${esc(s.wilson_high_pct)}%)</span>` : ""} <span class="muted">/ ${esc(s.model_win_rate_pct)}%</span>`
+      : `<span class="muted">— / ${esc(s.model_win_rate_pct)}%</span>`;
+    const pfCell = s.live_pf != null
+      ? `<b>${esc(s.live_pf)}</b> <span class="muted">/ ${esc(s.model_pf)}</span>`
+      : `<span class="muted">— / ${esc(s.model_pf)}</span>`;
+    const slipFee = [
+      s.avg_slippage_usd != null ? `Slip ${s.avg_slippage_usd >= 0 ? "+" : ""}${fmtUsd(s.avg_slippage_usd)}` : "",
+      s.avg_fee_usd != null ? `Fee ${fmtUsd(s.avg_fee_usd)}${s.model_fee_usd != null ? `/${fmtUsd(s.model_fee_usd)}` : ""}` : "",
+    ].filter(Boolean).join(" · ") || "—";
+    return `<tr>
+      <td><b>${esc(s.label)}</b></td>
+      <td class="mono right">${esc(s.closed_trades)}${s.closed_trades < 10 ? `<span class="muted">/10</span>` : ""}</td>
+      <td class="mono right">${wrCell}</td>
+      <td class="mono right">${pfCell}</td>
+      <td class="mono right">${slipFee}</td>
+      <td class="right"><span class="badge ${flagCls}">${esc(s.status.replace("_", " "))}</span></td>
+    </tr>`;
+  }).join("");
+
+  const qRows = Array.isArray(qcal.by_strategy) ? qcal.by_strategy : [];
+  const qHtml = qRows.length
+    ? `<div style="margin-top:10px;">
+        <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:5px;">Live IBKR vs. Black-Scholes Quote Calibration (${esc(qcal.total_samples)} checks)</div>
+        <div class="cal-quote-grid">${qRows.map(q => `
+          <div class="cal-quote-chip mono">
+            <b>${esc(q.strategy)}</b> (${esc(q.samples)}) · Mid ${q.avg_mid_diff_usd >= 0 ? "+" : ""}${fmtUsd(q.avg_mid_diff_usd)} · Worst Slip ${fmtUsd(q.avg_worst_slippage_usd)} · Half-Spd ${esc(q.avg_half_spread_pct)}% · Liq OK ${esc(q.liquidity_ok_pct)}%
+          </div>`).join("")}</div>
+      </div>`
+    : `<div class="muted" style="margin-top:8px;font-size:11.5px;">Live BS-vs-IBKR quote calibration starts logging automatically each time you pull live IB Gateway Paper option chains.</div>`;
+
+  const advHtml = advisories.length
+    ? `<div class="cal-advisories">${advisories.map(a => `<div class="exposure-note" style="border-top:none;padding-top:2px;"><i class="exposure-note-dot" style="background:var(--amber);"></i><span>${esc(a)}</span></div>`).join("")}</div>`
+    : "";
+
+  host.innerHTML = `
+    <details class="calibration-card" ${totClosed >= 5 || hasWatch ? "open" : ""}>
+      <summary class="cal-summary">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">Model vs. Live Calibration</strong>
+          <span class="badge ${pillCls}">${pillTxt}</span>
+          <span class="muted mono" style="font-size:11.5px;">${totClosed} closed trades &middot; ${esc(qcal.total_samples || 0)} live quote checks</span>
+        </div>
+        <span class="muted" style="font-size:11.5px;">Details &#9662;</span>
+      </summary>
+      <div class="cal-body">
+        ${discRowHtml}
+        ${advHtml}
+        <div class="table-wrap" style="margin-top:10px;">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>Sleeve</th>
+                <th class="right">Sample</th>
+                <th class="right">Live WR (90% CI) / Model</th>
+                <th class="right">Live PF / Model</th>
+                <th class="right">Avg Slippage &amp; Fee</th>
+                <th class="right">Status</th>
+              </tr>
+            </thead>
+            <tbody>${slvRowsHtml}</tbody>
+          </table>
+        </div>
+        ${qHtml}
+      </div>
+    </details>`;
 }
 
 export function renderAlertsFeedList(alerts) {

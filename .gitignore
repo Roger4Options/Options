@@ -39,6 +39,7 @@ data/ibkr_*.json
 data/tws_*.json
 data/broker_*.json
 data/live_quotes_*.json
+data/quote_calibration.jsonl
 config/ibkr*.json
 options_lab_journal*.csv
 options_lab_pit38*.csv

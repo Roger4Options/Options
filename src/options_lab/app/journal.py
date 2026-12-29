@@ -420,6 +420,63 @@ def _compute_pair_corr_beta(
     return round(corr, 2), round(beta, 2)
 
 
+def _classify_position_correlation(
+    pos: Position,
+    open_dir: list[Position],
+    spy_closes: dict[str, float] | None,
+    pos_closes: dict[str, dict[str, float] | None],
+) -> tuple[bool, PositionCorrelationDict, float, bool]:
+    """Classify a single open directional position empirically vs. SPY and same-direction peers."""
+    r = max(float(pos.risk_usd or 0.0), 0.0)
+    d = (pos.direction or "").lower()
+    sym_u = pos.symbol.upper()
+    is_cat_eq = False if sym_u in NON_EQUITY_SYMBOLS else _is_equity_beta_category(pos.category or "Other")
+
+    corr_spy: float | None = None
+    beta_spy: float | None = None
+    max_peer_corr: float | None = None
+    max_peer_sym: str | None = None
+
+    if is_cat_eq and spy_closes is not None:
+        closes_p = pos_closes.get(sym_u)
+        corr_spy, beta_spy = _compute_pair_corr_beta(closes_p, spy_closes)
+        if closes_p is not None and d in ("long", "short"):
+            for other in open_dir:
+                other_u = other.symbol.upper()
+                if other_u == sym_u or (other.direction or "").lower() != d:
+                    continue
+                peer_r, _ = _compute_pair_corr_beta(closes_p, pos_closes.get(other_u))
+                if peer_r is not None and (max_peer_corr is None or peer_r > max_peer_corr):
+                    max_peer_corr = peer_r
+                    max_peer_sym = other_u
+
+    used_emp = False
+    if not is_cat_eq:
+        is_eq, method = False, "non_equity"
+    elif corr_spy is not None:
+        used_emp = True
+        method = "empirical_252d"
+        is_eq = (corr_spy >= EQUITY_BENCHMARK_CORR_THRESHOLD) or (
+            max_peer_corr is not None and max_peer_corr >= PAIRWISE_CORR_THRESHOLD
+        )
+    else:
+        is_eq, method = True, "category_fallback"
+
+    eff_beta = beta_spy if beta_spy is not None else (1.0 if is_eq else 0.0)
+    rec: PositionCorrelationDict = {
+        "symbol": sym_u,
+        "direction": d.upper(),
+        "risk_usd": round(r, 2),
+        "corr_spy": corr_spy,
+        "beta_spy": beta_spy,
+        "max_peer_corr": max_peer_corr,
+        "max_peer_symbol": max_peer_sym,
+        "is_correlated": is_eq,
+        "method": method,
+    }
+    return is_eq, rec, eff_beta, used_emp
+
+
 def compute_directional_exposure(
     positions: list[Position],
     jdb_capital: float,
@@ -448,6 +505,7 @@ def compute_directional_exposure(
 
     long_risk = 0.0
     short_risk = 0.0
+    beta_weighted_net = 0.0
     eq_long_risk = 0.0
     eq_short_risk = 0.0
     uncorr_risk = 0.0
@@ -458,57 +516,10 @@ def compute_directional_exposure(
     for p in open_dir:
         r = max(float(p.risk_usd or 0.0), 0.0)
         d = (p.direction or "").lower()
-        sym_u = p.symbol.upper()
         cat = p.category or "Other"
-        is_cat_eq = False if sym_u in NON_EQUITY_SYMBOLS else _is_equity_beta_category(cat)
-
-        corr_spy: float | None = None
-        beta_spy: float | None = None
-        max_peer_corr: float | None = None
-        max_peer_sym: str | None = None
-
-        if is_cat_eq and spy_closes is not None:
-            closes_p = pos_closes.get(sym_u)
-            corr_spy, beta_spy = _compute_pair_corr_beta(closes_p, spy_closes)
-            if closes_p is not None and d in ("long", "short"):
-                for other in open_dir:
-                    other_u = other.symbol.upper()
-                    if other_u == sym_u or (other.direction or "").lower() != d:
-                        continue
-                    other_closes = pos_closes.get(other_u)
-                    if other_closes is None:
-                        continue
-                    peer_r, _ = _compute_pair_corr_beta(closes_p, other_closes)
-                    if peer_r is not None and (max_peer_corr is None or peer_r > max_peer_corr):
-                        max_peer_corr = peer_r
-                        max_peer_sym = other_u
-
-        if not is_cat_eq:
-            is_eq = False
-            method = "non_equity"
-        elif corr_spy is not None:
-            used_empirical = True
-            method = "empirical_252d"
-            is_eq = (corr_spy >= EQUITY_BENCHMARK_CORR_THRESHOLD) or (
-                max_peer_corr is not None and max_peer_corr >= PAIRWISE_CORR_THRESHOLD
-            )
-        else:
-            is_eq = True
-            method = "category_fallback"
-
-        pos_corrs.append(
-            {
-                "symbol": sym_u,
-                "direction": d.upper(),
-                "risk_usd": round(r, 2),
-                "corr_spy": corr_spy,
-                "beta_spy": beta_spy,
-                "max_peer_corr": max_peer_corr,
-                "max_peer_symbol": max_peer_sym,
-                "is_correlated": is_eq,
-                "method": method,
-            }
-        )
+        is_eq, corr_rec, eff_beta, emp_flag = _classify_position_correlation(p, open_dir, spy_closes, pos_closes)
+        used_empirical = used_empirical or emp_flag
+        pos_corrs.append(corr_rec)
 
         c_row = by_cat.setdefault(
             cat,
@@ -519,6 +530,7 @@ def compute_directional_exposure(
         c_row["count"] += 1
         if d == "long":
             long_risk += r
+            beta_weighted_net += r * eff_beta
             c_row["long_risk_usd"] = round(c_row["long_risk_usd"] + r, 2)
             if is_eq:
                 eq_long_risk += r
@@ -526,6 +538,7 @@ def compute_directional_exposure(
                 uncorr_risk += r
         elif d == "short":
             short_risk += r
+            beta_weighted_net -= r * eff_beta
             c_row["short_risk_usd"] = round(c_row["short_risk_usd"] + r, 2)
             if is_eq:
                 eq_short_risk += r
@@ -588,6 +601,10 @@ def compute_directional_exposure(
         "by_category": by_cat,
         "correlation_method": "empirical_252d" if used_empirical else "category_fallback",
         "position_correlations": pos_corrs,
+        "beta_weighted_net_risk_usd": round(beta_weighted_net, 2),
+        "beta_weighted_direction": (
+            "LONG" if beta_weighted_net > 1e-6 else ("SHORT" if beta_weighted_net < -1e-6 else "FLAT")
+        ),
     }
 
 

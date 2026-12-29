@@ -162,7 +162,7 @@ export function renderJadeLizardPayoffSvg(details) {
         <span>Jade Lizard Expiration Payoff (${esc(d.symbol)} &middot; ${esc(lots)}x &middot; ${esc(d.preset)})</span>
         <span style="color:${upsideCol};font-weight:700;">${esc(upsideTxt)}</span>
       </div>
-      <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Jade Lizard Expiration Payoff Curve">
+      <svg class="sb-jl-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Jade Lizard Expiration Payoff Curve">
         <rect x="${mL}" y="${mT}" width="${pW}" height="${Math.max(0, zeroY - mT).toFixed(1)}" fill="rgba(124,152,130,0.06)" />
         <rect x="${mL}" y="${zeroY.toFixed(1)}" width="${pW}" height="${Math.max(0, H - mB - zeroY).toFixed(1)}" fill="rgba(179,126,118,0.06)" />
         ${strikeTicks}
@@ -174,6 +174,12 @@ export function renderJadeLizardPayoffSvg(details) {
         <text x="${mL - 6}" y="${sy(credit).toFixed(1)}" text-anchor="end" fill="#7c9882" font-size="10" font-family="ui-monospace,Consolas,monospace">+${esc(fmtUsd(credit))}</text>
         <text x="${mL - 6}" y="${(zeroY + 3).toFixed(1)}" text-anchor="end" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">$0</text>
         <text x="${mL - 6}" y="${sy(minPnl).toFixed(1)}" text-anchor="end" fill="#b37e76" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(fmtUsd(minPnl))}</text>
+        <g class="sb-xhair" style="display:none;pointer-events:none;">
+          <line class="sb-xv" x1="0" y1="${mT}" x2="0" y2="${H - mB}" stroke="#918a80" stroke-width="1" stroke-dasharray="3 3" />
+          <circle class="sb-xdot" cx="0" cy="0" r="4.2" fill="#d5cdc0" stroke="#151412" stroke-width="1.5" />
+          <rect class="sb-xbg" x="${mL + 6}" y="${mT + 3}" width="178" height="18" rx="4" fill="#25221e" stroke="#443e37" stroke-width="1" />
+          <text class="sb-xtxt" x="${mL + 12}" y="${mT + 15}" fill="#e5e0d7" font-size="10" font-family="ui-monospace,Consolas,monospace"></text>
+        </g>
       </svg>
     </div>`;
 }
@@ -222,7 +228,7 @@ export function renderVixCurlSvg(details) {
         <span>30-Day ^VIX Panic &amp; Curl Monitor</span>
         <span class="muted">Threshold ${esc(thresh)} &middot; 5d Peak ${esc(peak5)} &middot; Now ${esc(vixNow)}</span>
       </div>
-      <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="30-Day VIX Panic Curl Chart">
+      <svg class="sb-vix-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="30-Day VIX Panic Curl Chart">
         <rect x="${mL}" y="${mT}" width="${pW}" height="${Math.max(0, threshY - mT).toFixed(1)}" fill="rgba(179,126,118,0.06)" />
         <line x1="${mL}" y1="${threshY.toFixed(1)}" x2="${W - mR}" y2="${threshY.toFixed(1)}" stroke="#b37e76" stroke-dasharray="4 3" stroke-width="1.2" />
         <text x="${mL + 6}" y="${(threshY - 4).toFixed(1)}" fill="#b37e76" font-size="10" font-family="ui-monospace,Consolas,monospace">Panic Threshold (${esc(thresh)})</text>
@@ -234,6 +240,12 @@ export function renderVixCurlSvg(details) {
         <text x="${mL - 6}" y="${(H - mB).toFixed(1)}" text-anchor="end" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(minY.toFixed(0))}</text>
         <text x="${mL}" y="${H - 8}" fill="#716b62" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(hist[0].date)}</text>
         <text x="${W - mR}" y="${H - 8}" text-anchor="end" fill="#716b62" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(hist[hist.length - 1].date)}</text>
+        <g class="sb-xhair" style="display:none;pointer-events:none;">
+          <line class="sb-xv" x1="0" y1="${mT}" x2="0" y2="${H - mB}" stroke="#918a80" stroke-width="1" stroke-dasharray="3 3" />
+          <circle class="sb-xdot" cx="0" cy="0" r="4" fill="#d5cdc0" stroke="#151412" stroke-width="1.5" />
+          <rect class="sb-xbg" x="${mL + 6}" y="${mT + 3}" width="164" height="18" rx="4" fill="#25221e" stroke="#443e37" stroke-width="1" />
+          <text class="sb-xtxt" x="${mL + 12}" y="${mT + 15}" fill="#e5e0d7" font-size="10" font-family="ui-monospace,Consolas,monospace"></text>
+        </g>
       </svg>
     </div>`;
 }
@@ -511,11 +523,24 @@ export function renderStrategyBoardView({
       </button>`;
   }
 
+  const quietCues = [];
+  if (Number(board.action_count || 0) === 0) {
+    const haaC = board.cards.find(c => c.id === "haa");
+    const haaDays = haaC && haaC.details ? haaC.details.days_to_rebalance : null;
+    if (haaDays != null && Number.isFinite(Number(haaDays))) quietCues.push(`HAA rebalance in ${haaDays}d`);
+    const tfC = board.cards.find(c => c.id === "timeflies" && c.status !== "INACTIVE" && c.status !== "UNDERFUNDED");
+    if (tfC) quietCues.push("TimeFlies Thu 19:30 CET");
+  }
+  const quietCueHtml = quietCues.length
+    ? `<span class="muted" style="font-size:11.5px;">&middot; Next: ${esc(quietCues.join(" · "))}</span>`
+    : "";
+
   playbookHost.innerHTML = `
     <div class="playbook-bar">
       <div class="playbook-left">
         <span class="playbook-kicker">PLAYBOOK</span>
         <span class="playbook-headline">${esc(board.playbook_headline || "All 6 strategies assessed")}</span>
+        ${quietCueHtml}
       </div>
       <div class="playbook-right">
         ${stepsHtml}
@@ -573,10 +598,67 @@ export function renderStrategyBoardView({
     detailHost.innerHTML = `<div class="strategy-detail-panel">${renderHaaDetailHtml(detailCard, board.settings)}</div>`;
   } else if (detailCard.detail_kind === "jade_lizard") {
     detailHost.innerHTML = `<div class="strategy-detail-panel">${renderJadeLizardDetailHtml(detailCard, board.settings)}</div>`;
+    wireJadeLizardCrosshair(detailHost, detailCard.details);
   } else if (detailCard.detail_kind === "vix_curl") {
     detailHost.innerHTML = `<div class="strategy-detail-panel">${renderVixCurlDetailHtml(detailCard)}</div>`;
+    wireVixCurlCrosshair(detailHost, detailCard.details);
   } else {
     detailHost.innerHTML = "";
     detailHost.style.display = "none";
   }
+}
+
+function wireJadeLizardCrosshair(host, details) {
+  const svgEl = typeof host.querySelector === "function" ? host.querySelector(".sb-jl-svg") : null;
+  if (!svgEl || typeof svgEl.addEventListener !== "function") return;
+  const d = details || {}, tk = d.ticket || {};
+  const lp = Number(tk.k_long_put), sp = Number(tk.k_short_put), sc = Number(tk.k_short_call), lc = Number(tk.k_long_call);
+  const lots = Math.max(1, Number(tk.lots || 1)), credit = Number(tk.total_credit_usd || 0);
+  if (![lp, sp, sc, lc].every(Number.isFinite) || lc <= lp) return;
+  const padPts = Math.max(4, (lc - lp) * 0.25), minX = lp - padPts, maxX = lc + padPts;
+  const payoffAt = (px) => credit - (Math.max(0, sp - px) - Math.max(0, lp - px)) * 100 * lots - (Math.max(0, px - sc) - Math.max(0, px - lc)) * 100 * lots;
+  const pnls = [minX, lp, sp, sc, lc, maxX].map(payoffAt);
+  const maxPnl = Math.max(credit * 1.25, ...pnls, 50), minPnl = Math.min(...pnls, -50), spanY = Math.max(1, maxPnl - minPnl);
+  const W = 680, H = 195, mL = 58, mR = 24, mT = 24, mB = 34, pW = W - mL - mR, pH = H - mT - mB;
+  const g = svgEl.querySelector(".sb-xhair"), lv = svgEl.querySelector(".sb-xv"), dot = svgEl.querySelector(".sb-xdot"), txt = svgEl.querySelector(".sb-xtxt");
+  svgEl.addEventListener("mousemove", (ev) => {
+    const rect = svgEl.getBoundingClientRect();
+    if (!rect.width || !g) return;
+    const sx = ((ev.clientX - rect.left) / rect.width) * W;
+    const frac = Math.max(0, Math.min(1, (sx - mL) / pW));
+    const px = minX + frac * (maxX - minX), pnl = payoffAt(px);
+    const cx = (mL + frac * pW).toFixed(1), cy = (mT + ((maxPnl - pnl) / spanY) * pH).toFixed(1);
+    g.style.display = "";
+    lv.setAttribute("x1", cx); lv.setAttribute("x2", cx);
+    dot.setAttribute("cx", cx); dot.setAttribute("cy", cy);
+    dot.setAttribute("fill", pnl >= 0 ? "#7c9882" : "#b37e76");
+    txt.textContent = `At ${px.toFixed(1)}: ${pnl >= 0 ? "+" : ""}${fmtUsd(Math.round(pnl))} exp`;
+  });
+  svgEl.addEventListener("mouseleave", () => { if (g) g.style.display = "none"; });
+}
+
+function wireVixCurlCrosshair(host, details) {
+  const svgEl = typeof host.querySelector === "function" ? host.querySelector(".sb-vix-svg") : null;
+  const hist = details && Array.isArray(details.vix_history) ? details.vix_history : [];
+  if (!svgEl || typeof svgEl.addEventListener !== "function" || hist.length < 2) return;
+  const vals = hist.map(p => Number(p.close)).filter(Number.isFinite);
+  const thresh = Number(details.vix_threshold || 25), peak5 = Number(details.vix_5d_peak || 0);
+  const minY = Math.max(8, Math.min(...vals, thresh - 6) - 1.5), maxY = Math.max(...vals, thresh + 2, peak5 + 1.5);
+  const spanY = Math.max(1, maxY - minY), W = 680, H = 175, mL = 44, mR = 24, mT = 22, mB = 28, pW = W - mL - mR, pH = H - mT - mB;
+  const g = svgEl.querySelector(".sb-xhair"), lv = svgEl.querySelector(".sb-xv"), dot = svgEl.querySelector(".sb-xdot"), txt = svgEl.querySelector(".sb-xtxt");
+  svgEl.addEventListener("mousemove", (ev) => {
+    const rect = svgEl.getBoundingClientRect();
+    if (!rect.width || !g) return;
+    const sx = ((ev.clientX - rect.left) / rect.width) * W;
+    const frac = Math.max(0, Math.min(1, (sx - mL) / pW));
+    const idx = Math.round(frac * (hist.length - 1)), pt = hist[idx];
+    if (!pt) return;
+    const cx = (mL + (idx / (hist.length - 1)) * pW).toFixed(1);
+    const cy = (mT + ((maxY - Number(pt.close)) / spanY) * pH).toFixed(1);
+    g.style.display = "";
+    lv.setAttribute("x1", cx); lv.setAttribute("x2", cx);
+    dot.setAttribute("cx", cx); dot.setAttribute("cy", cy);
+    txt.textContent = `${pt.date} · VIX ${Number(pt.close).toFixed(2)}`;
+  });
+  svgEl.addEventListener("mouseleave", () => { if (g) g.style.display = "none"; });
 }

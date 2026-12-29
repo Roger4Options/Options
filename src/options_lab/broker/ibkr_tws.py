@@ -390,9 +390,8 @@ def _classify_ibkr_error_codes(error_codes: set[int]) -> list[str]:
     notes: list[str] = []
     if 10197 in error_codes:
         notes.append(
-            "IBKR Error 10197: Paper market data unavailable — either another IBKR Client Portal/Mobile session "
-            "is active, or US option exchanges are closed / this contract lacks a free delayed Paper feed "
-            "(try Delayed-Frozen (4), or test XSP/SPY during US market hours)."
+            "IBKR Error 10197: Competing IBKR live session active — log out of IBKR Client Portal / Mobile, "
+            "wait ~30–60s so IB Gateway Paper can stream quotes, and retry."
         )
     if 354 in error_codes or 10089 in error_codes:
         notes.append(
@@ -400,6 +399,31 @@ def _classify_ibkr_error_codes(error_codes: set[int]) -> list[str]:
             "has no free delayed feed; XSP/SPY support free Delayed-Frozen data)."
         )
     return notes
+
+
+def _finalize_quote_warnings(
+    symbol: str,
+    out_legs: Sequence[LiveOptionQuoteDict],
+    warnings: list[str],
+    seen_err_codes: set[int],
+) -> list[str]:
+    """Collapse redundant per-leg missing-quote errors into one clear root-cause message."""
+    res = list(warnings)
+    all_missing = bool(out_legs) and all(
+        lg["bid"] is None or lg["ask"] is None or lg["bid"] <= 0.0 or lg["ask"] <= 0.0 for lg in out_legs
+    )
+    if all_missing:
+        res = [w for w in res if not w.endswith(": missing live Bid/Ask quote")]
+        if not (seen_err_codes & {10197, 354, 10089}):
+            res.insert(
+                0,
+                f"0/{len(out_legs)} {symbol} legs received IBKR Bid/Ask quotes — log out of IBKR Client Portal / "
+                f"Mobile (a competing live session silences Paper market data), wait ~30–60s, and retry.",
+            )
+    for diag in _classify_ibkr_error_codes(seen_err_codes):
+        if diag not in res:
+            res.insert(0, diag)
+    return res
 
 
 def _ticker_has_live_opt_quote(tkr: Any) -> bool:
@@ -413,7 +437,12 @@ def _ticker_has_closed_opt_quote(tkr: Any) -> bool:
     return (close_px is not None and close_px > 0.0) or _extract_ticker_greeks(tkr) is not None
 
 
-def _fetch_tickers_streaming(ib: Any, req_slots: Sequence[tuple[int, Any]]) -> dict[int, Any]:
+def _fetch_tickers_streaming(
+    ib: Any,
+    req_slots: Sequence[tuple[int, Any]],
+    *,
+    seen_err_codes: set[int] | None = None,
+) -> dict[int, Any]:
     """
     Use streaming `reqMktData(..., snapshot=False)` + generic tick `'101'` (option OI) and
     `cancelMktData()` instead of `reqTickers()` (`snapshot=True`).
@@ -442,6 +471,8 @@ def _fetch_tickers_streaming(ib: Any, req_slots: Sequence[tuple[int, Any]]) -> d
         while (time.monotonic() - start) < STREAM_SNAPSHOT_MAX_SEC:
             ib.sleep(STREAM_POLL_STEP_SEC)
             now = time.monotonic()
+            if seen_err_codes and 10197 in seen_err_codes and (now - start) >= 0.8:
+                break
             if opt_tkrs and all(_ticker_has_live_opt_quote(t) for t in opt_tkrs):
                 if oi_grace_until is None:
                     oi_grace_until = now + 0.25
@@ -746,7 +777,7 @@ class IBKRTWSAdapter:
                     if ql is not None and int(getattr(ql, "conId", 0) or 0) > 0:
                         req_slots.append((idx, ql))
 
-                tkr_by_slot = _fetch_tickers_streaming(ib, req_slots)
+                tkr_by_slot = _fetch_tickers_streaming(ib, req_slots, seen_err_codes=seen_err_codes)
 
                 und_spot: float | None = None
                 u_tkr = tkr_by_slot.get(-1)
@@ -775,9 +806,7 @@ class IBKRTWSAdapter:
                         out_legs.append(parsed)
                         warnings.extend(parsed["warnings"])
 
-                for diag in _classify_ibkr_error_codes(seen_err_codes):
-                    if diag not in warnings:
-                        warnings.insert(0, diag)
+                warnings = _finalize_quote_warnings(symbol, out_legs, warnings, seen_err_codes)
                 return (round(und_spot, 2) if und_spot is not None else None), out_legs, warnings
             except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
                 self._last_connected = False

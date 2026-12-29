@@ -113,8 +113,37 @@ export function renderJournalCurve(curve) {
   curve.forEach((p, i) => {
     svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}" stroke="#151412" stroke-width="1.2"><title>${esc(p.date)} ${esc(p.symbol)}: ${p.pnl >= 0 ? "+" : ""}$${esc(p.pnl)} -&gt; $${esc(p.equity)}</title></circle>`;
   });
+  svg += `<g class="eq-xhair" style="display:none;pointer-events:none;">
+    <line class="eq-xv" x1="0" y1="${padT}" x2="0" y2="${baseY}" stroke="#918a80" stroke-width="1" stroke-dasharray="3,3"/>
+    <circle class="eq-xdot" cx="0" cy="0" r="5" fill="${col}" stroke="#151412" stroke-width="1.8"/>
+    <rect class="eq-xbg" x="${padL + 6}" y="${padT + 2}" width="248" height="19" rx="4" fill="#25221e" stroke="#443e37" stroke-width="1"/>
+    <text class="eq-xtxt" x="${padL + 12}" y="${padT + 15}" fill="#e5e0d7" font-size="10" font-family="ui-monospace,Consolas,monospace"></text>
+  </g>`;
   svg += `</svg>`;
   host.innerHTML = svg;
+  const svgEl = typeof host.querySelector === "function" ? host.querySelector("svg") : null;
+  if (svgEl && typeof svgEl.addEventListener === "function") {
+    const g = svgEl.querySelector(".eq-xhair");
+    const lv = svgEl.querySelector(".eq-xv");
+    const dot = svgEl.querySelector(".eq-xdot");
+    const txt = svgEl.querySelector(".eq-xtxt");
+    svgEl.addEventListener("mousemove", (ev) => {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width || !g) return;
+      const sx = ((ev.clientX - rect.left) / rect.width) * W;
+      const frac = Math.max(0, Math.min(1, (sx - padL) / Math.max(1, W - padL - padR)));
+      const idx = Math.round(frac * (curve.length - 1));
+      const p = curve[idx];
+      if (!p) return;
+      const cx = xOf(idx).toFixed(1), cy = yOf(Number(p.equity) || 0).toFixed(1);
+      g.style.display = "";
+      lv.setAttribute("x1", cx); lv.setAttribute("x2", cx);
+      dot.setAttribute("cx", cx); dot.setAttribute("cy", cy);
+      const pnlStr = p.pnl ? ` (${p.pnl >= 0 ? "+" : ""}${fmtUsd(Math.round(p.pnl))})` : "";
+      txt.textContent = `${p.date} ${p.symbol}: ${fmtUsd(Math.round(p.equity))}${pnlStr}`;
+    });
+    svgEl.addEventListener("mouseleave", () => { if (g) g.style.display = "none"; });
+  }
 }
 
 export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {}) {
@@ -361,22 +390,57 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     }
   }
 
+  svg += `<g class="jdb-xhair" style="display:none;pointer-events:none;">
+    <line class="jdb-xv" x1="0" y1="${padT}" x2="0" y2="${hasOsc ? H - 10 : padT + plotH}" stroke="#918a80" stroke-width="1" stroke-dasharray="3,3"/>
+    <line class="jdb-xh" x1="${padL}" y1="0" x2="${W - padR}" y2="0" stroke="rgba(145,138,128,0.45)" stroke-width="1" stroke-dasharray="2,3"/>
+    <circle class="jdb-xdot" cx="0" cy="0" r="3.8" fill="#d5cdc0" stroke="#151412" stroke-width="1.4"/>
+    <rect class="jdb-xbg" x="0" y="${padT + 2}" width="136" height="18" rx="4" fill="#25221e" stroke="#443e37" stroke-width="1"/>
+    <text class="jdb-xtxt" x="0" y="${padT + 14}" fill="#e5e0d7" font-size="9.5" font-family="ui-monospace,Consolas,monospace"></text>
+  </g>`;
   svg += `</svg>`;
   const host = document.getElementById("vizSvgHost");
   host.innerHTML = svg;
-  const inspectCandle = (el) => {
-    const b = validBars[Number(el.dataset.idx)];
+  const svgEl = typeof host.querySelector === "function" ? host.querySelector("svg") : null;
+  const xhGroup = svgEl ? svgEl.querySelector(".jdb-xhair") : null;
+  const xhV = svgEl ? svgEl.querySelector(".jdb-xv") : null;
+  const xhH = svgEl ? svgEl.querySelector(".jdb-xh") : null;
+  const xhDot = svgEl ? svgEl.querySelector(".jdb-xdot") : null;
+  const xhBg = svgEl ? svgEl.querySelector(".jdb-xbg") : null;
+  const xhTxt = svgEl ? svgEl.querySelector(".jdb-xtxt") : null;
+  const inspectIdx = (idx) => {
+    const b = validBars[idx];
     if (!b) return;
     const extra = isMr
       ? ` | SMA5:${b.sma5 ?? "—"} RSI(2):${b.rsi2 ?? "—"}`
       : (ov.oscillator === "rsi14" ? ` | RSI(14):${b.rsi14 ?? "—"}` : ` | EMA20:${b.ema20 ?? "—"}`);
     const info = document.getElementById("vizHoverInfo");
     if (info) info.textContent = `${b.d} | O:${b.o} H:${b.h} L:${b.l} C:${b.c}${extra} SMA200:${b.sma200 ?? "—"}`;
+    if (xhGroup && xhV && xhH && xhDot && xhBg && xhTxt) {
+      const cx = xOf(idx), cy = yOf(Number(b.c));
+      xhGroup.style.display = "";
+      xhV.setAttribute("x1", cx.toFixed(1)); xhV.setAttribute("x2", cx.toFixed(1));
+      xhH.setAttribute("y1", cy.toFixed(1)); xhH.setAttribute("y2", cy.toFixed(1));
+      xhDot.setAttribute("cx", cx.toFixed(1)); xhDot.setAttribute("cy", cy.toFixed(1));
+      const bx = Math.max(padL + 4, Math.min(W - padR - 140, cx - 68));
+      xhBg.setAttribute("x", bx.toFixed(1));
+      xhTxt.setAttribute("x", (bx + 6).toFixed(1));
+      xhTxt.textContent = `${b.d} · C ${Number(b.c).toFixed(2)}`;
+    }
   };
   host.querySelectorAll(".candle-hit").forEach(el => {
-    el.addEventListener("mouseenter", () => inspectCandle(el));
-    el.addEventListener("focus", () => inspectCandle(el));
+    el.addEventListener("mouseenter", () => inspectIdx(Number(el.dataset.idx)));
+    el.addEventListener("focus", () => inspectIdx(Number(el.dataset.idx)));
   });
+  if (svgEl && typeof svgEl.addEventListener === "function") {
+    svgEl.addEventListener("mousemove", (ev) => {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const sx = ((ev.clientX - rect.left) / rect.width) * W;
+      const idx = Math.max(0, Math.min(validBars.length - 1, Math.floor((sx - padL) / Math.max(1e-6, stepX))));
+      inspectIdx(idx);
+    });
+    svgEl.addEventListener("mouseleave", () => { if (xhGroup) xhGroup.style.display = "none"; });
+  }
 }
 
 export function renderTimefliesChart(c) {
@@ -506,20 +570,64 @@ export function renderTimefliesChart(c) {
     svg += `<text x="${(xNow + labelDx).toFixed(1)}" y="${Math.max(padT + 14, yNow - 10).toFixed(1)}" text-anchor="${anchorSide}" fill="${markerCol}" font-size="11" font-weight="700" font-family="monospace">YOU ARE HERE: ${esc(c.spot)} (${curMove >= 0 ? "+" : ""}${esc(curMove)}%)${esc(pnlLbl)}</text>`;
   }
 
+  svg += `<g class="tf-xhair" style="display:none;pointer-events:none;">
+    <line class="tf-xv" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="#918a80" stroke-width="1" stroke-dasharray="3,3"/>
+    <line class="tf-xh" x1="${padL}" y1="0" x2="${W - padR}" y2="0" stroke="rgba(145,138,128,0.45)" stroke-width="1" stroke-dasharray="2,3"/>
+    <circle class="tf-xdot" cx="0" cy="0" r="4.5" fill="#d5cdc0" stroke="#151412" stroke-width="1.6"/>
+  </g>`;
   svg += `</svg>`;
   const host = document.getElementById("vizSvgHost");
   host.innerHTML = svg;
+  const svgEl = typeof host.querySelector === "function" ? host.querySelector("svg") : null;
+  const tfG = svgEl ? svgEl.querySelector(".tf-xhair") : null;
+  const tfV = svgEl ? svgEl.querySelector(".tf-xv") : null;
+  const tfH = svgEl ? svgEl.querySelector(".tf-xh") : null;
+  const tfDot = svgEl ? svgEl.querySelector(".tf-xdot") : null;
+  const showTfPoint = (mv, spotVal, pnlVal, ivVal, rocVal) => {
+    const info = document.getElementById("vizHoverInfo");
+    if (info) {
+      const ivPart = ivVal != null ? ` | IV ${ivVal}%` : "";
+      const rocPart = rocVal != null ? ` (${rocVal >= 0 ? "+" : ""}${rocVal}% ROC)` : "";
+      info.textContent = `Move ${mv >= 0 ? "+" : ""}${mv.toFixed(1)}% (Spot ${spotVal.toFixed(1)})${ivPart} | Est PnL ${pnlVal >= 0 ? "+" : ""}${fmtUsd(Math.round(pnlVal))}${rocPart}`;
+    }
+    if (tfG && tfV && tfH && tfDot) {
+      const cx = xOf(mv), cy = yOf(pnlVal);
+      tfG.style.display = "";
+      tfV.setAttribute("x1", cx.toFixed(1)); tfV.setAttribute("x2", cx.toFixed(1));
+      tfH.setAttribute("y1", cy.toFixed(1)); tfH.setAttribute("y2", cy.toFixed(1));
+      tfDot.setAttribute("cx", cx.toFixed(1)); tfDot.setAttribute("cy", cy.toFixed(1));
+      tfDot.setAttribute("fill", pnlVal >= 0 ? "#7c9882" : "#b37e76");
+    }
+  };
   const inspectDot = (el) => {
     const p = pts[Number(el.dataset.idx)];
     if (!p) return;
-    const info = document.getElementById("vizHoverInfo");
-    if (info) {
-      info.textContent =
-        `Move ${p.move_pct > 0 ? "+" : ""}${p.move_pct}% (Spot ${p.spot}) | Assumed IV ${p.iv}% | Est PnL ${p.pnl >= 0 ? "+" : ""}$${p.pnl} (${p.roc >= 0 ? "+" : ""}${p.roc}% ROC)`;
-    }
+    showTfPoint(Number(p.move_pct), Number(p.spot), Number(p.pnl), p.iv, p.roc);
   };
   host.querySelectorAll(".tf-dot").forEach(el => {
     el.addEventListener("mouseenter", () => inspectDot(el));
     el.addEventListener("focus", () => inspectDot(el));
   });
+  if (svgEl && typeof svgEl.addEventListener === "function" && pts.length >= 2) {
+    svgEl.addEventListener("mousemove", (ev) => {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const sx = ((ev.clientX - rect.left) / rect.width) * W;
+      const mv = Math.max(xMin, Math.min(xMax, xMin + ((sx - padL) / Math.max(1, plotW)) * (xMax - xMin)));
+      let pnl = Number(pts[0].pnl), spotV = Number(pts[0].spot), ivV = pts[0].iv, rocV = pts[0].roc;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (mv >= Number(a.move_pct) && mv <= Number(b.move_pct)) {
+          const t = (mv - Number(a.move_pct)) / Math.max(1e-6, Number(b.move_pct) - Number(a.move_pct));
+          pnl = Number(a.pnl) + t * (Number(b.pnl) - Number(a.pnl));
+          spotV = Number(a.spot) + t * (Number(b.spot) - Number(a.spot));
+          ivV = Number((Number(a.iv) + t * (Number(b.iv) - Number(a.iv))).toFixed(1));
+          rocV = Number((Number(a.roc) + t * (Number(b.roc) - Number(a.roc))).toFixed(1));
+          break;
+        }
+      }
+      showTfPoint(mv, spotV, pnl, ivV, rocV);
+    });
+    svgEl.addEventListener("mouseleave", () => { if (tfG) tfG.style.display = "none"; });
+  }
 }

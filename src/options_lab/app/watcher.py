@@ -43,6 +43,7 @@ from options_lab.app.sync import _resolve_directional_risk_budget
 from options_lab.core.data import get_stale_fallbacks
 from options_lab.core.profiles import list_profiles
 from options_lab.core.types import AlertEventDict, DashboardSnapshotDict, FastTickResultDict, SignalRecordDict
+from options_lab.portfolio.calibration import compute_model_calibration, compute_portfolio_stress
 from options_lab.portfolio.positions import load_positions, summarize_open_positions
 
 logger = logging.getLogger(__name__)
@@ -639,6 +640,17 @@ def build_dashboard_snapshot(
         else:
             s["correlation_risk"] = {"would_breach": False, "badge": None, "warning": None}
 
+    stress_scenarios = compute_portfolio_stress(
+        positions,
+        journal.get("open_marks", {}),
+        directional_exposure,
+        account_usd=acct_usd or 20_000.0,
+    )
+    model_calibration = compute_model_calibration(
+        positions,
+        quote_calibration_path=positions_path.parent / "quote_calibration.jsonl",
+    )
+
     raw_alerts = db.list_alerts(limit=80)
     global_prefixes = ("DIGEST:", "JDB_X:", "POS:", "EXIT:", "JDB-", "TF-", "MR-", "JL-", "VIX-", "HAA-")
     alerts = [
@@ -684,4 +696,6 @@ def build_dashboard_snapshot(
         "alerts": alerts,
         "stale_cache_warnings": get_stale_fallbacks(),
         "strategy_board": strategy_board,
+        "stress_scenarios": stress_scenarios,
+        "model_calibration": model_calibration,
     }

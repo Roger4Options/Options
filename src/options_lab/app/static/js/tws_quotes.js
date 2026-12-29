@@ -45,21 +45,28 @@ export function renderTwsStatusCard(twsStatus, busy = false) {
     ? `<div style="margin-top:6px;font-size:11.5px;color:var(--amber);">${esc(st.error)}</div>`
     : "";
   const hintHtml = st.hint
-    ? `<div class="muted" style="margin-top:5px;font-size:11.5px;">${esc(st.hint)}</div>`
+    ? `<div class="muted" style="margin-top:4px;font-size:11.5px;">${esc(st.hint)}</div>`
     : "";
+  const mdtShort = mdt === 4 ? "Delayed-Frozen" : (mdt === 3 ? "Delayed" : "Live");
+  const shouldOpen = Boolean(st.error || !st.connected);
 
   return `
-    <div class="quick-risk-card" style="margin-top:10px;margin-bottom:0;">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">IBKR Gateway / TWS Live Option Chains &amp; Greeks</strong>
+    <div class="broker-gw-strip">
+      <div class="broker-gw-head">
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+          <span class="broker-gw-label">IB Gateway / TWS Chains</span>
           <span class="badge ${badgeCls}">${badgeTxt}</span>
           ${acctTag}
+          <span class="muted mono" style="font-size:11px;">127.0.0.1:${port} &middot; ${esc(mdtShort)}</span>
         </div>
-        <span class="muted" style="font-size:11.5px;">Loopback only (127.0.0.1) &middot; Read-Only &middot; Zero order transmit</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="muted" style="font-size:11px;">Checked: <b class="mono">${esc(st.last_check_at || "never")}</b></span>
+          <button type="button" class="ghost sm" data-action="broker-tws-connect" ${busy ? "disabled" : ""}>${busy ? "Probing TWS..." : "Test Paper Connection"}</button>
+        </div>
       </div>
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+      <details class="broker-gw-disclosure" ${shouldOpen ? "open" : ""}>
+        <summary>Gateway settings &#9662;</summary>
+        <div class="broker-gw-controls">
           <label style="display:inline-flex;align-items:center;gap:5px;color:var(--text-secondary);">
             Socket
             <select id="twsPortSelect" aria-label="IBKR Paper Socket Port" style="width:auto;padding:4px 8px;font-size:12px;">
@@ -75,10 +82,9 @@ export function renderTwsStatusCard(twsStatus, busy = false) {
               <option value="1" ${mdt === 1 ? "selected" : ""}>Live (Sub Required)</option>
             </select>
           </label>
-          <span class="muted">Checked: <b class="mono">${esc(st.last_check_at || "never")}</b></span>
+          <span class="muted" style="font-size:11px;">Loopback only (127.0.0.1) &middot; Read-Only &middot; Zero order transmit</span>
         </div>
-        <button type="button" class="ghost sm" data-action="broker-tws-connect" ${busy ? "disabled" : ""}>${busy ? "Probing TWS..." : "Test Paper Connection"}</button>
-      </div>
+      </details>
       ${errHtml}
       ${hintHtml}
     </div>`;

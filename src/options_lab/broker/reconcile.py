@@ -277,6 +277,38 @@ def _find_matching_closed_trade(
     return 0.0, dt.date.today().isoformat(), None
 
 
+def _find_matching_manual_snapshot(
+    positions: Sequence[Position],
+    *,
+    symbol: str,
+    direction: str,
+    open_date: str,
+) -> Position | None:
+    """Read-only lookup for a recent manual fill carrying a model expectation snapshot."""
+    sym_u = symbol.upper()
+    try:
+        target = dt.date.fromisoformat(open_date[:10])
+    except ValueError:
+        target = None
+    best: Position | None = None
+    best_days = 999
+    for p in positions:
+        if p.source != "manual" or p.symbol.upper() != sym_u or p.direction != direction:
+            continue
+        if p.model_entry_cost_usd is None and not p.rule_flags:
+            continue
+        days = 0
+        if target is not None and p.entry_date:
+            try:
+                days = abs((target - dt.date.fromisoformat(p.entry_date[:10])).days)
+            except ValueError:
+                days = 999
+        if days <= 5 and days < best_days:
+            best = p
+            best_days = days
+    return best
+
+
 def apply_flex_reconciliation(
     positions_path: Path,
     snapshot: BrokerSnapshotDict,
@@ -323,10 +355,13 @@ def apply_flex_reconciliation(
             open_date = bp["open_date"] or snapshot["as_of"]
             pid = _next_unique_id(existing_ids, bp["inferred_sleeve"], open_date, bp["symbol"], "IBKR")
             entry_px = _resolve_entry_price(bp, open_date, cache_dir)
+            manual_snap = _find_matching_manual_snapshot(
+                positions, symbol=bp["symbol"], direction=bp["direction"], open_date=open_date
+            )
             positions.append(
                 Position(
                     id=pid,
-                    sleeve=bp["inferred_sleeve"],
+                    sleeve=manual_snap.sleeve if manual_snap is not None else bp["inferred_sleeve"],
                     status="open",
                     symbol=bp["symbol"].upper(),
                     category=f"IBKR_{bp['asset_class']}",
@@ -338,13 +373,22 @@ def apply_flex_reconciliation(
                     risk_usd=risk_usd,
                     notes=f"IBKR Flex ({snapshot['masked_account_id']}): {bp['description']}"[:240],
                     entry_price=entry_px,
-                    exit_by_date=bp["expiry"] or None,
+                    stop_price=manual_snap.stop_price if manual_snap is not None else None,
+                    k1_price=manual_snap.k1_price if manual_snap is not None else None,
+                    target_price=manual_snap.target_price if manual_snap is not None else None,
+                    exit_by_date=bp["expiry"] or (manual_snap.exit_by_date if manual_snap is not None else None),
                     source="ibkr_flex",
                     broker_ref=bp["broker_ref"],
                     broker_unrealized_pnl_usd=round(bp["unrealized_pnl_usd"], 2) if bp["has_unrealized_pnl"] else None,
                     broker_mark_as_of=snapshot["as_of"] if bp["has_unrealized_pnl"] else None,
                     fx_rate_to_base=bp["fx_rate_to_base"],
                     base_currency=snapshot["base_currency"],
+                    model_entry_cost_usd=manual_snap.model_entry_cost_usd if manual_snap is not None else None,
+                    model_target_r=manual_snap.model_target_r if manual_snap is not None else None,
+                    model_entry_iv_pct=manual_snap.model_entry_iv_pct if manual_snap is not None else None,
+                    model_entry_vrp_pts=manual_snap.model_entry_vrp_pts if manual_snap is not None else None,
+                    model_commission_est_usd=manual_snap.model_commission_est_usd if manual_snap is not None else None,
+                    rule_flags=list(manual_snap.rule_flags) if manual_snap is not None else [],
                 )
             )
             existing_refs.add(bp["broker_ref"])

@@ -48,6 +48,7 @@ from options_lab.app.jdb_feed import (
     save_social_config,
     sync_remote_jdb_feed,
 )
+from options_lab.app.journal import compute_directional_exposure
 from options_lab.app.market_feed import is_us_market_hours
 from options_lab.app.notifier import AlertNotifier, load_alert_config
 from options_lab.app.scheduler import maybe_run_scheduled_jobs, send_weekly_digest
@@ -105,6 +106,10 @@ from options_lab.core.types import (
     SleeveName,
     StrategyBoardDict,
     YahooSearchResultDict,
+)
+from options_lab.portfolio.model_snapshot import (
+    extract_manual_model_snapshot,
+    extract_signal_model_snapshot,
 )
 from options_lab.portfolio.positions import (
     add_position,
@@ -619,6 +624,20 @@ class SignalAppController:
             pos_dir: Direction = (
                 "short" if raw_dir == "short" else ("neutral" if raw_dir == "neutral" else "long")
             )
+            cur_positions = load_positions(self.positions_path)
+            cap_meta = json.loads(self.db.get_meta("capital_summary_json") or "{}")
+            jdb_cap = float(cap_meta.get("jdb_sleeve_usd") or cap_meta.get("total_account_usd") or 20_000.0)
+            exp_snap = compute_directional_exposure(cur_positions, jdb_capital=jdb_cap, cache_dir=self.cache_dir)
+            m_snap = extract_signal_model_snapshot(
+                sig,
+                body,
+                instrument=inst,
+                qty=qty,
+                bp_usd=bp,
+                risk_usd=risk,
+                exposure=exp_snap,
+                cache_dir=self.cache_dir,
+            )
             pos = add_position(
                 self.positions_path,
                 sleeve=pos_sleeve,
@@ -635,6 +654,7 @@ class SignalAppController:
                 k1_price=k1_px,
                 target_price=target_px,
                 exit_by_date=exit_by,
+                **m_snap,
             )
             self.db.set_signal_status(signal_key, "FILLED")
             self.db.add_alert(
@@ -756,6 +776,9 @@ class SignalAppController:
             exit_by = str(body.get("exit_by_date") or "").strip()[:10] or None
             category = str(body.get("category", "Strategy_Board")).strip()[:48] or "Strategy_Board"
             notes = str(body.get("notes", "")).strip()[:240]
+            m_snap = extract_manual_model_snapshot(
+                body, sleeve=pos_sleeve, instrument=inst, qty=qty, bp_usd=bp, risk_usd=risk
+            )
             pos = add_position(
                 self.positions_path,
                 sleeve=pos_sleeve,
@@ -770,6 +793,7 @@ class SignalAppController:
                 entry_price=entry_px,
                 stop_price=stop_px,
                 exit_by_date=exit_by,
+                **m_snap,
             )
             self.db.add_alert(
                 "INFO",

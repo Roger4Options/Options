@@ -710,6 +710,8 @@ function openStrategyBoardManualFill(kind) {
       risk_usd: Math.round(bp * 0.15),
       entry_price: 0,
       stop_price: 0,
+      model_entry_cost_usd: bp,
+      rule_flags: d.is_defensive ? ["DEFENSIVE_REGIME"] : [],
       notes: `HAA ${d.preset || "balanced"} (${d.regime || ""}): ${top ? `${top.eu_ucits} (${top.weight_pct}%)` : "UCITS ETF"}`,
     });
     return;
@@ -719,6 +721,13 @@ function openStrategyBoardManualFill(kind) {
     const d = (jl && jl.details) || {};
     const tk = d.ticket || {};
     const reg = d.regime || {};
+    const jlFlags = [
+      ...(reg.vrp_pts != null && Number(reg.vrp_pts) < 0 ? ["OVERRIDE_NEG_VRP"] : []),
+      ...(d.verdict && d.verdict !== "ENTER_JADE_LIZARD" ? ["OVERRIDE_STAND_DOWN"] : []),
+    ];
+    const jlTargetR = (tk.total_credit_usd > 0 && tk.total_sl_usd > 0)
+      ? Number(((tk.total_credit_usd * 0.5) / tk.total_sl_usd).toFixed(2))
+      : undefined;
     openManualFillModal({
       symbol: d.symbol || "XSP",
       sleeve: "jade_lizard",
@@ -732,12 +741,21 @@ function openStrategyBoardManualFill(kind) {
       entry_price: reg.spot || 0,
       stop_price: tk.downside_breakeven || 0,
       exit_by_date: tk.exit_date || "",
+      model_entry_cost_usd: tk.total_bpr_usd || 0,
+      model_target_r: jlTargetR,
+      model_entry_iv_pct: reg.iv_pct,
+      model_entry_vrp_pts: reg.vrp_pts,
+      rule_flags: jlFlags,
       notes: `Jade Lizard (${d.preset || "fast_21dte"}) ${tk.expiry || ""}: -${tk.k_short_put}P/+${tk.k_long_put}P & -${tk.k_short_call}C/+${tk.k_long_call}C | Credit ~$${tk.total_credit_usd || 0}`,
     });
     return;
   }
   const vc = cards.find(c => c.id === "vix_curl");
   const d = (vc && vc.details) || {};
+  const vcFlags = (st) => [
+    ...(!String(st || "").startsWith("ENTER") ? ["OVERRIDE_STAND_DOWN"] : []),
+    ...(d.is_prolonged_bear ? ["PROLONGED_BEAR_GUARD"] : []),
+  ];
   if (kind === "vix_curl_b1") {
     const b1 = d.b1 || {};
     openManualFillModal({
@@ -753,6 +771,9 @@ function openStrategyBoardManualFill(kind) {
       entry_price: d.spy_close || 0,
       stop_price: b1.k_long || 0,
       exit_by_date: b1.expiry || "",
+      model_entry_cost_usd: b1.bpr_total_usd || 0,
+      model_entry_iv_pct: d.vix_close,
+      rule_flags: vcFlags(b1.status),
       notes: b1.note || "VIX Panic Curl B1 XSP Put Spread",
     });
   } else if (kind === "vix_curl_b2") {
@@ -769,6 +790,9 @@ function openStrategyBoardManualFill(kind) {
       risk_usd: b2.risk_usd || 400,
       entry_price: d.spy_close || 0,
       stop_price: b2.stop_spy || 0,
+      model_entry_cost_usd: 1500,
+      model_entry_iv_pct: d.vix_close,
+      rule_flags: vcFlags(b2.status),
       notes: b2.note || "VIX Panic Curl B2 1x MES Relief Bounce",
     });
   }

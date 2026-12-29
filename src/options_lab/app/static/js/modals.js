@@ -143,6 +143,11 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
       category: spec.category || "Strategy_Board",
       direction: spec.direction || "neutral",
       exit_by_date: spec.exit_by_date || "",
+      model_entry_cost_usd: spec.model_entry_cost_usd,
+      model_target_r: spec.model_target_r,
+      model_entry_iv_pct: spec.model_entry_iv_pct,
+      model_entry_vrp_pts: spec.model_entry_vrp_pts,
+      rule_flags: Array.isArray(spec.rule_flags) ? spec.rule_flags : undefined,
     };
     document.getElementById("fillTitle").textContent = `Log Filled Trade: ${spec.symbol} (${spec.label || spec.category || "Strategy"})`;
     document.getElementById("fillTicketPreview").textContent = spec.notes || "";

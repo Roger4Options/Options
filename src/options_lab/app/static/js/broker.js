@@ -215,8 +215,11 @@ function buildCashDeploymentSection(st, openPositions = []) {
   if (nlvUsd > 0 && segs.length) {
     segs.sort((a, b) => b.usd - a.usd);
     const segTotal = Math.max(segs.reduce((acc, s) => acc + s.usd, 0), 1);
+    const idleExcess = Math.max(0, cashUsdTot - nlvUsd * 0.30);
+    const estYieldYr = Math.round(idleExcess * 0.042);
+    const yieldTag = estYieldYr >= 50 ? ` · ~${fmtUsd(estYieldYr)}/yr idle vs. IB01 (4.2%)` : "";
     const idlePill = cashPct >= 65
-      ? `<span class="badge b-approach" title="HAA holds ~70% of IBKR capital in interest-bearing UCITS collateral while reserving ~30% cash buffer for options.">${cashPct}% cash · HAA target ~70% UCITS</span>`
+      ? `<span class="badge b-approach" title="HAA holds ~70% of IBKR capital in interest-bearing UCITS collateral (IB01/T-Bills ~4.2%) while keeping ~30% cash buffer for options.">${cashPct}% cash · HAA target ~70% UCITS${esc(yieldTag)}</span>`
       : "";
     const bpMeta = deployedUsd > 0 && Math.abs(deployedUsd - openValUsd) >= 25
       ? ` <span class="muted">(Cost BP ${esc(fmtUsd(Math.round(deployedUsd)))})</span>`
@@ -396,12 +399,12 @@ export function renderBrokerSyncPanel(
 
   const capitalHtml = buildCashDeploymentSection(st, openPositions);
   const previewHtml = buildSyncPreviewHtml(pendingDiff, { alignHaaChecked, syncFxChecked, busy });
-  const twsCardHtml = renderTwsStatusCard(opts.twsStatus, Boolean(opts.twsBusy));
+  const twsStripHtml = renderTwsStatusCard(opts.twsStatus, Boolean(opts.twsBusy));
   host.innerHTML = `
-    <div class="quick-risk-card" style="margin-bottom:0;">
+    <div class="quick-risk-card" style="margin-bottom:0;margin-top:0;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">IBKR Flex Portfolio &amp; Cash Sync</strong>
+          <strong style="font-size:13.5px;">IBKR Read-Only Broker Desk</strong>
           <span class="badge ${st.configured ? "b-entry" : "b-neutral"}">${st.configured ? "FLEX READY · READ-ONLY" : "LOCAL ONLY"}</span>
           ${acctTag}
         </div>
@@ -410,8 +413,8 @@ export function renderBrokerSyncPanel(
       ${setupHintHtml}
       ${capitalHtml}
       ${previewHtml}
-    </div>
-    ${twsCardHtml}`;
+      ${twsStripHtml}
+    </div>`;
 }
 
 export function createBrokerModule({ api, showToast, getState, renderAll, onMutation, switchTab }) {

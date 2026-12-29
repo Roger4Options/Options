@@ -298,6 +298,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     "taxSummaryHost",
     "journalCurveHost",
     "closedBody",
+    "calibrationHost",
   ]) {
     elements.set(id, makeEl());
   }
@@ -315,10 +316,23 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
           cap_pct: 6,
           cap_usd: 1200,
           uncorrelated_risk_usd: 424,
+          beta_weighted_net_risk_usd: -940,
+          beta_weighted_direction: "SHORT",
           position_correlations: [
             { symbol: "QQQ", direction: "LONG", risk_usd: 500, corr_spy: 0.94, beta_spy: 1.45, is_correlated: true, method: "empirical_252d" },
             { symbol: "MCD", direction: "SHORT", risk_usd: 424, corr_spy: 0.03, beta_spy: 0.03, is_correlated: false, method: "empirical_252d" },
           ],
+        },
+        stress_scenarios: [
+          { id: "crash_10", label: "SPY -10% / VIX +12", spy_shock_pct: -10, vix_shock_pts: 12, pnl_usd: 2100, pnl_pct_acct: 10.5, dominant_driver: "QQQ" },
+          { id: "squeeze_10", label: "SPY +10% / VIX -5", spy_shock_pct: 10, vix_shock_pts: -5, pnl_usd: -600, pnl_pct_acct: -3.0, dominant_driver: "QQQ" },
+        ],
+        model_calibration: {
+          total_closed_trades: 12,
+          sleeves: [{ sleeve: "timeflies", label: "TimeFlies Income", closed_trades: 12, status: "EARLY_SIGNAL", live_win_rate_pct: 75, model_win_rate_pct: 71, wilson_low_pct: 52, wilson_high_pct: 90, live_pf: 1.8, model_pf: 1.57, live_avg_r: 0.3, avg_slippage_usd: 5, avg_fee_usd: 10, model_fee_usd: 10, drift_flag: "ON_TRACK" }],
+          discipline: { in_policy_trades: 10, in_policy_wr_pct: 80, in_policy_avg_r: 0.4, in_policy_pnl_usd: 500, override_trades: 2, override_wr_pct: 50, override_avg_r: -0.2, override_pnl_usd: -80 },
+          quote_calibration: { total_samples: 4, by_strategy: [{ strategy: "jade_lizard", samples: 4, avg_mid_diff_usd: -6, avg_worst_slippage_usd: 14, avg_half_spread_pct: 1.9, liquidity_ok_pct: 100 }] },
+          advisories: [],
         },
         strategy_board: {
           cards: [
@@ -415,7 +429,15 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(expHtml.includes("Within cap"));
     assert.ok(expHtml.includes("Uncorr"));
     assert.ok(expHtml.includes("(MCD)"));
+    assert.ok(expHtml.includes("SPY &beta;-Wt"));
+    assert.ok(expHtml.includes("stress-strip"));
+    assert.ok(expHtml.includes("SPY -10% / VIX +12"));
     assert.ok(!expHtml.includes("exposure-bar"));
+    const calHtml = elements.get("calibrationHost").innerHTML;
+    assert.ok(calHtml.includes("Model vs. Live Calibration"));
+    assert.ok(calHtml.includes("In-Policy Trades"));
+    assert.ok(calHtml.includes("Rule Overrides"));
+    assert.ok(calHtml.includes("jade_lizard"));
     const taxHtml = elements.get("taxSummaryHost").innerHTML;
     assert.ok(taxHtml.includes("Polish PIT-38 / Belka Summary"));
     assert.ok(taxHtml.includes("380 PLN"));

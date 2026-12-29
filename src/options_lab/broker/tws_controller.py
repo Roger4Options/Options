@@ -20,6 +20,7 @@ from options_lab.broker.ibkr_tws import (
     validate_loopback_host,
     validate_tws_port,
 )
+from options_lab.broker.quote_calibration import record_quote_calibration
 from options_lab.broker.quote_chain import (
     build_jade_lizard_legs,
     build_jdb_spread_legs,
@@ -333,4 +334,8 @@ def quote_broker_chain(ctrl: Any, body: Mapping[str, Any]) -> LiveChainQuoteResu
     fn = _STRATEGY_QUOTERS.get(strategy)
     if fn is None:
         raise ValueError(f"Unsupported strategy '{strategy}'. Expected {sorted(_STRATEGY_QUOTERS)}.")
-    return fn(ctrl, body)
+    res = fn(ctrl, body)
+    pos_path = getattr(ctrl, "positions_path", None)
+    if pos_path is not None and str(res.get("pricing_source") or "").startswith("ibkr_"):
+        record_quote_calibration(pos_path.parent / "quote_calibration.jsonl", res)
+    return res

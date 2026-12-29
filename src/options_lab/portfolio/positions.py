@@ -73,6 +73,12 @@ class Position:
     fx_rate_to_base: float | None = None
     base_currency: str | None = None
     realized_pnl_base: float | None = None
+    model_entry_cost_usd: float | None = None
+    model_target_r: float | None = None
+    model_entry_iv_pct: float | None = None
+    model_entry_vrp_pts: float | None = None
+    model_commission_est_usd: float | None = None
+    rule_flags: list[str] = dataclasses.field(default_factory=list)
 
 
 def load_positions(path: Path | None) -> list[Position]:
@@ -133,6 +139,30 @@ def load_positions(path: Path | None) -> list[Position]:
                     realized_pnl_base=(
                         float(row["realized_pnl_base"]) if row.get("realized_pnl_base") is not None else None
                     ),
+                    model_entry_cost_usd=(
+                        float(row["model_entry_cost_usd"]) if row.get("model_entry_cost_usd") is not None else None
+                    ),
+                    model_target_r=(
+                        float(row["model_target_r"]) if row.get("model_target_r") is not None else None
+                    ),
+                    model_entry_iv_pct=(
+                        float(row["model_entry_iv_pct"]) if row.get("model_entry_iv_pct") is not None else None
+                    ),
+                    model_entry_vrp_pts=(
+                        float(row["model_entry_vrp_pts"]) if row.get("model_entry_vrp_pts") is not None else None
+                    ),
+                    model_commission_est_usd=(
+                        float(row["model_commission_est_usd"])
+                        if row.get("model_commission_est_usd") is not None
+                        else None
+                    ),
+                    rule_flags=[
+                        str(f).strip().upper()
+                        for f in (row.get("rule_flags") or [])
+                        if isinstance(f, str) and f.strip()
+                    ]
+                    if isinstance(row.get("rule_flags"), list)
+                    else [],
                 )
             )
         except (ValueError, TypeError, KeyError) as exc:
@@ -167,6 +197,12 @@ class PositionSpec:
     k1_price: float | None = None
     target_price: float | None = None
     exit_by_date: str | None = None
+    model_entry_cost_usd: float | None = None
+    model_target_r: float | None = None
+    model_entry_iv_pct: float | None = None
+    model_entry_vrp_pts: float | None = None
+    model_commission_est_usd: float | None = None
+    rule_flags: tuple[str, ...] = ()
 
 
 def add_position_spec(path: Path, spec: PositionSpec) -> Position:
@@ -187,6 +223,16 @@ def add_position_spec(path: Path, spec: PositionSpec) -> Position:
     sp_f = _require_finite(spec.stop_price, "stop_price") if spec.stop_price is not None else None
     k1_f = _require_finite(spec.k1_price, "k1_price") if spec.k1_price is not None else None
     tp_f = _require_finite(spec.target_price, "target_price") if spec.target_price is not None else None
+    mc_f = _require_finite(spec.model_entry_cost_usd, "model_entry_cost_usd") if spec.model_entry_cost_usd is not None else None
+    mr_f = _require_finite(spec.model_target_r, "model_target_r") if spec.model_target_r is not None else None
+    miv_f = _require_finite(spec.model_entry_iv_pct, "model_entry_iv_pct") if spec.model_entry_iv_pct is not None else None
+    mvrp_f = _require_finite(spec.model_entry_vrp_pts, "model_entry_vrp_pts") if spec.model_entry_vrp_pts is not None else None
+    mcomm_f = (
+        _require_finite(spec.model_commission_est_usd, "model_commission_est_usd")
+        if spec.model_commission_est_usd is not None
+        else None
+    )
+    clean_flags = sorted({str(f).strip().upper() for f in spec.rule_flags if str(f).strip()})
     with _positions_file_lock(path):
         positions = load_positions(path)
         edate = spec.entry_date or dt.date.today().isoformat()
@@ -216,6 +262,12 @@ def add_position_spec(path: Path, spec: PositionSpec) -> Position:
             k1_price=round(k1_f, 2) if k1_f is not None else None,
             target_price=round(tp_f, 2) if tp_f is not None else None,
             exit_by_date=spec.exit_by_date,
+            model_entry_cost_usd=round(mc_f, 2) if mc_f is not None else None,
+            model_target_r=round(mr_f, 2) if mr_f is not None else None,
+            model_entry_iv_pct=round(miv_f, 2) if miv_f is not None else None,
+            model_entry_vrp_pts=round(mvrp_f, 2) if mvrp_f is not None else None,
+            model_commission_est_usd=round(mcomm_f, 2) if mcomm_f is not None else None,
+            rule_flags=clean_flags,
         )
         positions.append(pos)
         save_positions(path, positions)
@@ -239,6 +291,12 @@ def add_position(
     k1_price: float | None = None,
     target_price: float | None = None,
     exit_by_date: str | None = None,
+    model_entry_cost_usd: float | None = None,
+    model_target_r: float | None = None,
+    model_entry_iv_pct: float | None = None,
+    model_entry_vrp_pts: float | None = None,
+    model_commission_est_usd: float | None = None,
+    rule_flags: tuple[str, ...] | list[str] | None = None,
 ) -> Position:
     """Backward-compatible wrapper around `add_position_spec`."""
     return add_position_spec(
@@ -259,6 +317,12 @@ def add_position(
             k1_price=k1_price,
             target_price=target_price,
             exit_by_date=exit_by_date,
+            model_entry_cost_usd=model_entry_cost_usd,
+            model_target_r=model_target_r,
+            model_entry_iv_pct=model_entry_iv_pct,
+            model_entry_vrp_pts=model_entry_vrp_pts,
+            model_commission_est_usd=model_commission_est_usd,
+            rule_flags=tuple(rule_flags or ()),
         ),
     )
 
