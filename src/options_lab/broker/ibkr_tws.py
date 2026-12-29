@@ -20,6 +20,8 @@ import importlib.util
 import math
 import os
 import re
+import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -41,8 +43,12 @@ ALLOWED_TWS_PORTS = PAPER_TWS_PORTS | LIVE_TWS_PORTS
 DEFAULT_TWS_HOST = "127.0.0.1"
 DEFAULT_TWS_PORT = 4002  # IB Gateway Paper default (7497 for TWS Paper)
 DEFAULT_TWS_CLIENT_ID = 41
+CLIENT_ID_POOL_SIZE = 50
+MAX_CONNECT_RETRIES_326 = 4
 DEFAULT_TWS_TIMEOUT_SEC = 5.0
-DEFAULT_MARKET_DATA_TYPE = 3  # 1=Live, 3=Delayed, 4=Delayed-Frozen (Paper-safe default)
+STREAM_SNAPSHOT_MAX_SEC = 3.5
+STREAM_POLL_STEP_SEC = 0.15
+DEFAULT_MARKET_DATA_TYPE = 4  # 1=Live, 3=Delayed, 4=Delayed-Frozen (best for Paper + EU morning hours)
 
 MAX_HALF_SPREAD_PCT = 5.0
 MIN_OPEN_INTEREST = 100
@@ -263,8 +269,7 @@ def _build_option_contract(
     exch = str(leg.get("exchange") or "SMART")
     idx_spec = _INDEX_SPEC_MAP.get(raw_sym)
     if idx_spec is not None:
-        ib_sym, _idx_exch, weekly_tc = idx_spec
-        tclass = ib_sym if (ib_sym in ("SPX", "RUT") and _is_third_friday(exp_ib)) else weekly_tc
+        ib_sym, _idx_exch, pm_tc = idx_spec
         if use_trading_class:
             return ib_mod.Option(
                 symbol=ib_sym,
@@ -273,7 +278,7 @@ def _build_option_contract(
                 right=right,
                 exchange=exch,
                 currency="USD",
-                tradingClass=tclass,
+                tradingClass=pm_tc,
             )
         return ib_mod.Option(
             symbol=ib_sym,
@@ -385,15 +390,76 @@ def _classify_ibkr_error_codes(error_codes: set[int]) -> list[str]:
     notes: list[str] = []
     if 10197 in error_codes:
         notes.append(
-            "IBKR Error 10197: Competing IBKR session active — log out of IBKR Client Portal / Mobile "
-            "so IB Gateway Paper can stream live/delayed option quotes."
+            "IBKR Error 10197: Paper market data unavailable — either another IBKR Client Portal/Mobile session "
+            "is active, or US option exchanges are closed / this contract lacks a free delayed Paper feed "
+            "(try Delayed-Frozen (4), or test XSP/SPY during US market hours)."
         )
     if 354 in error_codes or 10089 in error_codes:
         notes.append(
-            "IBKR Error 354/10089: Real-time market data subscription required — switch Data selector to "
-            "'Delayed (Paper Safe)' or enable Paper market data sharing in Live Client Portal."
+            "IBKR Error 354/10089: Market data subscription required for this symbol (e.g., RUT Russell index "
+            "has no free delayed feed; XSP/SPY support free Delayed-Frozen data)."
         )
     return notes
+
+
+def _ticker_has_live_opt_quote(tkr: Any) -> bool:
+    bid = _clean_positive_float(getattr(tkr, "bid", None))
+    ask = _clean_positive_float(getattr(tkr, "ask", None))
+    return bid is not None and bid > 0.0 and ask is not None and ask > 0.0 and _extract_ticker_greeks(tkr) is not None
+
+
+def _ticker_has_closed_opt_quote(tkr: Any) -> bool:
+    close_px = _clean_positive_float(getattr(tkr, "close", None))
+    return (close_px is not None and close_px > 0.0) or _extract_ticker_greeks(tkr) is not None
+
+
+def _fetch_tickers_streaming(ib: Any, req_slots: Sequence[tuple[int, Any]]) -> dict[int, Any]:
+    """
+    Use streaming `reqMktData(..., snapshot=False)` + generic tick `'101'` (option OI) and
+    `cancelMktData()` instead of `reqTickers()` (`snapshot=True`).
+
+    This avoids IBKR Paper's flaky `snapshot=True` Error 10197 race, cuts latency from ~12s
+    to ~0.7s, and populates real Open Interest alongside Bid/Ask/IV/Greeks.
+    Falls back to `reqTickers` for lightweight test doubles that only mock `reqTickers`.
+    """
+    if not req_slots:
+        return {}
+    if not (hasattr(ib, "reqMktData") and hasattr(ib, "cancelMktData") and hasattr(ib, "sleep")):
+        raw_tkrs = list(ib.reqTickers(*[c for _, c in req_slots]) or [])
+        return {slot: tkr for (slot, _c), tkr in zip(req_slots, raw_tkrs, strict=False)}
+
+    tkr_by_slot: dict[int, Any] = {}
+    subscribed: list[Any] = []
+    try:
+        for slot, contract in req_slots:
+            gticks = "101" if slot >= 0 else ""
+            tkr_by_slot[slot] = ib.reqMktData(contract, gticks, False, False)
+            subscribed.append(contract)
+
+        opt_tkrs = [tkr_by_slot[slot] for slot, _c in req_slots if slot >= 0]
+        start = time.monotonic()
+        oi_grace_until: float | None = None
+        while (time.monotonic() - start) < STREAM_SNAPSHOT_MAX_SEC:
+            ib.sleep(STREAM_POLL_STEP_SEC)
+            now = time.monotonic()
+            if opt_tkrs and all(_ticker_has_live_opt_quote(t) for t in opt_tkrs):
+                if oi_grace_until is None:
+                    oi_grace_until = now + 0.25
+                if now >= oi_grace_until:
+                    break
+            elif opt_tkrs and (now - start) >= 1.8 and all(_ticker_has_closed_opt_quote(t) for t in opt_tkrs):
+                break
+        return tkr_by_slot
+    finally:
+        for contract in subscribed:
+            try:
+                ib.cancelMktData(contract)
+            except (OSError, RuntimeError):
+                pass
+        try:
+            ib.sleep(0.05)
+        except (OSError, RuntimeError):
+            pass
 
 
 def _build_underlying_contract(ib_mod: Any, symbol: str) -> Any:
@@ -406,7 +472,11 @@ def _build_underlying_contract(ib_mod: Any, symbol: str) -> Any:
 
 
 def _run_with_thread_event_loop(fn: Callable[[], Any]) -> Any:
-    """Ensure worker threads (such as ThreadingHTTPServer) have an asyncio event loop for ib_async."""
+    """Ensure worker threads (such as ThreadingHTTPServer) have an asyncio event loop for ib_async.
+
+    Briefly drains pending transport close callbacks before closing the loop so Windows
+    ProactorEventLoop flushes TCP FIN cleanly and IB Gateway releases the client ID immediately.
+    """
     try:
         asyncio.get_running_loop()
         return fn()
@@ -418,9 +488,20 @@ def _run_with_thread_event_loop(fn: Callable[[], Any]) -> Any:
         return fn()
     finally:
         try:
-            loop.close()
+            if not loop.is_closed():
+                try:
+                    loop.run_until_complete(asyncio.sleep(0.05))
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                except (OSError, RuntimeError):
+                    pass
+                loop.close()
         finally:
             asyncio.set_event_loop(None)
+
+
+def _is_client_id_in_use_error(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return "326" in msg or "client id is already in use" in msg
 
 
 @dataclass
@@ -468,6 +549,8 @@ class IBKRTWSAdapter:
         self.market_data_type = int(cfg.market_data_type) if int(cfg.market_data_type) in (1, 2, 3, 4) else 3
         self.allow_live_read = bool(cfg.allow_live_read)
         self._ib_module_loader = ib_module_loader
+        self._cid_lock = threading.Lock()
+        self._cid_offset = 0
         self._last_connected = False
         self._last_masked_account = ""
         self._last_check_at = "never"
@@ -520,23 +603,54 @@ class IBKRTWSAdapter:
             status["hint"] = f"Open IB Gateway / TWS Paper ({self.host}:{self.port}) with Read-Only API enabled and click Test Paper Connection."
         return status
 
+    def _next_client_id(self) -> int:
+        """Rotate across a small dedicated client-ID pool so rapid back-to-back snapshots never collide."""
+        with self._cid_lock:
+            base = self.client_id
+            span = min(CLIENT_ID_POOL_SIZE, max(1, 999 - base + 1))
+            cid = base + (self._cid_offset % span)
+            self._cid_offset = (self._cid_offset + 1) % span
+            return cid
+
     def _connect_readonly(self, ib_mod: Any) -> Any:
-        ib = ib_mod.IB()
-        # Hard-locked readonly=True for Level 2B (zero order entry)
-        ib.connect(
-            self.host,
-            self.port,
-            clientId=self.client_id,
-            readonly=True,
-            timeout=self.timeout_sec,
-        )
-        if hasattr(ib, "reqMarketDataType"):
-            ib.reqMarketDataType(self.market_data_type)
-        return ib
+        last_exc: Exception | None = None
+        for attempt in range(MAX_CONNECT_RETRIES_326):
+            cid = self._next_client_id()
+            ib = ib_mod.IB()
+            try:
+                # Hard-locked readonly=True for Level 2B (zero order entry)
+                ib.connect(
+                    self.host,
+                    self.port,
+                    clientId=cid,
+                    readonly=True,
+                    timeout=self.timeout_sec,
+                )
+                if hasattr(ib, "reqMarketDataType"):
+                    ib.reqMarketDataType(self.market_data_type)
+                return ib
+            except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+                self._safe_disconnect(ib)
+                last_exc = exc
+                if _is_client_id_in_use_error(exc) and attempt < (MAX_CONNECT_RETRIES_326 - 1):
+                    continue
+                raise
+        assert last_exc is not None
+        raise last_exc
 
     def _safe_disconnect(self, ib: Any) -> None:
         if ib is None:
             return
+        try:
+            # Detach hasData before disconnect() so in-flight binary protobuf frames arriving
+            # during Windows TCP FIN teardown cannot re-enter _onSocketHasData after reset().
+            client = getattr(ib, "client", None)
+            conn = getattr(client, "conn", None)
+            has_data = getattr(conn, "hasData", None)
+            if has_data is not None and hasattr(has_data, "clear"):
+                has_data.clear()
+        except (AttributeError, RuntimeError):
+            pass
         try:
             ib.disconnect()
         except (OSError, RuntimeError):
@@ -605,6 +719,7 @@ class IBKRTWSAdapter:
                 self._last_connected = True
                 self._last_error = ""
 
+                is_index = str(symbol).strip().upper() in _INDEX_SPEC_MAP
                 und_raw = _build_underlying_contract(ib_mod, symbol)
                 und_q_list = list(ib.qualifyContracts(und_raw) or [])
                 und_q = und_q_list[0] if (und_q_list and und_q_list[0] is not None) else None
@@ -623,17 +738,15 @@ class IBKRTWSAdapter:
                         warnings.append(note)
 
                 req_slots: list[tuple[int, Any]] = []
-                if und_q is not None and int(getattr(und_q, "conId", 0) or 0) > 0:
+                # Skip streaming cash index spot (XSP/SPX/RUT) to avoid needless Error 354;
+                # option legs themselves stream free delayed-frozen quotes & Greeks cleanly.
+                if not is_index and und_q is not None and int(getattr(und_q, "conId", 0) or 0) > 0:
                     req_slots.append((-1, und_q))
                 for idx, ql in enumerate(qual_legs):
                     if ql is not None and int(getattr(ql, "conId", 0) or 0) > 0:
                         req_slots.append((idx, ql))
 
-                tkr_by_slot: dict[int, Any] = {}
-                if req_slots:
-                    raw_tkrs = list(ib.reqTickers(*[c for _, c in req_slots]) or [])
-                    for (slot, _c), tkr in zip(req_slots, raw_tkrs, strict=False):
-                        tkr_by_slot[slot] = tkr
+                tkr_by_slot = _fetch_tickers_streaming(ib, req_slots)
 
                 und_spot: float | None = None
                 u_tkr = tkr_by_slot.get(-1)

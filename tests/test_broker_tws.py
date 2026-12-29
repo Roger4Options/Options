@@ -487,6 +487,103 @@ class TestIBKRTWSAdapterSecurityAndChains(unittest.TestCase):
         self.assertTrue(any("Snapped expiry 2027-06-18 -> 2027-06-17" in w for w in res["warnings"]))
         self.assertTrue(any("Error 10197" in w for w in res["warnings"]))
 
+    def test_client_id_rotation_and_error_326_auto_retry(self) -> None:
+        attempted_cids: list[int] = []
+        disconnected_count = 0
+
+        class _Busy326IB:
+            def connect(self, _host: str, _port: int, *, clientId: int, readonly: bool, timeout: float) -> None:
+                assert readonly is True
+                attempted_cids.append(clientId)
+                if clientId in (41, 42):
+                    raise ConnectionError(
+                        "Error 326: Unable to connect as the client id is already in use. Retry with a unique client id."
+                    )
+
+            def reqMarketDataType(self, _mdt: int) -> None:
+                pass
+
+            def managedAccounts(self) -> list[str]:
+                return ["DU100789"]
+
+            def disconnect(self) -> None:
+                nonlocal disconnected_count
+                disconnected_count += 1
+
+        fake_mod = types.SimpleNamespace(IB=_Busy326IB)
+        ad = IBKRTWSAdapter(IBKRTWSConfig(port=4002, client_id=41), ib_module_loader=lambda: fake_mod)
+        st1 = ad.probe_connection()
+        self.assertTrue(st1["connected"])
+        self.assertEqual(attempted_cids, [41, 42, 43])
+        self.assertEqual(disconnected_count, 3)
+
+        # Next call rotates cleanly to 44 without reusing 43
+        st2 = ad.probe_connection()
+        self.assertTrue(st2["connected"])
+        self.assertEqual(attempted_cids, [41, 42, 43, 44])
+
+    def test_streaming_req_mkt_data_uses_tick_101_cancels_and_clears_has_data(self) -> None:
+        calls: dict[str, Any] = {"req": [], "cancel": [], "cleared": False}
+
+        class _HasDataEv:
+            def clear(self) -> None:
+                calls["cleared"] = True
+
+        class _StreamIB:
+            def __init__(self) -> None:
+                self.client = types.SimpleNamespace(conn=types.SimpleNamespace(hasData=_HasDataEv()))
+
+            def connect(self, *_a: Any, **_kw: Any) -> None:
+                pass
+
+            def reqMarketDataType(self, _mdt: int) -> None:
+                pass
+
+            def managedAccounts(self) -> list[str]:
+                return ["DU100789"]
+
+            def qualifyContracts(self, *contracts: _FakeContract) -> list[_FakeContract]:
+                for i, c in enumerate(contracts, start=1):
+                    c.conId = 900000 + i
+                return list(contracts)
+
+            def reqMktData(self, contract: _FakeContract, generic_tick_list: str, snapshot: bool, _reg: bool) -> _FakeTicker:
+                calls["req"].append((contract.symbol, contract.right, generic_tick_list, snapshot))
+                return _FakeTicker(
+                    contract=contract,
+                    bid=3.80,
+                    ask=3.90,
+                    putOpenInterest=150 if contract.right == "P" else None,
+                    callOpenInterest=180 if contract.right == "C" else None,
+                    modelGreeks=_FakeGreeks(impliedVol=0.14, delta=-0.23, theta=-0.09, vega=0.45),
+                )
+
+            def cancelMktData(self, contract: _FakeContract) -> None:
+                calls["cancel"].append(contract.strike)
+
+            def sleep(self, _sec: float) -> None:
+                pass
+
+            def disconnect(self) -> None:
+                pass
+
+        fake_mod = types.SimpleNamespace(
+            IB=_StreamIB,
+            Option=lambda **kw: _FakeContract(**kw),
+            Stock=lambda **kw: _FakeContract(**kw),
+            Index=lambda **kw: _FakeContract(**kw),
+        )
+        ad = IBKRTWSAdapter(IBKRTWSConfig(port=4002, market_data_type=4), ib_module_loader=lambda: fake_mod)
+        legs = build_jade_lizard_legs("XSP", "2027-01-22", 715.0, 725.0, 765.0, 771.0, lots=1)
+        res = quote_option_chain(ad, symbol="XSP", strategy="jade_lizard", legs=legs, price_kind="credit", fallback_spot=739.0)
+        self.assertTrue(res["connected"])
+        # Index spot XSP is skipped; all 4 option legs requested via streaming snapshot=False with tick '101'
+        self.assertEqual(len(calls["req"]), 4)
+        self.assertTrue(all(gt == "101" and snap is False for _, _, gt, snap in calls["req"]))
+        self.assertEqual(calls["cancel"], [715.0, 725.0, 765.0, 771.0])
+        self.assertTrue(calls["cleared"])
+        self.assertEqual(res["legs"][0]["open_interest"], 150)
+
 
 class TestTWSHTTPEndpoints(unittest.TestCase):
     def _post(self, port: int, path: str, body: dict[str, Any], *, with_csrf: bool = True) -> dict[str, Any]:

@@ -291,6 +291,24 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
   let popoverOpen = false;
   let alignHaaChecked = false;
   let syncFxChecked = true;
+  const cachedStrategyChains = new Map();
+  let strategyChainLoading = null;
+
+  function restoreStrategyLiveChain() {
+    const host = document.getElementById("sbLiveChainHost");
+    if (!host) return;
+    const kind = (host.dataset && host.dataset.kind) || "";
+    const sig = (host.dataset && host.dataset.chainSig) || "";
+    if (!kind) return;
+    if (strategyChainLoading && strategyChainLoading.kind === kind && strategyChainLoading.sig === sig) {
+      host.innerHTML = `<div class="muted" style="margin-top:8px;font-size:12px;">Fetching IBKR live option chain &amp; Greeks...</div>`;
+      return;
+    }
+    const cached = cachedStrategyChains.get(kind);
+    if (cached && cached.sig === sig && cached.chain) {
+      host.innerHTML = renderLiveChainCard(cached.chain);
+    }
+  }
 
   function captureCheckboxState() {
     const chk = document.getElementById("chkBrokerSyncHaa");
@@ -312,6 +330,7 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
       twsStatus: twsSt,
       twsBusy,
     });
+    restoreStrategyLiveChain();
   }
 
   function bindEvents() {
@@ -409,7 +428,7 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     const portEl = document.getElementById("twsPortSelect");
     const mdtEl = document.getElementById("twsMdtSelect");
     const port = portEl ? Number(portEl.value) : 4002;
-    const mdt = mdtEl ? Number(mdtEl.value) : 3;
+    const mdt = mdtEl ? Number(mdtEl.value) : 4;
     twsBusy = true;
     renderCurrent();
     try {
@@ -439,12 +458,20 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
   async function quoteStrategyChain(strategyKind) {
     const host = document.getElementById("sbLiveChainHost");
     if (!host || !strategyKind) return;
-    host.innerHTML = `<div class="muted" style="margin-top:8px;font-size:12px;">Fetching IBKR live option chain &amp; Greeks...</div>`;
+    const sig = (host.dataset && host.dataset.chainSig) || "";
+    strategyChainLoading = { kind: strategyKind, sig };
+    restoreStrategyLiveChain();
     try {
       const res = await api("/api/broker/quote-chain", "POST", { strategy: strategyKind }, { timeoutMs: 25000 });
-      host.innerHTML = renderLiveChainCard(res.chain);
+      cachedStrategyChains.set(strategyKind, { sig, chain: res.chain });
+      strategyChainLoading = null;
+      restoreStrategyLiveChain();
     } catch (err) {
-      host.innerHTML = `<div style="margin-top:8px;font-size:12px;color:var(--red);">${esc(err.message || "Could not load option chain.")}</div>`;
+      strategyChainLoading = null;
+      const curHost = document.getElementById("sbLiveChainHost");
+      if (curHost) {
+        curHost.innerHTML = `<div style="margin-top:8px;font-size:12px;color:var(--red);">${esc(err.message || "Could not load option chain.")}</div>`;
+      }
     }
   }
 

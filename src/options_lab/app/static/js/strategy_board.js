@@ -400,7 +400,7 @@ function renderJadeLizardDetailHtml(card, settings) {
     </div>
 
     <div class="ticket" style="margin-top:10px;">${esc(ticketStr)}</div>
-    <div id="sbLiveChainHost" aria-live="polite"></div>
+    <div id="sbLiveChainHost" data-kind="jade_lizard" data-chain-sig="${esc(`${d.symbol || ""}:${d.preset || ""}:${tk.expiry || ""}`)}" aria-live="polite"></div>
     ${cmpHtml}`;
 }
 
@@ -460,7 +460,7 @@ function renderVixCurlDetailHtml(card) {
         <div class="muted" style="margin-top:6px;font-size:12px;">${esc(b2.action_note || b2.note || "")}</div>
       </div>
     </div>
-    <div id="sbLiveChainHost" aria-live="polite"></div>`;
+    <div id="sbLiveChainHost" data-kind="vix_curl_b1" data-chain-sig="${esc(`${b1.symbol || "XSP"}:${b1.expiry || ""}:${b1.k_short || ""}`)}" aria-live="polite"></div>`;
 }
 
 export function renderStrategyBoardView({

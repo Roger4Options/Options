@@ -113,6 +113,7 @@ def probe_tws_connection(ctrl: Any, body: Mapping[str, Any]) -> TWSStatusDict:
     raw_cid = body.get("client_id", ctrl.tws.client_id)
     cid = max(1, min(999, int(raw_cid)))
 
+    prev_offset = int(getattr(ctrl.tws, "_cid_offset", 0) or 0)
     ctrl.tws = IBKRTWSAdapter(
         IBKRTWSConfig(
             host=host,
@@ -124,6 +125,7 @@ def probe_tws_connection(ctrl: Any, body: Mapping[str, Any]) -> TWSStatusDict:
         ),
         ib_module_loader=ctrl.tws._ib_module_loader,
     )
+    ctrl.tws._cid_offset = prev_offset
     ctrl.tws.account_mode = mode
     status = ctrl.tws.probe_connection()
     public_meta = {

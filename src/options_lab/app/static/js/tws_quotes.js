@@ -29,11 +29,11 @@ export function renderTwsStatusCard(twsStatus, busy = false) {
     port: 4002,
     account_mode: "OFFLINE",
     masked_account_id: "",
-    market_data_type: 3,
+    market_data_type: 4,
     last_check_at: "never",
   };
   const port = Number(st.port || 4002);
-  const mdt = Number(st.market_data_type || 3);
+  const mdt = Number(st.market_data_type || 4);
   const badgeCls = st.connected ? "b-entry" : (st.installed ? "b-neutral" : "b-approach");
   const badgeTxt = st.connected
     ? `${esc(st.account_mode || "PAPER")} CONNECTED · READ-ONLY`
@@ -70,8 +70,8 @@ export function renderTwsStatusCard(twsStatus, busy = false) {
           <label style="display:inline-flex;align-items:center;gap:5px;color:var(--text-secondary);">
             Data
             <select id="twsMdtSelect" aria-label="IBKR Market Data Type" style="width:auto;padding:4px 8px;font-size:12px;">
-              <option value="3" ${mdt === 3 ? "selected" : ""}>Delayed (Paper Safe)</option>
-              <option value="4" ${mdt === 4 ? "selected" : ""}>Delayed-Frozen</option>
+              <option value="4" ${mdt === 4 ? "selected" : ""}>Delayed-Frozen (Best 24/7)</option>
+              <option value="3" ${mdt === 3 ? "selected" : ""}>Delayed (US Hours)</option>
               <option value="1" ${mdt === 1 ? "selected" : ""}>Live (Sub Required)</option>
             </select>
           </label>

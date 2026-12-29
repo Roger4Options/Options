@@ -622,6 +622,48 @@ test("tws_quotes.js & viz_modal.js render Paper TWS status, live chain Greeks, w
     assert.ok(elements.get("spreadAuditResult").innerHTML.includes("LIVE IBKR"));
     assert.ok(elements.get("spreadAuditResult").innerHTML.includes("PASS_5X"));
     assert.ok(elements.get("spreadLiveChainHost").innerHTML.includes("Long 260P"));
+
+    // Verify Jade Lizard live chain survives 15s background renderAll()/renderCurrent() re-render
+    const sbHost = { innerHTML: "", dataset: { kind: "jade_lizard", chainSig: "XSP:fast_21dte:2027-01-22" } };
+    elements.set("sbLiveChainHost", sbHost);
+    elements.set("brokerSyncBox", makeEl());
+    elements.set("brokerTopbarHost", makeEl());
+    const bMod = createBrokerModule({
+      api: async () => ({
+        ok: true,
+        chain: {
+          connected: true,
+          account_mode: "PAPER",
+          pricing_source: "ibkr_delayed",
+          symbol: "XSP",
+          strategy: "jade_lizard",
+          underlying_spot: 739,
+          price_kind: "credit",
+          net_mid: 1.96,
+          net_worst: 1.80,
+          net_greeks: { delta: 5.0, theta: 12.0, vega: -8.0 },
+          liquidity_ok: true,
+          oi_ok: true,
+          strategy_checks: { call_width_pts: 6.0, mid_credit_per_lot: 1.96, total_credit_usd: 196, est_bpr_usd: 804, no_upside_risk: false, verdict: "FAIL_UPSIDE_RISK" },
+          legs: [{ label: "Short Put -725P", action: "SELL", qty: 1, expiry: "2027-01-22", bid: 3.8, ask: 3.88, mid: 3.84, iv_pct: 14.3, delta: -0.23, theta: -0.08, open_interest: 105, half_spread_pct: 1.04 }],
+          warnings: [],
+        },
+      }),
+      showToast: () => {},
+      getState: () => ({ broker_status: {}, tws_status: {}, positions: { open_positions: [] } }),
+      renderAll: () => {},
+    });
+    await bMod.quoteStrategyChain("jade_lizard");
+    assert.ok(sbHost.innerHTML.includes("Short Put -725P"));
+    // Simulate background 15s refresh wiping innerHTML, then calling renderCurrent()
+    sbHost.innerHTML = "";
+    bMod.renderCurrent();
+    assert.ok(sbHost.innerHTML.includes("Short Put -725P"));
+    // Switching preset changes chainSig -> stale chain does NOT reappear
+    sbHost.innerHTML = "";
+    sbHost.dataset.chainSig = "XSP:mid_28dte:2027-01-29";
+    bMod.renderCurrent();
+    assert.equal(sbHost.innerHTML, "");
   } finally {
     globalThis.document = origDoc;
   }
