@@ -121,8 +121,8 @@ class TestQualityRatchet(unittest.TestCase):
         }
         self.assertEqual(oversized, {}, f"Frontend JS module exceeded 850-line ratchet: {oversized}")
 
-    def test_level2_no_live_order_transmit_ratchet(self) -> None:
-        """Level 2 invariant: `transmit=True` must NEVER appear anywhere in src/options_lab."""
+    def test_no_live_order_transmit_ratchet(self) -> None:
+        """Order-safety invariant: `transmit=True` must NEVER appear anywhere in src/options_lab."""
         hits: list[str] = []
         pat = re.compile(r"\btransmit\s*=\s*True\b")
         for path in sorted(SRC_DIR.rglob("*.py")):

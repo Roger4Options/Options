@@ -1,5 +1,5 @@
 """
-Multi-Strategy Live IBKR Option Chain Engine & Spread Auditor Auto-Fill (Level 2B).
+Multi-Strategy Live IBKR Option Chain Engine & Spread Auditor Auto-Fill.
 
 Supports all 4 option sleeves in Options Lab:
   1. JDB Vertical Debit Spreads (2-leg Call/Put debit spread + Broker Spread Auditor auto-fill)

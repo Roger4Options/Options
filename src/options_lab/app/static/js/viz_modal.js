@@ -1,4 +1,4 @@
-// Entry & Open-Position Chart Modal + Broker Spread Auditor + Level 2B Live IBKR Chain controller.
+// Entry & Open-Position Chart Modal, Broker Spread Auditor, and live IBKR option quote controller.
 
 import { esc, isBlockedSignal, safeDecode } from "./formatters.js";
 import { renderJdbChart as renderJdbChartView, renderTimefliesChart } from "./charts.js";

@@ -23,7 +23,7 @@ def mask_account_id(raw_id: str) -> str:
 
 @runtime_checkable
 class BrokerAdapter(Protocol):
-    """Uniform read-only broker interface for Phase 2A (zero order-submission methods)."""
+    """Read-only broker adapter contract (portfolio snapshots & status; zero order-submission methods)."""
 
     @property
     def name(self) -> str: ...
@@ -40,7 +40,7 @@ class BrokerAdapter(Protocol):
 
 
 class NullBrokerAdapter:
-    """Offline zero-dependency Level 1 fallback used whenever no broker credentials are set."""
+    """Zero-dependency offline fallback used when no broker credentials are configured."""
 
     @property
     def name(self) -> str:

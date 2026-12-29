@@ -1,4 +1,4 @@
-"""Strict TypedDict schemas for Level 2A read-only broker sync & portfolio reconciliation."""
+"""Strict TypedDict schemas for read-only IBKR Flex sync, portfolio reconciliation, and live option chains."""
 
 from __future__ import annotations
 

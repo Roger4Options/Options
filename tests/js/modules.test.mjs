@@ -402,7 +402,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(taxHtml.includes("IKE 0% Tax"));
     assert.ok(taxHtml.includes("year=2026&taxable_only=1"));
 
-    // Verify Level 2A Broker Sync panel + Cash Deployment bar + FX Sync checkbox + Stale Topbar pill
+    // Verify IBKR Flex Sync panel, Cash Deployment bar, FX Sync checkbox, and Stale Topbar pill
     const brokerEl = makeEl();
     const topbarEl = makeEl();
     elements.set("brokerSyncBox", brokerEl);

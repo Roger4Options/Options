@@ -1,4 +1,4 @@
-// Level 2B Read-Only IBKR Paper TWS status & live option chain / Greeks renderers (strict CSP, zero deps).
+// Read-only IBKR Gateway / TWS connection status and live option chain / Greeks renderers (strict CSP, zero deps).
 
 import { esc, fmtUsd } from "./formatters.js";
 
@@ -52,7 +52,7 @@ export function renderTwsStatusCard(twsStatus, busy = false) {
     <div class="quick-risk-card" style="margin-top:10px;margin-bottom:0;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">IBKR IB Gateway / TWS Paper Live Chains &amp; Greeks (Level 2B)</strong>
+          <strong style="font-size:13.5px;">IBKR Gateway / TWS Live Option Chains &amp; Greeks</strong>
           <span class="badge ${badgeCls}">${badgeTxt}</span>
           ${acctTag}
         </div>

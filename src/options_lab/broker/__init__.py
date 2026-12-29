@@ -1,4 +1,4 @@
-"""Broker integration package (Level 2A Flex sync + Level 2B read-only Paper TWS live chains)."""
+"""Read-only IBKR broker integration (Flex XML portfolio sync and IB Gateway / TWS live option chains)."""
 
 from options_lab.broker.ibkr_flex import IBKRFlexAdapter, parse_flex_statement_xml
 from options_lab.broker.ibkr_tws import (

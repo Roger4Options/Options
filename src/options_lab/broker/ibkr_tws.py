@@ -1,5 +1,5 @@
 """
-Read-Only IBKR TWS / IB Gateway Live Option Chain & Greeks Adapter (Level 2B).
+Read-Only IBKR IB Gateway / TWS Live Option Chain & Greeks Adapter.
 
 Security & Zero-Dependency Guarantees:
   - Base Options Lab runtime has ZERO third-party dependencies. `ib_async` is imported
@@ -618,7 +618,7 @@ class IBKRTWSAdapter:
             cid = self._next_client_id()
             ib = ib_mod.IB()
             try:
-                # Hard-locked readonly=True for Level 2B (zero order entry)
+                # Always enforce read-only API sessions (zero order-submission capability)
                 ib.connect(
                     self.host,
                     self.port,

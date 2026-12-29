@@ -1,5 +1,5 @@
 """
-Offline mocked unit & HTTP integration tests for Level 2B read-only IBKR Paper TWS
+Offline mocked unit & HTTP integration tests for read-only IBKR Gateway / TWS
 live option chains, Greeks, liquidity/OI guardrails, and Spread Auditor auto-fill.
 
 Uses 100% synthetic dummy identifiers (DU100789 -> DU***789) and zero live sockets.

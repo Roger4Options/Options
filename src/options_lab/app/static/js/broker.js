@@ -1,4 +1,4 @@
-// Level 2A Read-Only IBKR Flex Sync & Level 2B Paper TWS Live Chains controller (env-var/loopback auth only).
+// Read-only IBKR Flex sync, multi-currency cash popover, and IB Gateway / TWS live chain controller.
 
 import { esc, fmtUsd } from "./formatters.js";
 import { renderLiveChainCard, renderTwsStatusCard } from "./tws_quotes.js";
@@ -271,7 +271,7 @@ export function renderBrokerSyncPanel(
     <div class="quick-risk-card" style="margin-bottom:0;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">IBKR Read-Only Broker Sync (Level 2A)</strong>
+          <strong style="font-size:13.5px;">IBKR Flex Portfolio &amp; Cash Sync</strong>
           <span class="badge ${st.configured ? "b-entry" : "b-neutral"}">${st.configured ? "FLEX READY · READ-ONLY" : "LOCAL ONLY"}</span>
           ${acctTag}
         </div>

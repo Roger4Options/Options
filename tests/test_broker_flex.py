@@ -1,4 +1,4 @@
-"""Security, XML hardening, and non-destructive reconciliation tests for Level 2A IBKR Flex."""
+"""Security, XML hardening, and non-destructive reconciliation tests for read-only IBKR Flex sync."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ SAMPLE_FLEX_XML = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-class TestBrokerFlexLevel2A(unittest.TestCase):
+class TestBrokerFlexSync(unittest.TestCase):
     def test_security_host_allowlist_xml_guards_and_token_redaction(self) -> None:
         # 1. Host allowlist blocks HTTP, loopback, private IPs, untrusted hosts, non-443 ports
         for bad_url in [
@@ -608,12 +608,12 @@ class TestBrokerFlexLevel2A(unittest.TestCase):
             self.assertIn("Source,BrokerRef,CommissionUSD,FxRateToBase,BaseCurrency,RealizedPnLBase,BrokerUnrealizedPnLUSD", csv_out)
             self.assertIn("ibkr_flex,IBKR-TRD:T777888,-1.25,4.1,PLN,404.88,", csv_out)
 
-    def test_phase2a_polish_edit_position_fx_sync_pit38_chart_mark_and_stale_status(self) -> None:
+    def test_position_editing_fx_sync_pit38_tax_chart_mark_and_stale_status(self) -> None:
         from options_lab.app.journal import compute_pit38_summary, export_positions_csv
         from options_lab.app.visualizer import build_position_chart_payload
 
         pln_xml = """<?xml version="1.0" encoding="UTF-8"?>
-<FlexQueryResponse queryName="OptionsLabPolish" type="AF">
+<FlexQueryResponse queryName="OptionsLabTaxAndSync" type="AF">
   <FlexStatements count="1">
     <FlexStatement accountId="U5566778" fromDate="20261201" toDate="20261226" whenGenerated="20261227;120000">
       <AccountInformation currency="PLN" />

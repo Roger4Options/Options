@@ -34,7 +34,7 @@ mypy = "^1.13.0"
 optional = true
 
 [tool.poetry.group.ibkr.dependencies]
-# Optional Level 2B/2C dependency for local read-only TWS / IB Gateway live option chains & Greeks.
+# Optional dependency for local read-only IB Gateway / TWS live option chains, Bid/Ask, Greeks, and OI.
 # Install with: poetry install --with ibkr (or pip install ib_async). Base app stays zero-dependency.
 ib-async = ">=2.0.0"
 

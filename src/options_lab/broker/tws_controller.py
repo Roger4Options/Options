@@ -1,5 +1,5 @@
 """
-Controller Service for Phase 2B Read-Only IBKR TWS / IB Gateway Live Option Chains.
+Controller service coordinating read-only IBKR Flex status and IB Gateway / TWS live option quotes.
 
 Kept separate from `web.py` so `SignalAppController` stays concise and modular while
 gaining live Paper TWS status probing and multi-strategy quote chain resolution.
