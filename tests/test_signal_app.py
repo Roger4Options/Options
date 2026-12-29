@@ -527,6 +527,99 @@ class TestSignalApp(unittest.TestCase):
             ps1_remove = render_windows_tasks_ps1(spec, uninstall=True)
             self.assertIn("schtasks /Delete", ps1_remove)
 
+    def test_empirical_252d_correlation_separates_uncorrelated_equities(self) -> None:
+        import math
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            cache.mkdir()
+            pfile = Path(tmp) / "positions.json"
+
+            # Build 120 daily closes where QQQ/PLTR track SPY, MCD is orthogonal to SPY,
+            # and YUM is orthogonal to SPY but tightly correlated with MCD.
+            base_day = dt.date(2026, 6, 1)
+            dates = [base_day + dt.timedelta(days=i) for i in range(120)]
+
+            def _write_csv(sym: str, rets: list[float]) -> None:
+                px = 100.0
+                lines = ["date,open,high,low,close,volume"]
+                for d, r in zip(dates, rets, strict=True):
+                    px *= 1.0 + r
+                    lines.append(f"{d.isoformat()},{px:.4f},{px:.4f},{px:.4f},{px:.4f},1000")
+                (cache / f"{sym}_30y_1d.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            spy_r = [0.012 * math.sin(i * 0.45) + 0.004 * math.cos(i * 1.1) for i in range(120)]
+            qqq_r = [1.35 * r + 0.001 * math.sin(i * 2.3) for i, r in enumerate(spy_r)]
+            pltr_r = [1.75 * r + 0.006 * math.cos(i * 2.9) for i, r in enumerate(spy_r)]
+            # Orthogonal carrier wave (zero correlation with spy_r)
+            orth_r = [0.011 * math.sin(i * 1.73 + 0.7) for i in range(120)]
+            mcd_r = list(orth_r)
+            yum_r = [0.95 * r + 0.001 * math.sin(i * 3.7) for i, r in enumerate(orth_r)]
+            xle_r = [0.012 * math.cos(i * 2.41) for i in range(120)]
+
+            for sym, series in [
+                ("SPY", spy_r),
+                ("QQQ", qqq_r),
+                ("PLTR", pltr_r),
+                ("MCD", mcd_r),
+                ("YUM", yum_r),
+                ("XLE", xle_r),
+            ]:
+                _write_csv(sym, series)
+
+            add_position(
+                pfile, sleeve="jdb", symbol="QQQ", category="IBKR", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=1410.0, risk_usd=1410.0,
+            )
+            add_position(
+                pfile, sleeve="jdb", symbol="PLTR", category="IBKR", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=861.0, risk_usd=861.0,
+            )
+            add_position(
+                pfile, sleeve="jdb", symbol="MCD", category="IBKR", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=424.0, risk_usd=424.0,
+            )
+
+            exp = compute_directional_exposure(
+                load_positions(pfile), jdb_capital=17_000.0, directional_cap_pct=0.06, cache_dir=cache
+            )
+            self.assertEqual(exp["correlation_method"], "empirical_252d")
+            self.assertEqual(exp["short_risk_usd"], 2695.0)
+            # MCD excluded from correlated equity bucket; only QQQ + PLTR ($2,271) count
+            self.assertEqual(exp["equity_short_risk_usd"], 2271.0)
+            self.assertEqual(exp["uncorrelated_risk_usd"], 424.0)
+            by_sym = {pc["symbol"]: pc for pc in exp["position_correlations"]}
+            self.assertFalse(by_sym["MCD"]["is_correlated"])
+            self.assertTrue(by_sym["QQQ"]["is_correlated"])
+            self.assertTrue(by_sym["PLTR"]["is_correlated"])
+
+            # Uncorrelated candidate (XLE) should NOT breach the correlated equity cap
+            cand_xle = check_candidate_correlation_cap(
+                exp, "Sectors_Macro", "short", 510.0, symbol="XLE", cache_dir=cache
+            )
+            self.assertFalse(cand_xle["would_breach"])
+            self.assertIsNotNone(cand_xle.get("corr_spy"))
+
+            # Correlated candidate (QQQ) SHOULD breach and report 252d SPY correlation
+            cand_qqq = check_candidate_correlation_cap(
+                exp, "US_Indices", "short", 510.0, symbol="QQQ", cache_dir=cache
+            )
+            self.assertTrue(cand_qqq["would_breach"])
+            self.assertIn("252d SPY r=", cand_qqq["warning"] or "")
+
+            # Pairwise peer check: adding YUM (same direction, corr(YUM, MCD) >= 0.45) flags MCD + YUM as correlated
+            add_position(
+                pfile, sleeve="jdb", symbol="YUM", category="IBKR", instrument="option_spread",
+                direction="short", qty=1, buying_power_usd=300.0, risk_usd=300.0,
+            )
+            exp2 = compute_directional_exposure(
+                load_positions(pfile), jdb_capital=17_000.0, directional_cap_pct=0.06, cache_dir=cache
+            )
+            by_sym2 = {pc["symbol"]: pc for pc in exp2["position_correlations"]}
+            self.assertTrue(by_sym2["MCD"]["is_correlated"])
+            self.assertTrue(by_sym2["YUM"]["is_correlated"])
+            self.assertEqual(by_sym2["MCD"]["max_peer_symbol"], "YUM")
+
     def test_signal_max_return_and_all_instrument_unrealized_pnl(self) -> None:
         # 1. Signal max return: TimeFlies (+10% BP), JDB CME Micro Future, and JDB Option Spread
         tf_mr = compute_signal_max_return(

@@ -306,7 +306,20 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
   try {
     renderPortfolioAndRisk({
       state: {
-        directional_exposure: { long_risk_usd: 500, short_risk_usd: 0, net_direction: "LONG", net_risk_usd: 500, equity_dominant_pct: 2, cap_pct: 6, cap_usd: 1200 },
+        directional_exposure: {
+          long_risk_usd: 500,
+          short_risk_usd: 424,
+          net_direction: "LONG",
+          net_risk_usd: 76,
+          equity_dominant_pct: 2,
+          cap_pct: 6,
+          cap_usd: 1200,
+          uncorrelated_risk_usd: 424,
+          position_correlations: [
+            { symbol: "QQQ", direction: "LONG", risk_usd: 500, corr_spy: 0.94, beta_spy: 1.45, is_correlated: true, method: "empirical_252d" },
+            { symbol: "MCD", direction: "SHORT", risk_usd: 424, corr_spy: 0.03, beta_spy: 0.03, is_correlated: false, method: "empirical_252d" },
+          ],
+        },
         strategy_board: {
           cards: [
             { id: "haa", status: "OFFENSIVE" },
@@ -400,6 +413,8 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     const expHtml = elements.get("betaExposureBox").innerHTML;
     assert.ok(expHtml.includes("exposure-meter"));
     assert.ok(expHtml.includes("Within cap"));
+    assert.ok(expHtml.includes("Uncorr"));
+    assert.ok(expHtml.includes("(MCD)"));
     assert.ok(!expHtml.includes("exposure-bar"));
     const taxHtml = elements.get("taxSummaryHost").innerHTML;
     assert.ok(taxHtml.includes("Polish PIT-38 / Belka Summary"));

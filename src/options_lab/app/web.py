@@ -324,7 +324,9 @@ class SignalAppController:
             return build_position_chart_payload(pos, self.cache_dir, live_price=live_px, matched_signal=matched)
 
     def get_state(self) -> DashboardSnapshotDict:
-        snap = build_dashboard_snapshot(self.db, self.profiles_path, self.positions_path)
+        snap = build_dashboard_snapshot(
+            self.db, self.profiles_path, self.positions_path, cache_dir=self.cache_dir
+        )
         snap["discovery_universes"] = list_universe_packs(self.root_dir)
         snap["custom_tickers"] = load_custom_tickers(self.custom_tickers_path)
         snap["jdb_feed"] = build_jdb_feed_payload(self.root_dir)

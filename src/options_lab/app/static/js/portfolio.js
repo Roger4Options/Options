@@ -102,6 +102,24 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
   const statusLbl = exp.cap_breached ? "Over cap" : (exp.near_cap ? "Near cap" : "Within cap");
   const longUsd = Number(exp.long_risk_usd || 0);
   const shortUsd = Number(exp.short_risk_usd || 0);
+  const uncorrUsd = Number(exp.uncorrelated_risk_usd || 0);
+  const posCorrs = Array.isArray(exp.position_correlations) ? exp.position_correlations : [];
+  const fmtCorrEntry = (pc) => {
+    const rTxt = pc.corr_spy != null ? `r=${Number(pc.corr_spy) >= 0 ? "+" : ""}${pc.corr_spy}` : pc.method;
+    const bTxt = pc.beta_spy != null ? `, β=${pc.beta_spy}` : "";
+    return `${pc.symbol} (${rTxt}${bTxt})`;
+  };
+  const corrItems = posCorrs.filter(pc => pc && pc.is_correlated);
+  const uncorrItems = posCorrs.filter(pc => pc && !pc.is_correlated);
+  const corrTip = corrItems.length
+    ? `252d SPY-correlated positions: ${corrItems.map(fmtCorrEntry).join(" · ")}`
+    : "No correlated equity positions open";
+  const uncorrTip = uncorrItems.length
+    ? `Excluded from Correlated Equity cap (252d SPY r < 0.35): ${uncorrItems.map(fmtCorrEntry).join(" · ")}`
+    : "Positions uncorrelated with SPY equity beta";
+  const uncorrChipHtml = uncorrUsd > 0
+    ? `<span class="exposure-chip num" title="${esc(uncorrTip)}">Uncorr <b style="color:var(--text-secondary);">${fmtUsd(uncorrUsd)}</b>${uncorrItems.length ? ` <span class="muted">(${esc(uncorrItems.map(x => x.symbol).join(", "))})</span>` : ""}</span>`
+    : "";
   const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
   const exposureInnerHtml = `
     <div class="exposure-row">
@@ -110,8 +128,9 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
         <span class="exposure-chip num">Long <b style="color:${longUsd > 0 ? "var(--green)" : "var(--muted)"};">${fmtUsd(longUsd)}</b></span>
         <span class="exposure-chip num">Short <b style="color:${shortUsd > 0 ? "var(--red)" : "var(--muted)"};">${fmtUsd(shortUsd)}</b></span>
         <span class="exposure-chip num">Net <b style="color:var(--text);">${esc(exp.net_direction || "FLAT")} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b></span>
+        ${uncorrChipHtml}
       </div>
-      <div class="exposure-group">
+      <div class="exposure-group" title="${esc(corrTip)}">
         <span class="exposure-label">Correlated Equity ${tip("corr", "left")}</span>
         <span class="num" style="color:var(--text-secondary);">${esc(exp.equity_dominant_side || "FLAT")} <b style="color:${capCol};">${esc(exp.equity_dominant_pct ?? 0)}%</b> <span class="muted">/ ${esc(exp.cap_pct ?? 6)}% cap (${fmtUsd(exp.cap_usd)})</span></span>
         <span class="exposure-meter-wrap" title="Correlated equity cap utilization: ${esc(exp.equity_dominant_pct ?? 0)}% of ${esc(exp.cap_pct ?? 6)}% cap">

@@ -9,7 +9,7 @@ export const GLOSSARY_TIPS = {
   ibs: "Internal Bar Strength = (Close - Low) / (High - Low). Below 0.25 means price closed near the bottom of the day's range.",
   rsi2: "2-day Relative Strength Index (0–100). Below 10 inside an uptrend signals sharp short-term washout; above 70 signals bounce completion.",
   beta: "Net Beta Risk: total open Long risk minus total open Short risk across your portfolio.",
-  corr: "Correlated Equity Cap (6%): max combined risk in the same direction across correlated stocks/indices.",
+  corr: "Correlated Equity Cap (6%): max combined same-direction risk across stocks/ETFs with >= 0.35 rolling 252-day SPY correlation (or >= 0.45 pairwise). Low-correlation positions (e.g. MCD, XLE) are tracked separately as Uncorrelated.",
   pf: "Profit Factor = gross winning dollars divided by gross losing dollars. Above 1.5 is strong; above 2.0 is excellent.",
   secular: "Secular = multi-year structural trend (3–10+ years), like Rolls-Royce or Rheinmetall, rather than a short bounce.",
   golden_pocket: "50%–61.8% Fibonacci bounce zone after a trend breakdown. Hard stop sits just above at 69.44%.",

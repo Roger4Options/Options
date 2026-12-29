@@ -555,6 +555,7 @@ def build_dashboard_snapshot(
     profiles_path: Path,
     positions_path: Path,
     macro_events_path: Path | None = None,
+    cache_dir: Path | None = None,
 ) -> DashboardSnapshotDict:
     """Build complete JSON state payload consumed by the local Web UI."""
     meta = db.get_all_meta()
@@ -616,8 +617,11 @@ def build_dashboard_snapshot(
         positions, live_quotes, initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
     )
 
+    eff_cache_dir = cache_dir if cache_dir is not None else (positions_path.parent / "cache")
     jdb_cap_usd = float(cap.get("jdb_sleeve_usd", cap.get("total_account_usd", 20_000.0)) or 20_000.0)
-    directional_exposure = compute_directional_exposure(positions, jdb_capital=jdb_cap_usd)
+    directional_exposure = compute_directional_exposure(
+        positions, jdb_capital=jdb_cap_usd, cache_dir=eff_cache_dir
+    )
     jdb_1r = float(cap.get("jdb_1r_usd", 0.0) or 0.0)
     acct_usd = float(cap.get("total_account_usd", 0.0) or 0.0)
     for s in signals:
@@ -625,7 +629,12 @@ def build_dashboard_snapshot(
         s["simulated_pnl"] = compute_signal_simulated_pnl(s, default_jdb_1r_usd=jdb_1r, max_return=s["max_return"])
         if s["sleeve"] == "jdb":
             s["correlation_risk"] = check_candidate_correlation_cap(
-                directional_exposure, s["category"], s["direction"], candidate_risk_usd=jdb_1r
+                directional_exposure,
+                s["category"],
+                s["direction"],
+                candidate_risk_usd=jdb_1r,
+                symbol=s["symbol"],
+                cache_dir=eff_cache_dir,
             )
         else:
             s["correlation_risk"] = {"would_breach": False, "badge": None, "warning": None}

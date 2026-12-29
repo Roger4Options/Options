@@ -252,6 +252,18 @@ class CategoryExposureDict(TypedDict):
     is_equity_beta: bool
 
 
+class PositionCorrelationDict(TypedDict):
+    symbol: str
+    direction: str
+    risk_usd: float
+    corr_spy: float | None
+    beta_spy: float | None
+    max_peer_corr: float | None
+    max_peer_symbol: str | None
+    is_correlated: bool
+    method: str
+
+
 class DirectionalExposureDict(TypedDict):
     jdb_capital: float
     long_risk_usd: float
@@ -272,6 +284,8 @@ class DirectionalExposureDict(TypedDict):
     near_cap: bool
     warning_message: str | None
     by_category: dict[str, CategoryExposureDict]
+    correlation_method: NotRequired[str]
+    position_correlations: NotRequired[list[PositionCorrelationDict]]
 
 
 class CorrelationCapCheckDict(TypedDict):
@@ -281,6 +295,8 @@ class CorrelationCapCheckDict(TypedDict):
     projected_risk_usd: NotRequired[float]
     projected_pct: NotRequired[float]
     cap_pct: NotRequired[float]
+    corr_spy: NotRequired[float | None]
+    beta_spy: NotRequired[float | None]
 
 
 class OpenPositionsSummaryDict(TypedDict):
