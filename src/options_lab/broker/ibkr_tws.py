@@ -46,7 +46,7 @@ DEFAULT_TWS_CLIENT_ID = 41
 CLIENT_ID_POOL_SIZE = 50
 MAX_CONNECT_RETRIES_326 = 4
 DEFAULT_TWS_TIMEOUT_SEC = 5.0
-STREAM_SNAPSHOT_MAX_SEC = 3.5
+STREAM_SNAPSHOT_MAX_SEC = 5.5
 STREAM_POLL_STEP_SEC = 0.15
 DEFAULT_MARKET_DATA_TYPE = 4  # 1=Live, 3=Delayed, 4=Delayed-Frozen (best for Paper + EU morning hours)
 
@@ -308,27 +308,30 @@ def _build_option_contract(
     )
 
 
-def _find_nearest_listed_expiry(
+def _fetch_listed_expirations(
     ib: Any,
     und_contract: Any,
     symbol: str,
-    requested_yyyymmdd: str,
-    max_day_diff: int = 7,
-) -> str | None:
-    """Query IBKR option chain params to snap holiday/non-standard expiries to the nearest listed expiry."""
+    exp_cache: dict[str, set[str]],
+) -> set[str]:
+    """Fetch and cache listed IBKR option expirations once per underlying per session."""
+    key = symbol.upper()
+    if key in exp_cache:
+        return exp_cache[key]
     if not hasattr(ib, "reqSecDefOptParams") or und_contract is None:
-        return None
+        exp_cache[key] = set()
+        return set()
     con_id = int(getattr(und_contract, "conId", 0) or 0)
     if con_id <= 0:
-        return None
-    sec_type = str(getattr(und_contract, "secType", "") or ("IND" if symbol.upper() in _INDEX_SPEC_MAP else "STK"))
-    ib_sym = _INDEX_SPEC_MAP[symbol.upper()][0] if symbol.upper() in _INDEX_SPEC_MAP else symbol.upper()
+        exp_cache[key] = set()
+        return set()
+    sec_type = str(getattr(und_contract, "secType", "") or ("IND" if key in _INDEX_SPEC_MAP else "STK"))
+    ib_sym = _INDEX_SPEC_MAP[key][0] if key in _INDEX_SPEC_MAP else key
     try:
         chains = list(ib.reqSecDefOptParams(ib_sym, "", sec_type, con_id) or [])
     except (OSError, RuntimeError, TimeoutError, ValueError):
-        return None
-    if not chains:
-        return None
+        exp_cache[key] = set()
+        return set()
     std_chains = [
         c
         for c in chains
@@ -336,12 +339,25 @@ def _find_nearest_listed_expiry(
         and str(getattr(c, "exchange", "")) in ("SMART", "CBOE", "RUSSELL")
         and str(getattr(c, "tradingClass", "")) in (ib_sym, f"{ib_sym}W")
     ]
-    pool = std_chains or chains
     all_exps: set[str] = set()
-    for ch in pool:
+    for ch in (std_chains or chains):
         for e in getattr(ch, "expirations", ()) or ():
             if isinstance(e, str) and len(e) == 8 and e.isdigit():
                 all_exps.add(e)
+    exp_cache[key] = all_exps
+    return all_exps
+
+
+def _find_nearest_listed_expiry(
+    ib: Any,
+    und_contract: Any,
+    symbol: str,
+    requested_yyyymmdd: str,
+    max_day_diff: int = 7,
+    exp_cache: dict[str, set[str]] | None = None,
+) -> str | None:
+    """Query IBKR option chain params to snap holiday/non-standard expiries to the nearest listed expiry."""
+    all_exps = _fetch_listed_expirations(ib, und_contract, symbol, exp_cache if exp_cache is not None else {})
     if not all_exps:
         return None
     req_d = dt.date(int(requested_yyyymmdd[:4]), int(requested_yyyymmdd[4:6]), int(requested_yyyymmdd[6:8]))
@@ -364,17 +380,21 @@ def _qualify_single_leg(
     ib_mod: Any,
     und_contract: Any,
     leg: OptionLegRequestDict,
+    *,
+    skip_with_tc: bool = False,
+    exp_cache: dict[str, set[str]] | None = None,
 ) -> tuple[Any | None, str, str | None]:
     """Qualify one option leg with fallback (without tradingClass, then nearest IBKR listed expiry)."""
     req_exp = normalize_ibkr_expiry(leg["expiry"])
-    for use_tc in (True, False):
+    tc_tries = (False,) if skip_with_tc else (True, False)
+    for use_tc in tc_tries:
         cand = _build_option_contract(ib_mod, leg, expiry_override=req_exp, use_trading_class=use_tc)
         q_list = list(ib.qualifyContracts(cand) or [])
         q0 = q_list[0] if q_list else None
         if q0 is not None and int(getattr(q0, "conId", 0) or 0) > 0:
             return q0, req_exp, None
 
-    snapped = _find_nearest_listed_expiry(ib, und_contract, leg["symbol"], req_exp)
+    snapped = _find_nearest_listed_expiry(ib, und_contract, leg["symbol"], req_exp, exp_cache=exp_cache)
     if snapped and snapped != req_exp:
         for use_tc in (True, False):
             cand = _build_option_contract(ib_mod, leg, expiry_override=snapped, use_trading_class=use_tc)
@@ -386,17 +406,52 @@ def _qualify_single_leg(
     return None, req_exp, f"IBKR could not qualify contract {leg['symbol']} {format_iso_expiry(req_exp)} {leg['strike']:g}{leg['right']}"
 
 
+def _qualify_legs_batch(
+    ib: Any,
+    ib_mod: Any,
+    und_contract: Any,
+    legs: Sequence[OptionLegRequestDict],
+) -> tuple[list[Any | None], list[OptionLegRequestDict], list[str]]:
+    """Qualify all legs in one parallel IBKR round-trip; fall back only for failed legs."""
+    first_cands = [_build_option_contract(ib_mod, lg, use_trading_class=True) for lg in legs]
+    try:
+        ib.qualifyContracts(*first_cands)
+    except (OSError, RuntimeError, TimeoutError, ValueError):
+        pass
+
+    qual_legs: list[Any | None] = []
+    eff_legs: list[OptionLegRequestDict] = []
+    notes: list[str] = []
+    exp_cache: dict[str, set[str]] = {}
+
+    for lg, cand in zip(legs, first_cands, strict=True):
+        if int(getattr(cand, "conId", 0) or 0) > 0:
+            qual_legs.append(cand)
+            eff_legs.append(lg)
+            continue
+        q_leg, used_exp, note = _qualify_single_leg(
+            ib, ib_mod, und_contract, lg, skip_with_tc=True, exp_cache=exp_cache
+        )
+        qual_legs.append(q_leg)
+        if used_exp != normalize_ibkr_expiry(lg["expiry"]):
+            eff_legs.append({**lg, "expiry": format_iso_expiry(used_exp)})
+        else:
+            eff_legs.append(lg)
+        if note and note not in notes:
+            notes.append(note)
+    return qual_legs, eff_legs, notes
+
+
 def _classify_ibkr_error_codes(error_codes: set[int]) -> list[str]:
     notes: list[str] = []
     if 10197 in error_codes:
         notes.append(
-            "IBKR Error 10197: Competing IBKR live session active — log out of IBKR Client Portal / Mobile, "
-            "wait ~30–60s so IB Gateway Paper can stream quotes, and retry."
+            "IBKR Error 10197: Competing IBKR live session active — explicitly click Log Out in IBKR Client Portal / "
+            "Mobile (closing a tab/app leaves a ~10–15m server session lock) or restart IB Gateway Paper, then retry."
         )
     if 354 in error_codes or 10089 in error_codes:
         notes.append(
-            "IBKR Error 354/10089: Market data subscription required for this symbol (e.g., RUT Russell index "
-            "has no free delayed feed; XSP/SPY support free Delayed-Frozen data)."
+            "IBKR Error 354/10089: Market data subscription required for this symbol (try Delayed-Frozen data mode)."
         )
     return notes
 
@@ -417,8 +472,8 @@ def _finalize_quote_warnings(
         if not (seen_err_codes & {10197, 354, 10089}):
             res.insert(
                 0,
-                f"0/{len(out_legs)} {symbol} legs received IBKR Bid/Ask quotes — log out of IBKR Client Portal / "
-                f"Mobile (a competing live session silences Paper market data), wait ~30–60s, and retry.",
+                f"0/{len(out_legs)} {symbol} legs received IBKR Bid/Ask quotes (no Error 10197 — IBKR Paper data farm "
+                f"may be waking up or clearing a recent live session); retry in a few seconds.",
             )
     for diag in _classify_ibkr_error_codes(seen_err_codes):
         if diag not in res:
@@ -471,14 +526,19 @@ def _fetch_tickers_streaming(
         while (time.monotonic() - start) < STREAM_SNAPSHOT_MAX_SEC:
             ib.sleep(STREAM_POLL_STEP_SEC)
             now = time.monotonic()
-            if seen_err_codes and 10197 in seen_err_codes and (now - start) >= 0.8:
+            if (
+                seen_err_codes
+                and 10197 in seen_err_codes
+                and (now - start) >= 1.2
+                and not any(_ticker_has_closed_opt_quote(t) or _ticker_has_live_opt_quote(t) for t in opt_tkrs)
+            ):
                 break
             if opt_tkrs and all(_ticker_has_live_opt_quote(t) for t in opt_tkrs):
                 if oi_grace_until is None:
                     oi_grace_until = now + 0.25
                 if now >= oi_grace_until:
                     break
-            elif opt_tkrs and (now - start) >= 1.8 and all(_ticker_has_closed_opt_quote(t) for t in opt_tkrs):
+            elif opt_tkrs and (now - start) >= 3.0 and all(_ticker_has_closed_opt_quote(t) for t in opt_tkrs):
                 break
         return tkr_by_slot
     finally:
@@ -657,6 +717,8 @@ class IBKRTWSAdapter:
                     readonly=True,
                     timeout=self.timeout_sec,
                 )
+                if hasattr(ib, "RequestTimeout"):
+                    ib.RequestTimeout = min(8.0, max(self.timeout_sec, 6.0))
                 if hasattr(ib, "reqMarketDataType"):
                     ib.reqMarketDataType(self.market_data_type)
                 return ib
@@ -755,18 +817,8 @@ class IBKRTWSAdapter:
                 und_q_list = list(ib.qualifyContracts(und_raw) or [])
                 und_q = und_q_list[0] if (und_q_list and und_q_list[0] is not None) else None
 
-                qual_legs: list[Any | None] = []
-                eff_legs: list[OptionLegRequestDict] = []
-                for lg in legs:
-                    q_leg, used_exp, note = _qualify_single_leg(ib, ib_mod, und_q, lg)
-                    qual_legs.append(q_leg)
-                    if used_exp != normalize_ibkr_expiry(lg["expiry"]):
-                        lg_copy: OptionLegRequestDict = {**lg, "expiry": format_iso_expiry(used_exp)}
-                        eff_legs.append(lg_copy)
-                    else:
-                        eff_legs.append(lg)
-                    if note and note not in warnings:
-                        warnings.append(note)
+                qual_legs, eff_legs, qual_notes = _qualify_legs_batch(ib, ib_mod, und_q, legs)
+                warnings.extend(qual_notes)
 
                 req_slots: list[tuple[int, Any]] = []
                 # Skip streaming cash index spot (XSP/SPX/RUT) to avoid needless Error 354;

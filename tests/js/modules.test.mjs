@@ -738,6 +738,44 @@ test("tws_quotes.js & viz_modal.js render Paper TWS status, live chain Greeks, w
     sbHost.dataset.chainSig = "XSP:mid_28dte:2027-01-29";
     bMod.renderCurrent();
     assert.equal(sbHost.innerHTML, "");
+
+    // Connected BS fallback renders PAPER · FALLBACK; empty quotes render NO QUOTES instead of WIDE SPREAD
+    const fbHtml = renderLiveChainCard({
+      connected: true,
+      account_mode: "PAPER",
+      pricing_source: "bs_estimate",
+      symbol: "XSP",
+      strategy: "jade_lizard",
+      underlying_spot: 741.9,
+      price_kind: "credit",
+      net_mid: 4.1,
+      net_worst: 3.9,
+      net_greeks: { delta: 5.0, theta: 10.0, vega: -8.0 },
+      liquidity_ok: true,
+      oi_ok: true,
+      legs: [{ label: "Short Put -726P", action: "SELL", qty: 2, expiry: "2027-01-15", bid: 3.3, ask: 3.5, mid: 3.4, iv_pct: 18, delta: -0.25, theta: -0.1, open_interest: null, half_spread_pct: 2.9 }],
+      warnings: ["0/4 XSP legs received IBKR Bid/Ask quotes"],
+    });
+    assert.ok(fbHtml.includes("PAPER &middot; FALLBACK"));
+    assert.ok(fbHtml.includes("BS EST."));
+    const noQuotesHtml = renderLiveChainCard({
+      connected: true,
+      account_mode: "PAPER",
+      pricing_source: "ibkr_delayed",
+      symbol: "XSP",
+      strategy: "jade_lizard",
+      underlying_spot: null,
+      price_kind: "credit",
+      net_mid: 0,
+      net_worst: 0,
+      net_greeks: {},
+      liquidity_ok: false,
+      oi_ok: true,
+      legs: [{ label: "Short Put -726P", action: "SELL", qty: 2, expiry: "2027-01-15", bid: null, ask: null, mid: null, iv_pct: null, delta: null, theta: null, open_interest: null, half_spread_pct: null }],
+      warnings: [],
+    });
+    assert.ok(noQuotesHtml.includes("NO QUOTES"));
+    assert.ok(!noQuotesHtml.includes("WIDE SPREAD"));
   } finally {
     globalThis.document = origDoc;
   }

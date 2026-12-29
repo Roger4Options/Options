@@ -472,6 +472,19 @@ def quote_option_chain(
             iv_pct=fallback_iv_pct,
             today=today,
         )
+    elif not any(lg["mid"] is not None and lg["mid"] > 0.0 for lg in quoted_legs) and und_spot is not None and und_spot > 0:
+        eff_legs: list[OptionLegRequestDict] = [
+            {**req_lg, "expiry": q_lg["expiry"]}
+            for req_lg, q_lg in zip(legs, quoted_legs, strict=False)
+        ]
+        quoted_legs = estimate_legs_black_scholes(
+            eff_legs,
+            spot=und_spot,
+            iv_pct=fallback_iv_pct,
+            today=today,
+        )
+        pricing_source = "bs_estimate"
+        warnings.append("Showing Black-Scholes estimate until IBKR Paper quotes resume.")
 
     net_mid, net_worst = _compute_net_prices(quoted_legs, price_kind)
     net_greeks = _compute_net_greeks(quoted_legs)

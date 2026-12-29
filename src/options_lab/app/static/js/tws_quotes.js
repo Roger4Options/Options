@@ -93,12 +93,18 @@ export function renderTwsStatusCard(twsStatus, busy = false) {
 export function renderLiveChainCard(chain) {
   if (!chain || !Array.isArray(chain.legs)) return "";
   const srcBadge = pricingSourceBadge(chain.pricing_source);
+  const isConnectedFallback = Boolean(chain.connected && String(chain.pricing_source || "").toLowerCase() === "bs_estimate");
   const modeBadge = chain.connected
-    ? `<span class="badge b-entry">${esc(chain.account_mode || "PAPER")}</span>`
+    ? (isConnectedFallback
+        ? `<span class="badge b-approach">${esc(chain.account_mode || "PAPER")} &middot; FALLBACK</span>`
+        : `<span class="badge b-entry">${esc(chain.account_mode || "PAPER")}</span>`)
     : `<span class="badge b-neutral">OFFLINE FALLBACK</span>`;
-  const liqBadge = chain.liquidity_ok
-    ? `<span class="badge b-entry">Spread &le;5% OK</span>`
-    : `<span class="badge b-invalid">WIDE SPREAD (&gt;5%)</span>`;
+  const hasSpreadData = chain.legs.some(lg => lg.half_spread_pct != null);
+  const liqBadge = !hasSpreadData
+    ? `<span class="badge b-approach">NO QUOTES</span>`
+    : (chain.liquidity_ok
+        ? `<span class="badge b-entry">Spread &le;5% OK</span>`
+        : `<span class="badge b-invalid">WIDE SPREAD (&gt;5%)</span>`);
   const oiBadge = chain.oi_ok
     ? ""
     : `<span class="badge b-approach">LOW OI (&lt;100)</span>`;

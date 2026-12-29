@@ -200,6 +200,7 @@ class SignalAppController:
                 except (ValueError, TypeError):
                     logger.warning("Ignoring malformed profile_override_json in app_meta")
         self._op_lock = threading.RLock()
+        self._tws_lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._broker_pending_changes: int = 0
@@ -441,11 +442,11 @@ class SignalAppController:
         return _get_tws_status(self)
 
     def probe_tws_connection(self, body: Mapping[str, Any]) -> TWSStatusDict:
-        with self._op_lock:
+        with self._tws_lock:
             return _probe_tws_connection(self, body)
 
     def quote_broker_chain(self, body: Mapping[str, Any]) -> LiveChainQuoteResultDict:
-        with self._op_lock:
+        with self._tws_lock:
             return _quote_broker_chain(self, body)
 
     def _active_account_usd(self) -> float:

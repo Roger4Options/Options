@@ -597,7 +597,7 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     strategyChainLoading = { kind: strategyKind, sig };
     restoreStrategyLiveChain();
     try {
-      const res = await api("/api/broker/quote-chain", "POST", { strategy: strategyKind }, { timeoutMs: 25000 });
+      const res = await api("/api/broker/quote-chain", "POST", { strategy: strategyKind }, { timeoutMs: 35000 });
       cachedStrategyChains.set(strategyKind, { sig, chain: res.chain });
       strategyChainLoading = null;
       restoreStrategyLiveChain();

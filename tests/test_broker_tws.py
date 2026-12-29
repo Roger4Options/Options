@@ -481,11 +481,46 @@ class TestIBKRTWSAdapterSecurityAndChains(unittest.TestCase):
         )
         ad = IBKRTWSAdapter(IBKRTWSConfig(port=4002, market_data_type=3), ib_module_loader=lambda: fake_mod)
         legs = build_jdb_spread_legs("SPY", "short", 650.0, 620.0, expiry="2027-06-18")
-        res = quote_option_chain(ad, symbol="SPY", strategy="jdb_spread", legs=legs, price_kind="debit", fallback_spot=680.0)
+        res = quote_option_chain(
+            ad,
+            symbol="SPY",
+            strategy="jdb_spread",
+            legs=legs,
+            price_kind="debit",
+            fallback_spot=680.0,
+            today=dt.date(2026, 12, 28),
+        )
         self.assertTrue(res["connected"])
+        self.assertEqual(res["pricing_source"], "bs_estimate")
+        self.assertGreater(res["net_mid"], 0.0)
         self.assertEqual(res["legs"][0]["expiry"], "2027-06-17")
         self.assertTrue(any("Snapped expiry 2027-06-18 -> 2027-06-17" in w for w in res["warnings"]))
         self.assertTrue(any("Error 10197" in w for w in res["warnings"]))
+        self.assertTrue(any("Black-Scholes estimate" in w for w in res["warnings"]))
+
+    def test_connected_empty_ibkr_quotes_without_10197_fall_back_to_bs_estimate(self) -> None:
+        # Simulates IBKR Paper connected but returning 0/4 Bid/Ask quotes with no Error 10197
+        fake_empty = _make_fake_ib_module(spot=740.0, quote_map={})
+        ad = IBKRTWSAdapter(IBKRTWSConfig(port=4002, market_data_type=4), ib_module_loader=lambda: fake_empty)
+        legs = build_jade_lizard_legs("XSP", "2027-01-15", 709.0, 726.0, 761.0, 765.0, lots=2)
+        res = quote_option_chain(
+            ad,
+            symbol="XSP",
+            strategy="jade_lizard",
+            legs=legs,
+            price_kind="credit",
+            fallback_spot=741.9,
+            fallback_iv_pct=18.0,
+            strategy_meta={"lots": 2},
+            today=dt.date(2026, 12, 29),
+        )
+        self.assertTrue(res["connected"])
+        self.assertEqual(res["account_mode"], "PAPER")
+        self.assertEqual(res["pricing_source"], "bs_estimate")
+        self.assertGreater(res["net_mid"], 0.0)
+        self.assertTrue(res["liquidity_ok"])
+        self.assertTrue(any("no Error 10197" in w for w in res["warnings"]))
+        self.assertTrue(any("Black-Scholes estimate" in w for w in res["warnings"]))
 
     def test_client_id_rotation_and_error_326_auto_retry(self) -> None:
         attempted_cids: list[int] = []

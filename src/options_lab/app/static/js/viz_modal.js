@@ -157,7 +157,7 @@ export function createVizModalModule({
         expiry,
         spot,
         risk_usd: risk1r,
-      }, { timeoutMs: 25000 });
+      }, { timeoutMs: 35000 });
       const ch = res.chain || {};
       const legs = ch.legs || [];
       const lLeg = legs.find(x => x.action === "BUY") || legs[0];
@@ -204,7 +204,7 @@ export function createVizModalModule({
         lots: vizTfContext.lots || 1,
         spot: vizTfContext.spot || 0,
         iv_pct: (vizTfContext.vol_metrics && vizTfContext.vol_metrics.atm_iv_pct) || 18,
-      }, { timeoutMs: 25000 });
+      }, { timeoutMs: 35000 });
       tfHost.innerHTML = renderLiveChainCard(res.chain);
     } catch (err) {
       tfHost.innerHTML = `<div style="margin-top:8px;font-size:12px;color:var(--red);">${esc(err.message)}</div>`;
