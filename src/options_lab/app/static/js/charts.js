@@ -32,15 +32,15 @@ export function renderCardMiniViz(s) {
     const tpPct = mr.return_on_bp_pct != null ? mr.return_on_bp_pct : 10;
     svg = `
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" aria-hidden="true">
-        <line x1="${L}" y1="${yZero}" x2="${R}" y2="${yZero}" stroke="#343842" stroke-dasharray="3,3" stroke-width="1"/>
-        <polygon points="${xLo},${yZero} ${xMid},${yPeak} ${xHi},${yZero}" fill="rgba(34,197,94,0.16)" stroke="#22c55e" stroke-width="1.6"/>
-        <line x1="${L}" y1="${yLoss}" x2="${xLo}" y2="${yZero}" stroke="#ef4444" stroke-width="1.5"/>
-        <line x1="${xHi}" y1="${yZero}" x2="${R}" y2="${yLoss}" stroke="#ef4444" stroke-width="1.5"/>
-        <line x1="${xSpot}" y1="8" x2="${xSpot}" y2="52" stroke="${viz.inside_tent ? "#f3f4f6" : "#ef4444"}" stroke-width="1.5" stroke-dasharray="2,2"/>
-        <circle cx="${xSpot}" cy="${viz.inside_tent ? 22 : 44}" r="4" fill="${viz.inside_tent ? "#f3f4f6" : "#ef4444"}" stroke="#101114" stroke-width="1.5"/>
-        <text x="${xLo}" y="55" fill="#8b909a" font-size="9" text-anchor="middle">BE ${esc(s.stop_price)}</text>
-        <text x="${xMid}" y="9" fill="#22c55e" font-size="9" text-anchor="middle">+${esc(tpPct)}% TP</text>
-        <text x="${xHi}" y="55" fill="#8b909a" font-size="9" text-anchor="middle">BE ${esc(s.target_price)}</text>
+        <line x1="${L}" y1="${yZero}" x2="${R}" y2="${yZero}" stroke="#3e3933" stroke-dasharray="3,3" stroke-width="1"/>
+        <polygon points="${xLo},${yZero} ${xMid},${yPeak} ${xHi},${yZero}" fill="rgba(124,152,130,0.14)" stroke="#7c9882" stroke-width="1.6"/>
+        <line x1="${L}" y1="${yLoss}" x2="${xLo}" y2="${yZero}" stroke="#b37e76" stroke-width="1.5"/>
+        <line x1="${xHi}" y1="${yZero}" x2="${R}" y2="${yLoss}" stroke="#b37e76" stroke-width="1.5"/>
+        <line x1="${xSpot}" y1="8" x2="${xSpot}" y2="52" stroke="${viz.inside_tent ? "#d5cdc0" : "#b37e76"}" stroke-width="1.5" stroke-dasharray="2,2"/>
+        <circle cx="${xSpot}" cy="${viz.inside_tent ? 22 : 44}" r="4" fill="${viz.inside_tent ? "#d5cdc0" : "#b37e76"}" stroke="#1a1816" stroke-width="1.5"/>
+        <text x="${xLo}" y="55" fill="#918a80" font-size="9" text-anchor="middle">BE ${esc(s.stop_price)}</text>
+        <text x="${xMid}" y="9" fill="#7c9882" font-size="9" text-anchor="middle">+${esc(tpPct)}% TP</text>
+        <text x="${xHi}" y="55" fill="#918a80" font-size="9" text-anchor="middle">BE ${esc(s.target_price)}</text>
       </svg>`;
   } else if (viz.kind === "jdb_payoff_track") {
     const xStop = L;
@@ -51,24 +51,24 @@ export function renderCardMiniViz(s) {
     const yBar = 26, bh = 10;
     const fillX = Math.min(xEntry, xLive);
     const fillW = Math.max(2, Math.abs(xLive - xEntry));
-    const fillCol = xLive >= xEntry ? "rgba(34,197,94,0.55)" : "rgba(239,68,68,0.55)";
-    const dotCol = xLive >= xEntry ? "#22c55e" : "#ef4444";
+    const fillCol = xLive >= xEntry ? "rgba(124,152,130,0.42)" : "rgba(179,126,118,0.42)";
+    const dotCol = xLive >= xEntry ? "#7c9882" : "#b37e76";
     const entryAnchor = xEntry < 78 ? "start" : "middle";
     const entryTextX = xEntry < 78 ? Math.max(L, xEntry - 2) : xEntry;
     const showK1Text = xK1 != null && (xK1 - entryTextX) > 68 && (R - xK1) > 40;
     const showLiveBottom = xLive > 125 && xLive < 245;
     svg = `
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;" aria-hidden="true">
-        <rect x="${xStop}" y="${yBar}" width="${Math.max(2, xEntry - xStop)}" height="${bh}" rx="3" fill="rgba(239,68,68,0.20)" stroke="rgba(239,68,68,0.42)" stroke-width="1"/>
-        <rect x="${xEntry}" y="${yBar}" width="${Math.max(2, xTarget - xEntry)}" height="${bh}" rx="3" fill="rgba(34,197,94,0.15)" stroke="rgba(34,197,94,0.38)" stroke-width="1"/>
+        <rect x="${xStop}" y="${yBar}" width="${Math.max(2, xEntry - xStop)}" height="${bh}" rx="3" fill="rgba(179,126,118,0.15)" stroke="rgba(179,126,118,0.30)" stroke-width="1"/>
+        <rect x="${xEntry}" y="${yBar}" width="${Math.max(2, xTarget - xEntry)}" height="${bh}" rx="3" fill="rgba(124,152,130,0.13)" stroke="rgba(124,152,130,0.28)" stroke-width="1"/>
         <rect x="${fillX}" y="${yBar}" width="${fillW}" height="${bh}" rx="2" fill="${fillCol}"/>
-        ${xK1 ? `<line x1="${xK1}" y1="${yBar - 4}" x2="${xK1}" y2="${yBar + bh + 4}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2,2"/>${showK1Text ? `<text x="${xK1}" y="12" fill="#f59e0b" font-size="8.5" text-anchor="middle">K1</text>` : ""}` : ""}
-        <line x1="${xEntry}" y1="${yBar - 5}" x2="${xEntry}" y2="${yBar + bh + 5}" stroke="#e5e7eb" stroke-width="1.6"/>
-        <circle cx="${xLive}" cy="${yBar + bh / 2}" r="4.5" fill="${dotCol}" stroke="#101114" stroke-width="1.5"/>
-        <text x="${xStop}" y="52" fill="#f87171" font-size="9" text-anchor="start">SL ${esc(s.stop_price)} (-1R)</text>
-        <text x="${entryTextX}" y="12" fill="#d1d5db" font-size="9" text-anchor="${entryAnchor}">Entry ${esc(s.trigger_price)}</text>
+        ${xK1 ? `<line x1="${xK1}" y1="${yBar - 4}" x2="${xK1}" y2="${yBar + bh + 4}" stroke="#b89964" stroke-width="1.2" stroke-dasharray="2,2"/>${showK1Text ? `<text x="${xK1}" y="12" fill="#b89964" font-size="8.5" text-anchor="middle">K1</text>` : ""}` : ""}
+        <line x1="${xEntry}" y1="${yBar - 5}" x2="${xEntry}" y2="${yBar + bh + 5}" stroke="#d5cdc0" stroke-width="1.6"/>
+        <circle cx="${xLive}" cy="${yBar + bh / 2}" r="4.5" fill="${dotCol}" stroke="#1a1816" stroke-width="1.5"/>
+        <text x="${xStop}" y="52" fill="#b37e76" font-size="9" text-anchor="start">SL ${esc(s.stop_price)} (-1R)</text>
+        <text x="${entryTextX}" y="12" fill="#c0b9ae" font-size="9" text-anchor="${entryAnchor}">Entry ${esc(s.trigger_price)}</text>
         ${showLiveBottom ? `<text x="${xLive}" y="52" fill="${dotCol}" font-size="9" text-anchor="middle">Live ${esc(s.last_price)}</text>` : ""}
-        <text x="${xTarget}" y="52" fill="#4ade80" font-size="9" text-anchor="end">Tgt ${esc(s.target_price)} (+${esc(mr.return_on_bp_pct ?? 0)}%)</text>
+        <text x="${xTarget}" y="52" fill="#7c9882" font-size="9" text-anchor="end">Tgt ${esc(s.target_price)} (+${esc(mr.return_on_bp_pct ?? 0)}%)</text>
       </svg>`;
   }
   return `
@@ -97,21 +97,21 @@ export function renderJournalCurve(curve) {
   const yOf = (v) => padT + ((yMax - v) / Math.max(1e-6, yMax - yMin)) * (H - padT - padB);
   const pts = curve.map((p, i) => `${xOf(i).toFixed(1)},${yOf(Number(p.equity) || 0).toFixed(1)}`).join(" ");
   const up = eqs[eqs.length - 1] >= eqs[0];
-  const col = up ? "#22c55e" : "#ef4444";
-  const fillCol = up ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)";
+  const col = up ? "#7c9882" : "#b37e76";
+  const fillCol = up ? "rgba(124,152,130,0.11)" : "rgba(179,126,118,0.11)";
   const baseY = H - padB;
   const areaPts = `${xOf(0).toFixed(1)},${baseY} ${pts} ${xOf(curve.length - 1).toFixed(1)},${baseY}`;
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Realized portfolio equity curve">`;
   for (let k = 0; k <= 4; k++) {
     const v = yMin + (yMax - yMin) * (k / 4), y = yOf(v);
-    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#23262d" stroke-width="1"/>`;
-    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10" font-family="monospace">${esc(fmtUsd(Math.round(v)))}</text>`;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#2b2723" stroke-width="1"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#918a80" font-size="10" font-family="monospace">${esc(fmtUsd(Math.round(v)))}</text>`;
   }
   svg += `<polygon points="${areaPts}" fill="${fillCol}"/>`;
   svg += `<polyline fill="none" stroke="${col}" stroke-width="2.2" points="${pts}"/>`;
   curve.forEach((p, i) => {
-    svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}" stroke="#101114" stroke-width="1.2"><title>${esc(p.date)} ${esc(p.symbol)}: ${p.pnl >= 0 ? "+" : ""}$${esc(p.pnl)} -&gt; $${esc(p.equity)}</title></circle>`;
+    svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}" stroke="#151412" stroke-width="1.2"><title>${esc(p.date)} ${esc(p.symbol)}: ${p.pnl >= 0 ? "+" : ""}$${esc(p.pnl)} -&gt; $${esc(p.equity)}</title></circle>`;
   });
   svg += `</svg>`;
   host.innerHTML = svg;
@@ -197,13 +197,13 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   }
 
   const legItems = [];
-  if (ov.show_fib && fib) legItems.push(`<span><i class="swatch" style="background:rgba(245,158,11,0.55);border:1px solid #f59e0b"></i>Fib Retracement (50–61.8% Pocket)</span>`);
-  if (ov.show_sma5) legItems.push(`<span><i class="swatch" style="background:#38bdf8"></i>SMA5 (Exit)</span>`);
-  if (ov.show_ema20) legItems.push(`<span><i class="swatch" style="background:#f59e0b"></i>EMA20</span>`);
-  if (ov.show_ema50) legItems.push(`<span><i class="swatch" style="background:#a1a1aa"></i>EMA50</span>`);
-  if (ov.show_sma200) legItems.push(`<span><i class="swatch" style="background:#f3f4f6"></i>SMA200</span>`);
-  if (ov.show_bb) legItems.push(`<span><i class="swatch" style="background:#a855f7"></i>BB(20,2)</span>`);
-  if (ov.oscillator) legItems.push(`<span><i class="swatch" style="background:#38bdf8"></i>${esc(String(ov.oscillator).toUpperCase())}</span>`);
+  if (ov.show_fib && fib) legItems.push(`<span><i class="swatch" style="background:rgba(184,153,100,0.40);border:1px solid #b89964"></i>Fib Retracement (50–61.8% Pocket)</span>`);
+  if (ov.show_sma5) legItems.push(`<span><i class="swatch" style="background:#7a93a6"></i>SMA5 (Exit)</span>`);
+  if (ov.show_ema20) legItems.push(`<span><i class="swatch" style="background:#b89964"></i>EMA20</span>`);
+  if (ov.show_ema50) legItems.push(`<span><i class="swatch" style="background:#918a80"></i>EMA50</span>`);
+  if (ov.show_sma200) legItems.push(`<span><i class="swatch" style="background:#d5cdc0"></i>SMA200</span>`);
+  if (ov.show_bb) legItems.push(`<span><i class="swatch" style="background:#9a8ca6"></i>BB(20,2)</span>`);
+  if (ov.oscillator) legItems.push(`<span><i class="swatch" style="background:#7a93a6"></i>${esc(String(ov.oscillator).toUpperCase())}</span>`);
   legItems.push(`<span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover or focus candles to inspect OHLC</span>`);
   document.getElementById("vizLegend").innerHTML = legItems.join("");
 
@@ -237,28 +237,28 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   for (let g = 0; g <= 5; g++) {
     const val = yMin + (yMax - yMin) * (g / 5);
     const y = yOf(val);
-    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#23262d" stroke-width="1"/>`;
-    svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#8b909a" font-size="10.5" font-family="monospace">${val.toFixed(2)}</text>`;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#2b2723" stroke-width="1"/>`;
+    svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#918a80" font-size="10.5" font-family="monospace">${val.toFixed(2)}</text>`;
   }
 
   const refEntry = lv.trigger > 0 ? lv.trigger : lv.live;
   if (refEntry > 0 && lv.stop > 0) {
     const y1 = Math.min(yOf(refEntry), yOf(lv.stop)), y2 = Math.max(yOf(refEntry), yOf(lv.stop));
-    svg += `<rect x="${padL}" y="${y1}" width="${plotW}" height="${Math.max(1, y2 - y1)}" fill="rgba(239,68,68,0.09)"/>`;
+    svg += `<rect x="${padL}" y="${y1}" width="${plotW}" height="${Math.max(1, y2 - y1)}" fill="rgba(179,126,118,0.07)"/>`;
   }
   if (refEntry > 0 && lv.target > 0) {
     const y1 = Math.min(yOf(refEntry), yOf(lv.target)), y2 = Math.max(yOf(refEntry), yOf(lv.target));
-    svg += `<rect x="${padL}" y="${y1}" width="${plotW}" height="${Math.max(1, y2 - y1)}" fill="rgba(34,197,94,0.07)"/>`;
+    svg += `<rect x="${padL}" y="${y1}" width="${plotW}" height="${Math.max(1, y2 - y1)}" fill="rgba(124,152,130,0.07)"/>`;
   }
 
   if (ov.show_fib && fib) {
     const gpY1 = yOf(fib.golden_pocket_high), gpY2 = yOf(fib.golden_pocket_low);
-    svg += `<rect x="${padL}" y="${Math.min(gpY1, gpY2)}" width="${plotW}" height="${Math.max(2, Math.abs(gpY2 - gpY1))}" fill="rgba(245,158,11,0.16)"/>`;
-    svg += `<text x="${padL + 6}" y="${Math.min(gpY1, gpY2) + 11}" fill="#fbbf24" font-size="9.5" font-weight="700" font-family="monospace">GOLDEN POCKET 50%–61.8%</text>`;
+    svg += `<rect x="${padL}" y="${Math.min(gpY1, gpY2)}" width="${plotW}" height="${Math.max(2, Math.abs(gpY2 - gpY1))}" fill="rgba(184,153,100,0.13)"/>`;
+    svg += `<text x="${padL + 6}" y="${Math.min(gpY1, gpY2) + 11}" fill="#b89964" font-size="9.5" font-weight="700" font-family="monospace">GOLDEN POCKET 50%–61.8%</text>`;
     (fib.levels || []).forEach(fl => {
       if (fl.ratio === "50.0%" || fl.ratio === "69.44%") return;
       const fy = yOf(fl.price);
-      const col = fl.role === "golden" ? "#f59e0b" : (fl.role === "anchor" ? "#71717a" : "#525866");
+      const col = fl.role === "golden" ? "#b89964" : (fl.role === "anchor" ? "#7d766d" : "#5e5850");
       const dash = fl.role === "golden" ? "4,3" : "2,4";
       svg += `<line x1="${padL}" y1="${fy}" x2="${W - padR}" y2="${fy}" stroke="${col}" stroke-width="1.1" stroke-dasharray="${dash}"/>`;
       svg += `<text x="${padL + 6}" y="${fy - 3}" fill="${col}" font-size="9.5" font-family="monospace">${esc(fl.label)} (${esc(fl.price)})</text>`;
@@ -271,17 +271,17 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     return `<polyline fill="none" stroke="${color}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ""} points="${pts.join(" ")}"/>`;
   };
   if (ov.show_bb) {
-    svg += poly("bbu", "rgba(168,85,247,0.55)", 1.2, "3,3");
-    svg += poly("bbl", "rgba(168,85,247,0.55)", 1.2, "3,3");
+    svg += poly("bbu", "rgba(154,140,166,0.52)", 1.2, "3,3");
+    svg += poly("bbl", "rgba(154,140,166,0.52)", 1.2, "3,3");
   }
-  if (ov.show_sma5) svg += poly("sma5", "#38bdf8", 1.4);
-  if (ov.show_ema20) svg += poly("ema20", "#f59e0b", 1.3);
-  if (ov.show_ema50) svg += poly("ema50", "#a1a1aa", 1.3);
-  if (ov.show_sma200) svg += poly("sma200", "#f3f4f6", 1.8);
+  if (ov.show_sma5) svg += poly("sma5", "#7a93a6", 1.4);
+  if (ov.show_ema20) svg += poly("ema20", "#b89964", 1.3);
+  if (ov.show_ema50) svg += poly("ema50", "#918a80", 1.3);
+  if (ov.show_sma200) svg += poly("sma200", "#d5cdc0", 1.8);
 
   const cw = Math.max(2, Math.min(9, stepX * 0.68));
   validBars.forEach((b, i) => {
-    const x = xOf(i), up = b.c >= b.o, col = up ? "#22c55e" : "#ef4444";
+    const x = xOf(i), up = b.c >= b.o, col = up ? "#7c9882" : "#b37e76";
     const yTop = yOf(Math.max(b.o, b.c)), yBot = yOf(Math.min(b.o, b.c));
     svg += `<line x1="${x}" y1="${yOf(b.h)}" x2="${x}" y2="${yOf(b.l)}" stroke="${col}" stroke-width="1.1"/>`;
     svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(1.5, yBot - yTop).toFixed(1)}" fill="${col}" data-idx="${i}" class="candle-hit" tabindex="0"/>`;
@@ -291,8 +291,8 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     let entIdx = validBars.findIndex(b => b.d >= c.entry_date);
     if (entIdx < 0) entIdx = validBars.length - 1;
     const ex = xOf(entIdx);
-    svg += `<line x1="${ex}" y1="${padT}" x2="${ex}" y2="${padT + plotH}" stroke="#38bdf8" stroke-width="1.3" stroke-dasharray="3,3"/>`;
-    svg += `<text x="${Math.min(W - padR - 96, ex + 4)}" y="${padT + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">ENTRY ${esc(c.entry_date)}</text>`;
+    svg += `<line x1="${ex}" y1="${padT}" x2="${ex}" y2="${padT + plotH}" stroke="#7a93a6" stroke-width="1.3" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${Math.min(W - padR - 96, ex + 4)}" y="${padT + 11}" fill="#7a93a6" font-size="9.5" font-weight="700" font-family="monospace">ENTRY ${esc(c.entry_date)}</text>`;
   }
 
   const levelDefs = [];
@@ -300,11 +300,11 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     if (!val || val <= 0) return;
     levelDefs.push({ val, label, color, dash, rawY: yOf(val), pillY: yOf(val) });
   };
-  queueLevel(lv.target, isMr ? "EXIT" : "TGT", "#22c55e");
-  if (!isMr) queueLevel(lv.k1, "K1", "#d1d5db", "2,3");
-  queueLevel(lv.stop, fib ? "69% SL" : "SL", "#ef4444");
-  if (!isMr || c.is_open_position) queueLevel(lv.trigger, c.is_open_position ? "FILLED" : (fib ? "50% ENT" : "ENT"), "#f59e0b");
-  queueLevel(lv.live, "NOW", "#f3f4f6", "1,0");
+  queueLevel(lv.target, isMr ? "EXIT" : "TGT", "#7c9882");
+  if (!isMr) queueLevel(lv.k1, "K1", "#c0b9ae", "2,3");
+  queueLevel(lv.stop, fib ? "69% SL" : "SL", "#b37e76");
+  if (!isMr || c.is_open_position) queueLevel(lv.trigger, c.is_open_position ? "FILLED" : (fib ? "50% ENT" : "ENT"), "#b89964");
+  queueLevel(lv.live, "NOW", "#d5cdc0", "1,0");
 
   levelDefs.forEach(d => {
     svg += `<line x1="${padL}" y1="${d.rawY.toFixed(1)}" x2="${W - padR}" y2="${d.rawY.toFixed(1)}" stroke="${d.color}" stroke-width="1.4" stroke-dasharray="${d.dash}"/>`;
@@ -332,14 +332,14 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       svg += `<line x1="${W - padR}" y1="${d.rawY.toFixed(1)}" x2="${W - padR + 4}" y2="${d.pillY.toFixed(1)}" stroke="${d.color}" stroke-width="1.1"/>`;
     }
     svg += `<rect x="${W - padR + 3}" y="${(d.pillY - 8).toFixed(1)}" width="83" height="16" rx="3" fill="${d.color}"/>`;
-    svg += `<text x="${W - padR + 7}" y="${(d.pillY + 3.5).toFixed(1)}" fill="#0c0d0f" font-size="9.5" font-weight="700" font-family="monospace">${esc(d.label)} ${esc(d.val)}</text>`;
+    svg += `<text x="${W - padR + 7}" y="${(d.pillY + 3.5).toFixed(1)}" fill="#151412" font-size="9.5" font-weight="700" font-family="monospace">${esc(d.label)} ${esc(d.val)}</text>`;
   });
 
   const tickCount = Math.min(6, validBars.length);
   const dateY = 370 - 8;
   for (let t = 0; t < tickCount; t++) {
     const idx = tickCount === 1 ? 0 : Math.min(validBars.length - 1, Math.round((t / (tickCount - 1)) * (validBars.length - 1)));
-    svg += `<text x="${xOf(idx)}" y="${dateY}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${esc(validBars[idx].d)}</text>`;
+    svg += `<text x="${xOf(idx)}" y="${dateY}" text-anchor="middle" fill="#918a80" font-size="10" font-family="monospace">${esc(validBars[idx].d)}</text>`;
   }
 
   if (hasOsc) {
@@ -348,16 +348,16 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     const yOsc = (v) => oTop + ((100 - Math.max(0, Math.min(100, v))) / 100) * oH;
     const lowThr = oscKey === "rsi2" ? 10 : 30;
     const hiThr = 70;
-    svg += `<rect x="${padL}" y="${oTop}" width="${plotW}" height="${oH}" fill="#111318" stroke="#23262d" stroke-width="1"/>`;
-    svg += `<rect x="${padL}" y="${yOsc(lowThr)}" width="${plotW}" height="${oBot - yOsc(lowThr)}" fill="rgba(34,197,94,0.12)"/>`;
-    svg += `<line x1="${padL}" y1="${yOsc(lowThr)}" x2="${W - padR}" y2="${yOsc(lowThr)}" stroke="#22c55e" stroke-width="1" stroke-dasharray="3,3"/>`;
-    svg += `<line x1="${padL}" y1="${yOsc(hiThr)}" x2="${W - padR}" y2="${yOsc(hiThr)}" stroke="#ef4444" stroke-width="1" stroke-dasharray="3,3"/>`;
-    svg += `<text x="${W - padR + 6}" y="${yOsc(hiThr) + 3}" fill="#ef4444" font-size="9.5" font-family="monospace">${hiThr}</text>`;
-    svg += `<text x="${W - padR + 6}" y="${yOsc(lowThr) + 3}" fill="#22c55e" font-size="9.5" font-family="monospace">${lowThr}</text>`;
-    svg += `<text x="${padL + 6}" y="${oTop + 11}" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">${esc(oscKey.toUpperCase())} (${oscKey === "rsi2" ? "&lt;10 Entry / &gt;70 Exit" : "Divergence Monitor"})</text>`;
+    svg += `<rect x="${padL}" y="${oTop}" width="${plotW}" height="${oH}" fill="#1a1816" stroke="#332f2a" stroke-width="1"/>`;
+    svg += `<rect x="${padL}" y="${yOsc(lowThr)}" width="${plotW}" height="${oBot - yOsc(lowThr)}" fill="rgba(124,152,130,0.09)"/>`;
+    svg += `<line x1="${padL}" y1="${yOsc(lowThr)}" x2="${W - padR}" y2="${yOsc(lowThr)}" stroke="#7c9882" stroke-width="1" stroke-dasharray="3,3"/>`;
+    svg += `<line x1="${padL}" y1="${yOsc(hiThr)}" x2="${W - padR}" y2="${yOsc(hiThr)}" stroke="#b37e76" stroke-width="1" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${W - padR + 6}" y="${yOsc(hiThr) + 3}" fill="#b37e76" font-size="9.5" font-family="monospace">${hiThr}</text>`;
+    svg += `<text x="${W - padR + 6}" y="${yOsc(lowThr) + 3}" fill="#7c9882" font-size="9.5" font-family="monospace">${lowThr}</text>`;
+    svg += `<text x="${padL + 6}" y="${oTop + 11}" fill="#7a93a6" font-size="9.5" font-weight="700" font-family="monospace">${esc(oscKey.toUpperCase())} (${oscKey === "rsi2" ? "&lt;10 Entry / &gt;70 Exit" : "Divergence Monitor"})</text>`;
     const oscPts = validBars.map((b, i) => b[oscKey] != null && Number.isFinite(Number(b[oscKey])) ? `${xOf(i).toFixed(1)},${yOsc(Number(b[oscKey])).toFixed(1)}` : null).filter(Boolean);
     if (oscPts.length >= 2) {
-      svg += `<polyline fill="none" stroke="#38bdf8" stroke-width="1.4" points="${oscPts.join(" ")}"/>`;
+      svg += `<polyline fill="none" stroke="#7a93a6" stroke-width="1.4" points="${oscPts.join(" ")}"/>`;
     }
   }
 
@@ -416,7 +416,7 @@ export function renderTimefliesChart(c) {
     <span>Delta: <b>${esc(g.delta ?? "—")}</b></span>
     <span>Theta: <b style="color:var(--green)">+$${esc(g.theta_per_day_usd ?? "—")}/day</b></span>
     <span>Vega: <b>+$${esc(g.vega_per_1pct_iv_usd ?? "—")}/1%IV</b></span>
-    ${isOpen ? `<span style="color:#38bdf8;font-weight:700;">● Blue marker = YOU ARE HERE (${esc(c.spot)}, ${curMove >= 0 ? "+" : ""}${esc(curMove)}%)</span>` : ""}
+    ${isOpen ? `<span style="color:#7a93a6;font-weight:600;">● Blue marker = YOU ARE HERE (${esc(c.spot)}, ${curMove >= 0 ? "+" : ""}${esc(curMove)}%)</span>` : ""}
     <span id="vizHoverInfo" class="mono" style="margin-left:auto;color:var(--text);">Hover or focus points for 2-DTE PnL</span>
   `;
 
@@ -440,8 +440,8 @@ export function renderTimefliesChart(c) {
   let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(c.symbol || "TimeFlies")} 2-DTE payoff curve">`;
   for (let k = 0; k <= 5; k++) {
     const v = yMin + (yMax - yMin) * (k / 5), y = yOf(v);
-    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#23262d" stroke-width="1"/>`;
-    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8b909a" font-size="10.5" font-family="monospace">${fmtUsd(Math.round(v))}</text>`;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#2b2723" stroke-width="1"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#918a80" font-size="10.5" font-family="monospace">${fmtUsd(Math.round(v))}</text>`;
   }
 
   const beLoPct = be.downside_pct != null ? Number(be.downside_pct) : null;
@@ -450,35 +450,35 @@ export function renderTimefliesChart(c) {
     const xLo = Math.max(padL, Math.min(W - padR, xOf(beLoPct)));
     const xHi = Math.max(padL, Math.min(W - padR, xOf(beHiPct)));
     if (xHi > xLo) {
-      svg += `<rect x="${xLo.toFixed(1)}" y="${padT}" width="${(xHi - xLo).toFixed(1)}" height="${plotH}" fill="rgba(34,197,94,0.05)"/>`;
+      svg += `<rect x="${xLo.toFixed(1)}" y="${padT}" width="${(xHi - xLo).toFixed(1)}" height="${plotH}" fill="rgba(124,152,130,0.06)"/>`;
     }
     if (beLoPct >= xMin && beLoPct <= xMax) {
-      svg += `<line x1="${xLo.toFixed(1)}" y1="${padT}" x2="${xLo.toFixed(1)}" y2="${H - padB}" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3,3"/>`;
-      svg += `<text x="${(xLo + 3).toFixed(1)}" y="${H - padB - 6}" fill="#f59e0b" font-size="9.5" font-family="monospace">BE ${be.downside}</text>`;
+      svg += `<line x1="${xLo.toFixed(1)}" y1="${padT}" x2="${xLo.toFixed(1)}" y2="${H - padB}" stroke="#b89964" stroke-width="1" stroke-dasharray="3,3"/>`;
+      svg += `<text x="${(xLo + 3).toFixed(1)}" y="${H - padB - 6}" fill="#b89964" font-size="9.5" font-family="monospace">BE ${be.downside}</text>`;
     }
     if (beHiPct >= xMin && beHiPct <= xMax) {
-      svg += `<line x1="${xHi.toFixed(1)}" y1="${padT}" x2="${xHi.toFixed(1)}" y2="${H - padB}" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3,3"/>`;
-      svg += `<text x="${(xHi + 3).toFixed(1)}" y="${H - padB - 6}" fill="#f59e0b" font-size="9.5" font-family="monospace">BE ${be.upside}</text>`;
+      svg += `<line x1="${xHi.toFixed(1)}" y1="${padT}" x2="${xHi.toFixed(1)}" y2="${H - padB}" stroke="#b89964" stroke-width="1" stroke-dasharray="3,3"/>`;
+      svg += `<text x="${(xHi + 3).toFixed(1)}" y="${H - padB - 6}" fill="#b89964" font-size="9.5" font-family="monospace">BE ${be.upside}</text>`;
     }
   }
 
-  svg += `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#525866" stroke-width="1.3"/>`;
-  svg += `<line x1="${padL}" y1="${yOf(c.tp_usd)}" x2="${W - padR}" y2="${yOf(c.tp_usd)}" stroke="#22c55e" stroke-width="1.3" stroke-dasharray="5,4"/>`;
-  svg += `<text x="${W - padR - 4}" y="${yOf(c.tp_usd) - 4}" text-anchor="end" fill="#22c55e" font-size="10" font-family="monospace">TP +$${Math.round(c.tp_usd)} (+10% BP)</text>`;
-  svg += `<line x1="${padL}" y1="${yOf(c.sl_usd)}" x2="${W - padR}" y2="${yOf(c.sl_usd)}" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="5,4"/>`;
-  svg += `<text x="${W - padR - 4}" y="${yOf(c.sl_usd) + 12}" text-anchor="end" fill="#ef4444" font-size="10" font-family="monospace">SL -$${Math.abs(Math.round(c.sl_usd))} (-18% BP)</text>`;
-  svg += `<line x1="${xOf(0)}" y1="${padT}" x2="${xOf(0)}" y2="${H - padB}" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3,3"/>`;
-  svg += `<text x="${xOf(0) - 4}" y="${padT + 12}" text-anchor="end" fill="#9ca3af" font-size="10" font-family="monospace">${isOpen ? `ENTRY ${entrySpot}` : `SPOT ${c.spot}`}</text>`;
+  svg += `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#5c564e" stroke-width="1.3"/>`;
+  svg += `<line x1="${padL}" y1="${yOf(c.tp_usd)}" x2="${W - padR}" y2="${yOf(c.tp_usd)}" stroke="#7c9882" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+  svg += `<text x="${W - padR - 4}" y="${yOf(c.tp_usd) - 4}" text-anchor="end" fill="#7c9882" font-size="10" font-family="monospace">TP +$${Math.round(c.tp_usd)} (+10% BP)</text>`;
+  svg += `<line x1="${padL}" y1="${yOf(c.sl_usd)}" x2="${W - padR}" y2="${yOf(c.sl_usd)}" stroke="#b37e76" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+  svg += `<text x="${W - padR - 4}" y="${yOf(c.sl_usd) + 12}" text-anchor="end" fill="#b37e76" font-size="10" font-family="monospace">SL -$${Math.abs(Math.round(c.sl_usd))} (-18% BP)</text>`;
+  svg += `<line x1="${xOf(0)}" y1="${padT}" x2="${xOf(0)}" y2="${H - padB}" stroke="#918a80" stroke-width="1.2" stroke-dasharray="3,3"/>`;
+  svg += `<text x="${xOf(0) - 4}" y="${padT + 12}" text-anchor="end" fill="#918a80" font-size="10" font-family="monospace">${isOpen ? `ENTRY ${entrySpot}` : `SPOT ${c.spot}`}</text>`;
 
   const polyPts = pts.map(p => `${xOf(p.move_pct).toFixed(1)},${yOf(p.pnl).toFixed(1)}`);
   const areaPts = [`${xOf(pts[0].move_pct).toFixed(1)},${y0.toFixed(1)}`, ...polyPts, `${xOf(pts[pts.length - 1].move_pct).toFixed(1)},${y0.toFixed(1)}`];
-  svg += `<polygon points="${areaPts.join(" ")}" fill="rgba(243,244,246,0.08)"/>`;
-  svg += `<polyline fill="none" stroke="#e5e7eb" stroke-width="2.2" points="${polyPts.join(" ")}"/>`;
+  svg += `<polygon points="${areaPts.join(" ")}" fill="rgba(229,224,215,0.06)"/>`;
+  svg += `<polyline fill="none" stroke="#d5cdc0" stroke-width="2.2" points="${polyPts.join(" ")}"/>`;
 
   pts.forEach((p, i) => {
-    const cx = xOf(p.move_pct), cy = yOf(p.pnl), col = p.pnl >= 0 ? "#22c55e" : "#ef4444";
-    svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${col}" stroke="#101114" stroke-width="1.5" data-idx="${i}" class="tf-dot" tabindex="0" style="cursor:pointer;"/>`;
-    svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#8b909a" font-size="10" font-family="monospace">${p.move_pct > 0 ? "+" : ""}${esc(p.move_pct)}%</text>`;
+    const cx = xOf(p.move_pct), cy = yOf(p.pnl), col = p.pnl >= 0 ? "#7c9882" : "#b37e76";
+    svg += `<circle cx="${cx}" cy="${cy}" r="5" fill="${col}" stroke="#1a1816" stroke-width="1.5" data-idx="${i}" class="tf-dot" tabindex="0" style="cursor:pointer;"/>`;
+    svg += `<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="#918a80" font-size="10" font-family="monospace">${p.move_pct > 0 ? "+" : ""}${esc(p.move_pct)}%</text>`;
   });
 
   if (isOpen) {
@@ -496,13 +496,13 @@ export function renderTimefliesChart(c) {
       yMarkerVal = interp;
     }
     const yNow = yOf(yMarkerVal ?? 0);
-    const markerCol = (yMarkerVal ?? 0) >= 0 ? "#38bdf8" : "#fb7185";
+    const markerCol = (yMarkerVal ?? 0) >= 0 ? "#7a93a6" : "#b37e76";
     const anchorSide = xNow > W - 210 ? "end" : "start";
     const labelDx = anchorSide === "end" ? -10 : 10;
     const pnlLbl = estPnl != null ? ` · Est ${estPnl >= 0 ? "+" : ""}${fmtUsd(estPnl)}` : "";
     svg += `<line x1="${xNow.toFixed(1)}" y1="${padT}" x2="${xNow.toFixed(1)}" y2="${H - padB}" stroke="${markerCol}" stroke-width="2" stroke-dasharray="4,2"/>`;
-    svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="10" fill="${markerCol}" opacity="0.22"/>`;
-    svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="5.5" fill="${markerCol}" stroke="#101114" stroke-width="2"/>`;
+    svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="10" fill="${markerCol}" opacity="0.20"/>`;
+    svg += `<circle cx="${xNow.toFixed(1)}" cy="${yNow.toFixed(1)}" r="5.5" fill="${markerCol}" stroke="#151412" stroke-width="2"/>`;
     svg += `<text x="${(xNow + labelDx).toFixed(1)}" y="${Math.max(padT + 14, yNow - 10).toFixed(1)}" text-anchor="${anchorSide}" fill="${markerCol}" font-size="11" font-weight="700" font-family="monospace">YOU ARE HERE: ${esc(c.spot)} (${curMove >= 0 ? "+" : ""}${esc(curMove)}%)${esc(pnlLbl)}</text>`;
   }
 

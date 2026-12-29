@@ -94,7 +94,7 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
       flags.push(`<span class="q-flag warn" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>`);
     }
     if (s.correlation_risk && s.correlation_risk.would_breach) {
-      flags.push(`<span class="q-flag risk" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge || "Corr")}</span>`);
+      flags.push(`<span class="q-flag risk" title="${esc(s.correlation_risk.warning)}">&#9888; Cap</span>`);
     }
     if (vehFlag) {
       flags.push(`<span class="q-flag veh" title="${esc(s.payload.best_label)}">&#9733; ${esc(vehFlag)}</span>`);
@@ -190,17 +190,17 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
         <div><span>Spot</span><b>${esc(s.last_price)}</b></div>
         <div><span>ATM IV / Cap</span><b>${esc(pl.atm_iv_pct ?? "—")}% / &le;${esc(pl.max_iv_cap_pct ?? "—")}%</b></div>
         <div><span>VRP ${tip("vrp")}</span><b style="color:${(pl.vrp_pts ?? 0) < 0 ? "var(--red)" : "var(--green)"};">${pl.vrp_pts != null ? (Number(pl.vrp_pts) >= 0 ? "+" : "") + esc(pl.vrp_pts) + " pts" : "—"}</b></div>
-        <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b style="color:#4ade80;">${esc(s.stop_price || "—")} – ${esc(s.target_price || "—")}</b></div>
+        <div><span>2-DTE Breakevens ${tip("dte", "left")}</span><b style="color:var(--green);">${esc(s.stop_price || "—")} – ${esc(s.target_price || "—")}</b></div>
       ` : (s.sleeve === "mean_reversion" ? `
         <div><span>Live / Micro</span><b>${esc(s.last_price)} <span class="muted">(${esc(pl.micro || "Micro")})</span></b></div>
         <div><span>RSI(2) ${tip("rsi2")} / IBS ${tip("ibs")}</span><b style="color:${Number(pl.rsi2) < 10 && Number(pl.ibs) < 0.25 ? "var(--green)" : "var(--amber)"};">${esc(pl.rsi2 ?? "—")} / ${esc(pl.ibs ?? "—")}</b></div>
         <div><span>Trend Filter</span><b style="color:${pl.above_trend ? "var(--green)" : "var(--red)"};">${pl.above_trend ? "Bullish (> SMA200)" : "Bearish (< SMA200)"}</b></div>
-        <div><span>Hard Stop / Exit</span><b style="color:#f87171;">${esc(s.stop_price || "—")}</b> <span style="display:inline;color:#4ade80;">/ ${esc(s.target_price || "—")}</span></div>
+        <div><span>Hard Stop / Exit</span><b style="color:var(--red);">${esc(s.stop_price || "—")}</b> <span style="display:inline;color:var(--green);">/ ${esc(s.target_price || "—")}</span></div>
       ` : `
         <div><span>Live Price</span><b>${esc(s.last_price)}</b></div>
         <div><span>Entry Trigger ${s.tier === "TIER2" ? tip("golden_pocket") : ""}</span><b>${esc(s.trigger_price)}</b> <span style="display:inline;color:${distCol};font-size:11px;">(${s.distance_pct > 0 ? "+" : ""}${esc(s.distance_pct)}%)</span></div>
-        <div><span>Hard Stop (-1R) ${tip("r1")}</span><b style="color:#f87171;">${esc(s.stop_price || "—")}</b></div>
-        <div><span>K1 ${tip("k1", "left")} / Target</span><b style="color:#4ade80;">${esc(s.k1_price || "—")} / ${esc(s.target_price || "—")}</b></div>
+        <div><span>Hard Stop (-1R) ${tip("r1")}</span><b style="color:var(--red);">${esc(s.stop_price || "—")}</b></div>
+        <div><span>K1 ${tip("k1", "left")} / Target</span><b style="color:var(--green);">${esc(s.k1_price || "—")} / ${esc(s.target_price || "—")}</b></div>
       `)}
     </div>
 
@@ -271,20 +271,20 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
     const isMr = s.sleeve === "mean_reversion";
     const pl = s.payload || {};
     const trigCell = isTf
-      ? `<b>IV ${esc(pl.atm_iv_pct ?? "—")}% / &le;${esc(pl.max_iv_cap_pct ?? "—")}%</b><div class="muted" style="color:${s.distance_pct < 0 ? "var(--red)" : "var(--green)"}">VRP: ${s.distance_pct >= 0 ? "+" : ""}${esc(s.distance_pct)} pts (${s.distance_pct < 0 ? "NO ENTRY" : "OK"})</div>`
+      ? `<div><b>${esc(s.last_price)}</b></div><div class="muted">IV ${esc(pl.atm_iv_pct ?? "—")}% / &le;${esc(pl.max_iv_cap_pct ?? "—")}%</div><div class="muted" style="color:${s.distance_pct < 0 ? "var(--red)" : "var(--green)"}">VRP ${s.distance_pct >= 0 ? "+" : ""}${esc(s.distance_pct)} pts</div>`
       : (isMr
-        ? `<b>RSI(2) ${esc(pl.rsi2 ?? "—")} · IBS ${esc(pl.ibs ?? "—")}</b><div class="muted" style="color:${pl.above_trend ? "var(--green)" : "var(--red)"}">SMA200: ${pl.above_trend ? "ABOVE" : "BELOW"} (${esc(pl.trend_ma ?? "—")})</div>`
-        : `<b>${esc(s.trigger_price)}</b><div class="muted">${s.distance_pct > 0 ? "+" : ""}${esc(s.distance_pct)}%</div>`);
+        ? `<div><b>${esc(s.last_price)}</b></div><div class="muted">RSI(2) ${esc(pl.rsi2 ?? "—")} · IBS ${esc(pl.ibs ?? "—")}</div><div class="muted" style="color:${pl.above_trend ? "var(--green)" : "var(--red)"}">${pl.above_trend ? "&ge;" : "&lt;"}SMA200 (${esc(pl.trend_ma ?? "—")})</div>`
+        : `<div><span class="muted">${esc(s.last_price)} &rarr;</span> <b>${esc(s.trigger_price)}</b></div><div class="muted">${s.distance_pct > 0 ? "+" : ""}${esc(s.distance_pct)}% to trigger</div>`);
     const levelsCell = isTf
-      ? `2-DTE BE: ${esc(s.stop_price)} – ${esc(s.target_price)}<div class="muted">Exit: ${esc(pl.hard_exit_date || "2 DTE")}</div>`
+      ? `<div><span class="muted">BE</span> ${esc(s.stop_price)}–${esc(s.target_price)}</div><div class="muted">Exit ${esc(pl.hard_exit_date || "2 DTE")}</div>`
       : (isMr
-        ? `SL ${esc(s.stop_price)} / Tgt ${esc(s.target_price)}<div class="muted">${esc(pl.micro || "Micro")} · Exit PrevHi/SMA5/7d</div>`
-        : `${esc(s.stop_price)} / ${esc(s.k1_price || "—")} / ${esc(s.target_price)}`);
+        ? `<div><span class="muted">SL</span> ${esc(s.stop_price)}</div><div><span class="muted">Tgt</span> <b>${esc(s.target_price)}</b></div><div class="muted">${esc(pl.micro || "Micro")}</div>`
+        : `<div><span class="muted">SL</span> ${esc(s.stop_price)}</div><div><span class="muted">K1</span> ${esc(s.k1_price || "—")}</div><div><span class="muted">Tgt</span> <b>${esc(s.target_price)}</b></div>`);
     const radarStateTxt = humanState(s.state, s);
     const mr = s.max_return || {};
-    const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : "";
+    const acctLine = mr.return_on_acct_pct != null ? `<div class="muted">+${esc(mr.return_on_acct_pct)}% Acct</div>` : "";
     const mrCell = (mr.max_return_usd > 0)
-      ? `<b style="color:var(--green);">+${esc(mr.return_on_bp_pct)}% on BP</b><div class="muted">+${fmtUsd(mr.max_return_usd)} · +${esc(mr.max_r)}R${esc(acctTag)}</div>`
+      ? `<b style="color:var(--green);">+${esc(mr.return_on_bp_pct)}% BP</b><div class="muted">+${fmtUsd(mr.max_return_usd)} · +${esc(mr.max_r)}R</div>${acctLine}`
       : `<span class="muted">—</span>`;
     const blockedRow = isBlockedSignal(s);
     const fillAction = s.state !== "FILLED"
@@ -292,33 +292,47 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
         ? `<button type="button" class="warn-override sm" title="Blocked by risk/VRP guard — click only to override intentionally" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Override</button>`
         : `<button type="button" class="success sm" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Fill</button>`)
       : "";
+    const summaryParts = cleanCopy(s.execution_summary).split(/\s*\|\|\s*/).filter(Boolean);
+    const orderLegsHtml = summaryParts.length
+      ? summaryParts.map(part => `<div class="radar-order-leg">${esc(part)}</div>`).join("")
+      : `<div class="radar-order-leg muted">—</div>`;
+    const waitTxt = cleanCopy(s.wait_note);
+    const flagBadges = [
+      (s.event_risk && s.event_risk.has_warning)
+        ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>`
+        : "",
+      (s.correlation_risk && s.correlation_risk.would_breach)
+        ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>`
+        : "",
+    ].filter(Boolean).join(" ");
     return `
     <tr>
-      <td><span class="badge ${badgeClass(s.state)}">${esc(radarStateTxt)}</span></td>
       <td>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;color:#fff;">${esc(s.symbol)}</strong>
-          ${(s.event_risk && s.event_risk.has_warning) ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>` : ""}
-          ${(s.correlation_risk && s.correlation_risk.would_breach) ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>` : ""}
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <strong style="font-size:13.5px;color:var(--text);">${esc(s.symbol)}</strong>
+          <span class="badge ${badgeClass(s.state)}">${esc(radarStateTxt)}</span>
         </div>
-        <div class="muted">${esc(humanCategory(s.category))}</div>
+        <div class="muted" style="margin-top:2px;">${esc(humanCategory(s.category))}</div>
+        ${flagBadges ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${flagBadges}</div>` : ""}
       </td>
       <td>
-        <div><b>${esc(humanSetup(s.setup_type))}</b> <span class="muted">(${esc(humanTf(s.timeframe))})</span></div>
-        <div class="muted">${esc(humanTier(s.tier))} · ${esc((s.direction || "").toUpperCase())}</div>
+        <div style="font-weight:600;line-height:1.3;">${esc(humanSetup(s.setup_type))}</div>
+        <div class="muted" style="margin-top:2px;">${esc(humanTf(s.timeframe))} · ${esc(humanTier(s.tier))}</div>
+        <div class="muted">${esc((s.direction || "").toUpperCase())}</div>
       </td>
-      <td class="mono right nowrap"><b>${esc(s.last_price)}</b></td>
-      <td class="mono right nowrap">${trigCell}</td>
-      <td class="mono right nowrap">${levelsCell}</td>
-      <td class="mono right nowrap">${mrCell}</td>
-      <td class="mono" style="max-width:340px;font-size:11.5px;">
-        <div>${esc(cleanCopy(s.execution_summary))}</div>
-        <div class="muted" style="font-family:inherit;margin-top:2px;">${esc(cleanCopy(s.wait_note))}</div>
+      <td class="mono right">${trigCell}</td>
+      <td class="mono right">${levelsCell}</td>
+      <td class="mono right">${mrCell}</td>
+      <td class="mono">
+        ${orderLegsHtml}
+        ${waitTxt ? `<div class="radar-wait-note">${esc(waitTxt)}</div>` : ""}
       </td>
-      <td class="right" style="white-space:nowrap;">
-        <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}">Chart</button>
-        ${fillAction}
+      <td class="right">
+        <div class="radar-actions">
+          <button type="button" class="primary sm" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}">Chart</button>
+          ${fillAction}
+        </div>
       </td>
     </tr>`;
-  }).join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:28px;">No signals match this filter${q ? ` and search "${esc(radarQuery)}"` : ""}.</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">No signals match this filter${q ? ` and search "${esc(radarQuery)}"` : ""}.</td></tr>`;
 }

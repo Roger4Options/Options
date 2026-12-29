@@ -455,7 +455,7 @@ def _eval_vix_curl_card(
             badge, tone, status = "ARMED · HIGH VIX", "amber", "ARMED_WAIT_CURL"
             headline = f"VIX {vix_now:.1f} (5d Peak {snap['vix_5d_peak']:.1f}) — waiting for -5% curl down"
         else:
-            badge, tone, status = "DORMANT", "muted", "STAND_DOWN_CALM"
+            badge, tone, status = "CALM", "muted", "STAND_DOWN_CALM"
             headline = f"Calm regime: VIX {vix_now:.1f} (5d Peak {snap['vix_5d_peak']:.1f} < 25)"
         if snap.get("is_prolonged_bear"):
             subline = f"Prolonged Bear ({snap.get('days_since_126d_high', 0)}d off 126d high) — B1 cut to 0.5x BPR, B2 MES skipped"
@@ -740,7 +740,8 @@ def build_todays_playbook(
     eligible_count = sum(1 for c in cards if c["status"] not in ("INACTIVE", "UNDERFUNDED"))
     scope_txt = "All 6 strategies assessed" if eligible_count == len(cards) else f"{eligible_count} of {len(cards)} strategies active for this account tier"
     if active_names:
-        headline = f"{len(active_names)} strateg{'y' if len(active_names) == 1 else 'ies'} need attention today: {', '.join(active_names)}"
+        singular = len(active_names) == 1
+        headline = f"{len(active_names)} strateg{'y needs' if singular else 'ies need'} attention today: {', '.join(active_names)}"
     else:
         headline = f"{today.strftime('%A, %b %d')} — {scope_txt} · Calm day, no immediate orders required"
     return headline, steps
@@ -843,6 +844,8 @@ def hydrate_board_with_live_signals(
     mr_card = _build_mr_card(signals, enable_mr=enable_mr)
     jl_card = stored_cards.get("jade_lizard") or _placeholder("jade_lizard", "Jade Lizard", "21→7 DTE · Credit", "jade_lizard")
     vc_card = stored_cards.get("vix_curl") or _placeholder("vix_curl", "VIX Panic Curl", "Event · Crisis Handover", "vix_curl")
+    if vc_card.get("status") == "STAND_DOWN_CALM" and vc_card.get("badge") == "DORMANT":
+        vc_card["badge"] = "CALM"
 
     vix_close: float | None = None
     vc_det = vc_card.get("details")

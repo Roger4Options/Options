@@ -98,19 +98,34 @@ export function renderTimefliesStatusCard({ cap, macro, sigs, queue, upMac, stra
 export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrlCol, unrlValStr, selectedTaxYear = "" }) {
   const exp = state.directional_exposure || {};
   const capCol = exp.cap_breached ? "var(--red)" : (exp.near_cap ? "var(--amber)" : "var(--green)");
+  const statusCls = exp.cap_breached ? "is-over" : (exp.near_cap ? "is-warn" : "is-ok");
+  const statusLbl = exp.cap_breached ? "Over cap" : (exp.near_cap ? "Near cap" : "Within cap");
+  const longUsd = Number(exp.long_risk_usd || 0);
+  const shortUsd = Number(exp.short_risk_usd || 0);
   const pctFill = Math.min(100, Math.round(((exp.equity_dominant_pct || 0) / Math.max(exp.cap_pct || 6, 1)) * 100));
   const exposureInnerHtml = `
-    <div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:8px;align-items:center;">
-      <div><b>Net Beta Risk ${tip("beta", "right")}:</b> <span class="num" style="color:var(--green)">Long ${fmtUsd(exp.long_risk_usd)}</span> vs <span class="num" style="color:var(--red)">Short ${fmtUsd(exp.short_risk_usd)}</span> <span class="muted">(Net: <b style="color:var(--text)">${esc(exp.net_direction || "FLAT")} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b>)</span></div>
-      <div class="num"><b>Correlated Equity ${tip("corr", "left")} (${esc(exp.equity_dominant_side || "FLAT")}):</b> <b style="color:${capCol}">${esc(exp.equity_dominant_pct ?? 0)}%</b> / ${esc(exp.cap_pct ?? 6)}% cap (${fmtUsd(exp.cap_usd)})</div>
+    <div class="exposure-row">
+      <div class="exposure-group">
+        <span class="exposure-label">Net Beta Risk ${tip("beta", "right")}</span>
+        <span class="exposure-chip num">Long <b style="color:${longUsd > 0 ? "var(--green)" : "var(--muted)"};">${fmtUsd(longUsd)}</b></span>
+        <span class="exposure-chip num">Short <b style="color:${shortUsd > 0 ? "var(--red)" : "var(--muted)"};">${fmtUsd(shortUsd)}</b></span>
+        <span class="exposure-chip num">Net <b style="color:var(--text);">${esc(exp.net_direction || "FLAT")} ${fmtUsd(Math.abs(exp.net_risk_usd || 0))}</b></span>
+      </div>
+      <div class="exposure-group">
+        <span class="exposure-label">Correlated Equity ${tip("corr", "left")}</span>
+        <span class="num" style="color:var(--text-secondary);">${esc(exp.equity_dominant_side || "FLAT")} <b style="color:${capCol};">${esc(exp.equity_dominant_pct ?? 0)}%</b> <span class="muted">/ ${esc(exp.cap_pct ?? 6)}% cap (${fmtUsd(exp.cap_usd)})</span></span>
+        <span class="exposure-meter-wrap" title="Correlated equity cap utilization: ${esc(exp.equity_dominant_pct ?? 0)}% of ${esc(exp.cap_pct ?? 6)}% cap">
+          <span class="exposure-meter"><span class="exposure-meter-fill" style="display:block;width:${pctFill}%;background:${capCol};"></span></span>
+          <span class="exposure-status ${statusCls}">${statusLbl}</span>
+        </span>
+      </div>
     </div>
-    <div class="exposure-bar"><div class="exposure-bar-fill" style="width:${pctFill}%;background:${capCol};"></div></div>
-    ${exp.warning_message ? `<div style="color:${capCol};font-weight:600;font-size:12px;">&#9888; ${esc(exp.warning_message)}</div>` : ""}
+    ${exp.warning_message ? `<div class="exposure-note"><i class="exposure-note-dot" style="background:${capCol};"></i><span>${esc(exp.warning_message)}</span></div>` : ""}
   `;
 
   // Action Desk quick Open Positions & Exposure snapshot
   const marks = jrn.open_marks || {};
-  document.getElementById("quickBetaStrip").innerHTML = `<div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">${exposureInnerHtml}</div>`;
+  document.getElementById("quickBetaStrip").innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;font-size:12px;">${exposureInnerHtml}</div>`;
   document.getElementById("quickPosSummary").innerHTML = openPos.length
     ? `<span class="tabular"><b>${openPos.length}</b> open · Unrealized: <b style="color:${unrlCol}">${esc(unrlValStr)}</b></span>`
     : "No open positions logged yet";
@@ -136,12 +151,9 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       }).join("")
     : "";
 
-  // Portfolio tab: Beta Exposure & Open Positions table
+  // Portfolio tab: Beta Exposure & Open Positions table (calm neutral card, compact inline meter)
   const expBox = document.getElementById("betaExposureBox");
   if (expBox) {
-    expBox.style.borderLeftColor = capCol;
-    expBox.style.borderColor = exp.cap_breached ? "rgba(244,63,94,0.55)" : (exp.near_cap ? "rgba(245,158,11,0.45)" : "var(--border)");
-    expBox.style.borderLeftWidth = "4px";
     expBox.innerHTML = exposureInnerHtml;
   }
 
@@ -197,9 +209,9 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
       ? ` <span class="badge b-armed" title="Synced read-only from IBKR Flex">IBKR</span>`
       : (p.source === "ike_external" ? ` <span class="badge b-neutral" title="External IKE account">IKE</span>` : "");
     return `
-    <tr style="${qtp.triggered ? "background:rgba(34,197,94,0.06);" : ""}">
+    <tr style="${qtp.triggered ? "background:rgba(124,152,130,0.06);" : ""}">
       <td class="mono"><b>${esc(p.id)}</b><div class="muted">${esc(sleeveShortLabel(p.sleeve))} · ${esc(p.entry_date)}${srcTag}</div></td>
-      <td><strong style="color:#fff;">${esc(p.symbol)}</strong><div class="muted">${esc(humanCategory(p.category))}</div></td>
+      <td><strong style="color:var(--text);">${esc(p.symbol)}</strong><div class="muted">${esc(humanCategory(p.category))}</div></td>
       <td class="nowrap">${esc(humanInstrument(p.instrument))} <span class="badge b-neutral">${esc(String(p.direction || "").toUpperCase())} x${esc(p.qty)}</span>${mk.dte_label ? ` <span class="badge ${mk.dte <= 2 ? "b-invalid" : (mk.dte <= 14 ? "b-approach" : "b-neutral")}">${esc(mk.dte_label)}</span>` : ""}</td>
       <td class="mono right nowrap">${fmtUsd(p.buying_power_usd)} <span class="muted">/ ${fmtUsd(p.risk_usd)}</span></td>
       <td class="mono right nowrap">${markHtml}</td>

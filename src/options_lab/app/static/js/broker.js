@@ -110,52 +110,256 @@ export function renderBrokerTopbarPill(status, popoverOpen = false, busy = false
     ${popHtml}`;
 }
 
-function buildCashDeploymentBar(st, openPositions = []) {
+function buildCashDeploymentSection(st, openPositions = []) {
+  const nlvBase = Number(st.net_liquidation_base || 0);
   const nlvUsd = Number(st.net_liquidation_usd || 0);
+  const baseCcy = String(st.base_currency || "USD").toUpperCase();
+  const fx = Number(st.usd_to_base_fx || 1);
+  const fxSafe = fx > 1.01 ? fx : 4.0;
   const cashList = st.cash_balances || [];
-  if (nlvUsd <= 0 || !cashList.length) return "";
-  const fx = Number(st.usd_to_base_fx || 4.0) > 1.01 ? Number(st.usd_to_base_fx) : 4.0;
+  if (nlvUsd <= 0 && !cashList.length) return "";
+
   const toUsd = (ccy, val) => {
     const c = String(ccy || "USD").toUpperCase();
     const n = Number(val) || 0;
     if (c === "USD") return n;
-    if (c === "PLN") return n / fx;
+    if (c === "PLN") return n / fxSafe;
     if (c === "EUR") return n * 1.08;
     return n;
   };
-  const segs = [];
-  let cashUsdTot = 0;
-  const colors = { USD: "#38bdf8", PLN: "#a78bfa", EUR: "#fbbf24" };
-  for (const c of cashList) {
-    const u = Math.max(0, toUsd(c.currency, c.ending_cash));
-    if (u <= 0) continue;
-    cashUsdTot += u;
-    segs.push({ label: `${c.currency} Cash`, usd: u, color: colors[c.currency] || "#94a3b8" });
-  }
+
+  const palette = {
+    OPEN: { dot: "#7c9882", fill: "rgba(124, 152, 130, 0.22)", border: "rgba(124, 152, 130, 0.45)" },
+    USD: { dot: "#7a93a6", fill: "rgba(122, 147, 166, 0.22)", border: "rgba(122, 147, 166, 0.45)" },
+    PLN: { dot: "#9a8ca6", fill: "rgba(154, 140, 166, 0.22)", border: "rgba(154, 140, 166, 0.45)" },
+    EUR: { dot: "#b89964", fill: "rgba(184, 153, 100, 0.22)", border: "rgba(184, 153, 100, 0.45)" },
+    OTHER: { dot: "#918a80", fill: "rgba(145, 138, 128, 0.20)", border: "rgba(145, 138, 128, 0.40)" },
+  };
   const deployedUsd = (openPositions || [])
     .filter(p => p && p.source !== "ike_external")
     .reduce((acc, p) => acc + Math.max(0, Number(p.buying_power_usd || 0)), 0);
-  if (deployedUsd > 0) segs.push({ label: "Deployed BP", usd: deployedUsd, color: "#22c55e" });
-  const denom = Math.max(nlvUsd, cashUsdTot + deployedUsd, 1);
-  const cashPct = Math.min(100, Math.round((cashUsdTot / nlvUsd) * 100));
-  const depPct = Math.min(100, Math.round((deployedUsd / nlvUsd) * 100));
-  const idleHint = cashPct >= 65
-    ? ` &middot; <span style="color:var(--amber);">${cashPct}% sitting in cash (HAA target ~70% UCITS collateral)</span>`
-    : "";
-  const barHtml = segs.map(s => {
-    const w = Math.max(1, (s.usd / denom) * 100);
-    return `<div style="width:${w.toFixed(1)}%;background:${s.color};height:100%;" title="${esc(s.label)}: ${esc(fmtUsd(Math.round(s.usd)))} (${Math.round((s.usd / nlvUsd) * 100)}%)"></div>`;
-  }).join("");
-  const legHtml = segs.map(s =>
-    `<span style="display:inline-flex;align-items:center;gap:4px;"><i style="display:inline-block;width:7px;height:7px;border-radius:2px;background:${s.color};"></i>${esc(s.label)} ${Math.round((s.usd / nlvUsd) * 100)}%</span>`
-  ).join(" &middot; ");
+
+  let cashUsdTot = 0;
+  const cashRows = [];
+  for (const c of cashList) {
+    const u = Math.max(0, toUsd(c.currency, c.ending_cash));
+    cashUsdTot += u;
+    cashRows.push({ c, u, style: palette[String(c.currency || "").toUpperCase()] || palette.OTHER });
+  }
+
+  const pctDenom = Math.max(nlvUsd, 1);
+  const openValUsd = nlvUsd > 0 ? Math.max(0, nlvUsd - cashUsdTot) : 0;
+  const cashPct = nlvUsd > 0 ? Math.min(100, Math.round((cashUsdTot / pctDenom) * 100)) : 0;
+  const openPct = nlvUsd > 0 ? Math.max(0, 100 - cashPct) : 0;
+  const depPct = nlvUsd > 0 ? Math.min(100, Math.round((deployedUsd / pctDenom) * 100)) : 0;
+
+  const tiles = [];
+  if (nlvBase > 0) {
+    const usdSub = baseCcy !== "USD" && nlvUsd > 0 ? `(~${fmtUsd(nlvUsd)})` : "";
+    const fxSub = baseCcy !== "USD" && fx > 1.01 ? ` · FX ${fx.toFixed(4)}` : "";
+    tiles.push(`
+      <div class="broker-tile">
+        <span class="broker-tile-k">Net Liquidation</span>
+        <span class="broker-tile-v mono">${esc(fmtCcy(baseCcy, nlvBase))} ${esc(usdSub)}</span>
+        <span class="broker-tile-sub mono">${esc(baseCcy)} Base${esc(fxSub)}</span>
+      </div>`);
+  }
+
+  if (nlvUsd > 0) {
+    const bpSub = openValUsd > 0 && Math.abs(openValUsd - deployedUsd) >= 25
+      ? `Cost BP · MTM ${fmtUsd(Math.round(openValUsd))} (${openPct}%)`
+      : `${depPct}% of NLV`;
+    tiles.push(`
+      <div class="broker-tile" title="Initial buying power committed across open IBKR positions">
+        <span class="broker-tile-k"><i class="broker-tile-dot" style="background:${palette.OPEN.dot};"></i>Deployed BP</span>
+        <span class="broker-tile-v mono">${esc(fmtUsd(Math.round(deployedUsd)))}</span>
+        <span class="broker-tile-sub mono">${esc(bpSub)}</span>
+      </div>`);
+  }
+
+  const segs = [];
+  if (openValUsd > 0) {
+    segs.push({
+      short: "Open",
+      label: "Open Positions",
+      usd: openValUsd,
+      pct: openPct,
+      approx: false,
+      style: palette.OPEN,
+    });
+  }
+
+  for (const row of cashRows) {
+    const { c, u, style } = row;
+    const pct = nlvUsd > 0 ? Math.round((u / pctDenom) * 100) : 0;
+    const settledTip = `Settled: ${fmtCcy(c.currency, c.ending_settled_cash)}`;
+    tiles.push(`
+      <div class="broker-tile" title="${esc(settledTip)}">
+        <span class="broker-tile-k"><i class="broker-tile-dot" style="background:${style.dot};"></i>${esc(c.currency)} Cash</span>
+        <span class="broker-tile-v mono">${esc(fmtCcy(c.currency, c.ending_cash))}</span>
+        <span class="broker-tile-sub mono">${pct}% · ~${esc(fmtUsd(Math.round(u)))}</span>
+      </div>`);
+    if (u > 0) {
+      segs.push({
+        short: String(c.currency || "").toUpperCase(),
+        label: `${c.currency} Cash`,
+        usd: u,
+        pct,
+        approx: String(c.currency || "").toUpperCase() !== "USD",
+        style,
+      });
+    }
+  }
+
+  let barSection = "";
+  if (nlvUsd > 0 && segs.length) {
+    segs.sort((a, b) => b.usd - a.usd);
+    const segTotal = Math.max(segs.reduce((acc, s) => acc + s.usd, 0), 1);
+    const idlePill = cashPct >= 65
+      ? `<span class="badge b-approach" title="HAA holds ~70% of IBKR capital in interest-bearing UCITS collateral while reserving ~30% cash buffer for options.">${cashPct}% cash · HAA target ~70% UCITS</span>`
+      : "";
+    const bpMeta = deployedUsd > 0 && Math.abs(deployedUsd - openValUsd) >= 25
+      ? ` <span class="muted">(Cost BP ${esc(fmtUsd(Math.round(deployedUsd)))})</span>`
+      : "";
+    const barHtml = segs.map(s => {
+      const w = Math.max(1.8, (s.usd / segTotal) * 100);
+      const inlineLbl = w >= 8 ? `${esc(s.short)} ${s.pct}%` : "";
+      const tipTxt = `${s.label}: ${s.approx ? "~" : ""}${fmtUsd(Math.round(s.usd))} (${s.pct}% of NLV)`;
+      return `<div class="broker-alloc-seg mono" style="width:${w.toFixed(1)}%;background:${s.style.fill};border-color:${s.style.border};" title="${esc(tipTxt)}">${inlineLbl}</div>`;
+    }).join("");
+    const legendHtml = segs.map(s => `
+      <span class="broker-legend-item">
+        <i class="broker-tile-dot" style="background:${s.style.dot};"></i>
+        <span>${esc(s.label)}</span>
+        <b class="mono" style="color:var(--text);">${s.pct}%</b>
+        <span class="muted mono">(${s.approx ? "~" : ""}${esc(fmtUsd(Math.round(s.usd)))})</span>
+      </span>`).join("");
+    barSection = `
+      <div class="broker-alloc-wrap">
+        <div class="broker-alloc-head">
+          <span><b style="color:var(--text);">Capital Allocation:</b> <span class="mono" style="color:var(--text);">${cashPct}%</span> Cash (${esc(fmtUsd(Math.round(cashUsdTot)))}) &middot; <span class="mono" style="color:var(--text);">${openPct}%</span> Open Value (${esc(fmtUsd(Math.round(openValUsd)))})${bpMeta}</span>
+          ${idlePill}
+        </div>
+        <div class="broker-alloc-bar">${barHtml}</div>
+        <div class="broker-alloc-legend">${legendHtml}</div>
+      </div>`;
+  }
+
   return `
-    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11.5px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px;">
-        <span class="muted"><b>Cash vs. Deployed:</b> ${cashPct}% Cash (${esc(fmtUsd(Math.round(cashUsdTot)))}) &middot; ${depPct}% Deployed (${esc(fmtUsd(Math.round(deployedUsd)))})${idleHint}</span>
-        <span class="muted mono" style="font-size:11px;">${legHtml}</span>
+    ${tiles.length ? `<div class="broker-tile-grid">${tiles.join("")}</div>` : ""}
+    ${barSection}`;
+}
+
+function buildSyncPreviewHtml(pendingDiff, { alignHaaChecked, syncFxChecked, busy }) {
+  if (!pendingDiff) return "";
+  const nOpen = (pendingDiff.new_open_positions || []).length;
+  const uOpen = (pendingDiff.updated_open_positions || []).length;
+  const cOpen = (pendingDiff.closed_open_positions || []).length;
+  const nClosed = (pendingDiff.new_closed_trades || []).length;
+  const totalChanges = nOpen + uOpen + cOpen + nClosed;
+
+  const changeChips = [];
+  if (nOpen > 0) changeChips.push(`<span class="badge b-entry mono">+${nOpen} open</span>`);
+  if (uOpen > 0) changeChips.push(`<span class="badge b-approach mono">~${uOpen} upd</span>`);
+  if (cOpen > 0) changeChips.push(`<span class="badge b-invalid mono">-${cOpen} closed</span>`);
+  if (nClosed > 0) changeChips.push(`<span class="badge b-armed mono">+${nClosed} realized</span>`);
+  if (!changeChips.length) {
+    changeChips.push(`<span class="badge b-entry">✓ Positions Up to Date</span>`);
+  }
+  const untouched = Number(pendingDiff.preserved_manual_or_ike_count || 0);
+  const untouchedChip = `<span class="muted mono" style="font-size:11px;">${esc(untouched)} manual/IKE untouched</span>`;
+
+  const pBase = String(pendingDiff.base_currency || "USD").toUpperCase();
+  const pNlv = Number(pendingDiff.net_liquidation_base || 0);
+  const pNlvUsd = Number(pendingDiff.ibkr_usd_total_est || 0);
+  const pFx = Number(pendingDiff.usd_to_base_fx || 0);
+  const incomingParts = [];
+  if (pNlv > 0) {
+    const usdEq = pBase !== "USD" && pNlvUsd > 0 ? ` (~${fmtUsd(pNlvUsd)})` : "";
+    incomingParts.push(`<span>NLV <b class="mono">${esc(fmtCcy(pBase, pNlv))}${esc(usdEq)}</b></span>`);
+  }
+  if (pBase !== "USD" && pFx > 1.01) {
+    incomingParts.push(`<span>FX <b class="mono">${esc(pFx.toFixed(4))} ${esc(pBase)}/USD</b></span>`);
+  }
+  const previewCash = (pendingDiff.cash_balances || []).map(c =>
+    `<span class="mono">${esc(c.currency)} <b>${esc(fmtCcy(c.currency, c.ending_cash))}</b></span>`
+  );
+  const metaStripHtml = (incomingParts.length || previewCash.length)
+    ? `<div class="broker-preview-meta">${[...incomingParts, ...previewCash].join('<span class="muted">·</span>')}</div>`
+    : "";
+
+  const items = [
+    ...(pendingDiff.new_open_positions || []),
+    ...(pendingDiff.updated_open_positions || []),
+    ...(pendingDiff.closed_open_positions || []),
+    ...(pendingDiff.new_closed_trades || []),
+  ].slice(0, 8);
+  const badgeForAction = (act) => {
+    if (act === "add_open") return "b-entry";
+    if (act === "close_open") return "b-invalid";
+    if (act === "add_closed") return "b-armed";
+    return "b-approach";
+  };
+  const diffListHtml = items.length
+    ? `<div class="broker-diff-list">${items.map(it =>
+        `<div class="broker-diff-row">
+           <span class="badge ${badgeForAction(it.action)} mono" style="font-size:10px;">${esc(it.action.replace("_", " ").toUpperCase())}</span>
+           <b class="mono">${esc(it.symbol)}</b>
+           <span class="badge b-neutral" style="font-size:10px;">${esc(it.sleeve)}</span>
+           <span>${esc(it.detail)}</span>
+         </div>`
+      ).join("")}</div>`
+    : "";
+
+  const warns = (pendingDiff.warnings || []).filter(Boolean);
+  const warnsHtml = warns.length
+    ? `<details class="broker-notes-disclosure">
+         <summary>&#8505; ${warns.length} Flex statement ${warns.length === 1 ? "note" : "notes"} &#9662;</summary>
+         <div class="broker-notes-body">${warns.map(w => `<div>${esc(w)}</div>`).join("")}</div>
+       </details>`
+    : "";
+
+  const fxToggleHtml = pBase === "PLN" && pFx > 1.01
+    ? `<label class="broker-toggle-pill">
+         <input type="checkbox" id="chkBrokerSyncFx" ${syncFxChecked ? "checked" : ""} />
+         <span>Sync live FX <b class="mono">${esc(pFx.toFixed(4))} PLN/USD</b></span>
+       </label>`
+    : "";
+  const haaToggleHtml = `
+    <label class="broker-toggle-pill" title="Updates IBKR HAA Base in Strategy Board while keeping your External IKE PLN untouched">
+      <input type="checkbox" id="chkBrokerSyncHaa" ${alignHaaChecked ? "checked" : ""} />
+      <span>Align HAA Base to <b class="mono">${esc(fmtUsd(pNlvUsd))}</b> <span class="muted">(IKE untouched)</span></span>
+    </label>`;
+  const applyLbl = busy
+    ? "Applying..."
+    : (totalChanges > 0 ? "Accept &amp; Apply Sync" : "Update Cash &amp; FX");
+
+  return `
+    <div class="broker-preview-card">
+      <div class="broker-preview-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">Sync Preview</strong>
+          <span class="badge b-armed mono">${esc(pendingDiff.masked_account_id || "IBKR")}</span>
+          <span class="badge b-neutral mono" title="IBKR Activity Flex statements finalize after US market close (EOD)">Statement ${esc(pendingDiff.as_of)} · IBKR EOD</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          ${changeChips.join(" ")}
+          ${untouchedChip}
+        </div>
       </div>
-      <div style="display:flex;height:6px;border-radius:999px;overflow:hidden;background:var(--panel-2);gap:1px;">${barHtml}</div>
+      ${metaStripHtml}
+      ${diffListHtml}
+      ${warnsHtml}
+      <div class="broker-preview-foot">
+        <div class="broker-toggle-row">
+          ${fxToggleHtml}
+          ${haaToggleHtml}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="ghost sm" data-action="broker-cancel" ${busy ? "disabled" : ""}>Cancel</button>
+          <button type="button" class="success sm" data-action="broker-apply" ${busy ? "disabled" : ""}>${applyLbl}</button>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -171,114 +375,40 @@ export function renderBrokerSyncPanel(
   const alignHaaChecked = Boolean(opts.alignHaaChecked);
   const syncFxChecked = opts.syncFxChecked !== undefined ? Boolean(opts.syncFxChecked) : true;
   const st = status || { configured: false, read_only: true, cash_balances: [], missing_env_vars: ["IBKR_FLEX_TOKEN", "IBKR_FLEX_QUERY_ID"] };
-  const cashChips = (st.cash_balances || []).map(c =>
-    `<span class="badge b-neutral mono" title="Settled: ${esc(fmtCcy(c.currency, c.ending_settled_cash))}">${esc(c.currency)} ${esc(fmtCcy(c.currency, c.ending_cash))}</span>`
-  ).join(" ");
-
   const acctTag = st.masked_account_id ? `<span class="badge b-armed mono">${esc(st.masked_account_id)}</span>` : "";
-  const nlvBase = Number(st.net_liquidation_base || 0);
-  const nlvUsd = Number(st.net_liquidation_usd || 0);
-  const baseCcy = String(st.base_currency || "USD").toUpperCase();
-  const fx = Number(st.usd_to_base_fx || 1);
-  const usdHint = baseCcy !== "USD" && nlvUsd > 0 ? ` (~${fmtUsd(nlvUsd)})` : "";
-  const fxChip = baseCcy !== "USD" && fx > 1.01
-    ? `<span class="badge b-neutral mono" title="USD to ${esc(baseCcy)} Flex FX rate">FX ${esc(fx.toFixed(4))}</span>`
-    : "";
-  const nlvTxt = nlvBase > 0
-    ? ` &middot; NLV <b>${esc(fmtCcy(baseCcy, nlvBase))}${esc(usdHint)}</b>`
-    : "";
 
-  let bodyHtml = "";
+  let actionHtml = "";
+  let setupHintHtml = "";
   if (!st.configured) {
     const missing = (st.missing_env_vars || []).join(", ") || "IBKR_FLEX_TOKEN, IBKR_FLEX_QUERY_ID";
-    bodyHtml = `
-      <div class="muted" style="font-size:12px;line-height:1.5;">
+    setupHintHtml = `
+      <div class="muted" style="font-size:12px;line-height:1.5;margin-top:6px;">
         Read-only IBKR Flex sync is ready (zero extra dependencies, secrets never stored on disk).
         To enable, set environment variables <code class="mono">${esc(missing)}</code> before launching <code>python run.py app</code>.
       </div>`;
   } else {
-    bodyHtml = `
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
-          <span class="muted">Last sync: <b class="mono">${esc(st.last_sync_at || "never")}</b>${nlvTxt}</span>
-          ${cashChips}
-          ${fxChip}
-        </div>
+    actionHtml = `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="muted" style="font-size:11.5px;">Last sync: <b class="mono">${esc(st.last_sync_at || "never")}</b></span>
         <button type="button" class="primary sm" data-action="broker-preview" ${busy ? "disabled" : ""}>${busy ? "Fetching Flex..." : "Preview IBKR Sync"}</button>
       </div>`;
   }
 
-  let previewHtml = "";
-  if (pendingDiff) {
-    const nOpen = (pendingDiff.new_open_positions || []).length;
-    const uOpen = (pendingDiff.updated_open_positions || []).length;
-    const cOpen = (pendingDiff.closed_open_positions || []).length;
-    const nClosed = (pendingDiff.new_closed_trades || []).length;
-    const items = [
-      ...(pendingDiff.new_open_positions || []),
-      ...(pendingDiff.updated_open_positions || []),
-      ...(pendingDiff.closed_open_positions || []),
-      ...(pendingDiff.new_closed_trades || []),
-    ].slice(0, 8);
-    const listHtml = items.length
-      ? `<ul style="margin:8px 0 10px 18px;padding:0;font-size:12px;color:var(--text-secondary);">${items.map(it =>
-          `<li><b>${esc(it.action.toUpperCase())}</b> <span class="mono">${esc(it.symbol)}</span> (${esc(it.sleeve)}): ${esc(it.detail)}</li>`
-        ).join("")}</ul>`
-      : `<div class="muted" style="margin:8px 0;font-size:12px;">Already up to date — no position changes needed.</div>`;
-    const warnsHtml = (pendingDiff.warnings || []).length
-      ? `<div style="font-size:11.5px;color:var(--amber);margin-bottom:8px;">${pendingDiff.warnings.map(w => esc(w)).join(" · ")}</div>`
-      : "";
-    const pBase = String(pendingDiff.base_currency || "USD").toUpperCase();
-    const pNlv = Number(pendingDiff.net_liquidation_base || 0);
-    const pNlvUsd = Number(pendingDiff.ibkr_usd_total_est || 0);
-    const pNlvTag = pNlv > 0
-      ? ` &middot; NLV ${fmtCcy(pBase, pNlv)}${pBase !== "USD" && pNlvUsd > 0 ? ` (~${fmtUsd(pNlvUsd)})` : ""}`
-      : "";
-    const pFx = Number(pendingDiff.usd_to_base_fx || 0);
-    const fxChkHtml = pBase === "PLN" && pFx > 1.01
-      ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
-            <input type="checkbox" id="chkBrokerSyncFx" style="width:auto;" ${syncFxChecked ? "checked" : ""} />
-            Sync live FX (<span class="mono">${esc(pFx.toFixed(4))} PLN/USD</span>) to HAA Settings
-          </label>`
-      : "";
-    previewHtml = `
-      <div style="margin-top:10px;padding:12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-elevated);">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <strong style="font-size:12.5px;">Sync Preview (${esc(pendingDiff.masked_account_id || "IBKR")} &middot; As of ${esc(pendingDiff.as_of)}${esc(pNlvTag)})</strong>
-          <span class="muted mono">+${nOpen} open · ~${uOpen} upd · -${cOpen} closed · +${nClosed} realized · ${esc(pendingDiff.preserved_manual_or_ike_count)} manual/IKE untouched</span>
-        </div>
-        ${listHtml}
-        ${warnsHtml}
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-          <div style="display:flex;flex-direction:column;gap:4px;">
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
-              <input type="checkbox" id="chkBrokerSyncHaa" style="width:auto;" ${alignHaaChecked ? "checked" : ""} />
-              Also align IBKR HAA Base to ${esc(fmtUsd(pendingDiff.ibkr_usd_total_est))} (External IKE PLN untouched)
-            </label>
-            ${fxChkHtml}
-          </div>
-          <div style="display:flex;gap:8px;">
-            <button type="button" class="ghost sm" data-action="broker-cancel" ${busy ? "disabled" : ""}>Cancel</button>
-            <button type="button" class="success sm" data-action="broker-apply" ${busy ? "disabled" : ""}>${busy ? "Applying..." : "Accept &amp; Apply Sync"}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-
-  const deployBarHtml = buildCashDeploymentBar(st, openPositions);
+  const capitalHtml = buildCashDeploymentSection(st, openPositions);
+  const previewHtml = buildSyncPreviewHtml(pendingDiff, { alignHaaChecked, syncFxChecked, busy });
   const twsCardHtml = renderTwsStatusCard(opts.twsStatus, Boolean(opts.twsBusy));
   host.innerHTML = `
     <div class="quick-risk-card" style="margin-bottom:0;">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <strong style="font-size:13.5px;">IBKR Flex Portfolio &amp; Cash Sync</strong>
           <span class="badge ${st.configured ? "b-entry" : "b-neutral"}">${st.configured ? "FLEX READY · READ-ONLY" : "LOCAL ONLY"}</span>
           ${acctTag}
         </div>
-        <span class="muted" style="font-size:11.5px;">Env-var auth only &middot; Zero order transmit</span>
+        ${actionHtml || `<span class="muted" style="font-size:11.5px;">Env-var auth only &middot; Zero order transmit</span>`}
       </div>
-      ${bodyHtml}
-      ${deployBarHtml}
+      ${setupHintHtml}
+      ${capitalHtml}
       ${previewHtml}
     </div>
     ${twsCardHtml}`;
@@ -322,7 +452,9 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     const st = getState();
     const bs = st && st.broker_status;
     const twsSt = st && st.tws_status;
-    const openPos = (st && st.positions && st.positions.open_positions) || [];
+    const openPos = (st && st.positions_summary && st.positions_summary.open_positions)
+      || (st && st.positions && st.positions.open_positions)
+      || [];
     renderBrokerTopbarPill(bs, popoverOpen, busy, twsSt);
     renderBrokerSyncPanel(bs, pendingDiff, busy, openPos, {
       alignHaaChecked,

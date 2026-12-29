@@ -111,7 +111,7 @@ export function createJdbFeedModule({ api, showToast, renderAll, onMutation }) {
         return `<tr>
           <td>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong style="font-size:13.5px;color:#fff;">${esc(r.symbol)}</strong>
+              <strong style="font-size:13.5px;color:var(--text);">${esc(r.symbol)}</strong>
               <span class="badge ${r.change_type === "DIRECTION_FLIP" || r.change_type === "EXIT_OR_TRIM" ? "b-invalid" : (r.change_type === "NEW_TICKER" ? "b-entry" : "b-approach")}">${esc(humanChange(r.change_type))}</span>
             </div>
             <div class="muted">${esc(r.change_note)}</div>

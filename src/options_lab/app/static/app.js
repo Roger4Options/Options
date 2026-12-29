@@ -230,40 +230,8 @@ function renderExecutiveHeader(state, { cap, macro, pos, queue, entries, openPos
   const jdbUsed = Number(pos.jdb_used_risk_usd || 0);
   const jdbRem = Number(pos.jdb_remaining_risk_usd || 0);
   const jdbUsedPct = Math.min(100, Math.round((jdbUsed / Math.max(1, jdbUsed + jdbRem)) * 100));
-  const jdbBarCol = jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--text-secondary)");
-  const tfQueued = queue.filter(s => s.sleeve === "timeflies");
-  const jdbQueued = queue.filter(s => s.sleeve === "jdb");
-  const mrQueued = queue.filter(s => s.sleeve === "mean_reversion");
-  const tfKpiTag = tfQueued.length
-    ? (tfQueued[0].state === "ENTRY_SIGNAL" ? "Ready" : ((tfQueued[0].state === "BLOCKED_NEG_VRP" || tfQueued[0].state === "INVALIDATED") ? "Stand Down" : "Watching"))
-    : (cap.strategy_mode === "jdb_only" || cap.strategy_mode === "mean_reversion_only" ? "Off" : "0");
-  const jdbEntryCnt = jdbQueued.filter(s => s.state === "ENTRY_SIGNAL").length;
-  const jdbApprCnt = jdbQueued.filter(s => s.state === "APPROACHING").length;
-  const mrSubTag = cap.enable_mean_reversion ? ` · Dips: <b>${mrQueued.length}</b>` : "";
-
-  document.getElementById("kpiGrid").innerHTML = `
-    <div class="kpi" style="--accent: var(--border-strong);">
-      <div class="label">Account &amp; Strategy</div>
-      <div class="value">${fmtUsd(cap.total_account_usd)}</div>
-      <div class="sub">${shortMode} · <b>${esc(humanInstMode(cap.jdb_instrument_mode))}</b></div>
-    </div>
-    <div class="kpi" style="--accent: ${entries.length ? "var(--green)" : (queue.length ? "var(--amber)" : "var(--border-strong)")};">
-      <div class="label">Needs Attention Today</div>
-      <div class="value" style="color:${entries.length ? "var(--green)" : "var(--text)"}">${queue.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${entries.length} ready)</span></div>
-      <div class="sub">Income: <b>${tfKpiTag}</b> · Swings: <b>${jdbQueued.length}</b> (${jdbEntryCnt} ready / ${jdbApprCnt} near)${mrSubTag}</div>
-    </div>
-    <div class="kpi" style="--accent: ${totUnrl == null ? "var(--border-strong)" : (totUnrl >= 0 ? "var(--green)" : "var(--red)")};">
-      <div class="label">Open Return on BP ${tip("bp", "tip-down")}</div>
-      <div class="value" style="color:${unrlCol};">${esc(unrlPrimary)} <span style="font-size:13px;font-weight:600;color:${unrlCol};opacity:0.88;">${totUnrl != null ? `(${totUnrl >= 0 ? "+" : ""}${fmtUsd(totUnrl)})` : ""}</span></div>
-      <div class="sub">${openPos.length} open · ${jrn.has_estimated_marks ? "Includes option est." : "Live mark-to-market"}</div>
-    </div>
-    <div class="kpi" style="--accent: ${jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--border-strong)")};">
-      <div class="label">Available Risk Budget ${tip("r1", "tip-down tip-left")}</div>
-      <div class="value">${fmtUsd(jdbRem)}</div>
-      <div class="mini-bar"><div class="mini-bar-fill" style="width:${jdbUsedPct}%;background:${jdbBarCol};"></div></div>
-      <div class="sub">1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${esc(pos.jdb_capacity_status === "OVER_CAP" ? "At Cap" : (pos.jdb_capacity_status || "OK"))})</div>
-    </div>
-  `;
+  const jdbBarCol = jdbUsedPct >= 90 ? "var(--red)" : (jdbUsedPct >= 65 ? "var(--amber)" : "var(--green)");
+  const capStatus = pos.jdb_capacity_status === "OVER_CAP" ? "At Cap" : (pos.jdb_capacity_status || "OK");
 
   const upMac = state.upcoming_macro_events || [];
   const macWarnHtml = upMac.length
@@ -279,16 +247,41 @@ function renderExecutiveHeader(state, { cap, macro, pos, queue, entries, openPos
         <span>${staleEntries.slice(0, 6).map(([sym, msg]) => `${esc(sym)} (${esc(msg)})`).join(" · ")}${staleEntries.length > 6 ? ` +${staleEntries.length - 6} more` : ""} — Retry Sync when online.</span>
       </div>`
     : "";
+
+  const rawRegime = cleanCopy(macro.jdb_macro_verdict || "—");
+  const shortRegime = rawRegime.split("(")[0].trim() || rawRegime;
   const vcCard = ((state.strategy_board && state.strategy_board.cards) || []).find(c => c.id === "vix_curl");
   const vcDet = (vcCard && vcCard.details) || {};
-  const vixChipHtml = vcDet.vix_close != null
-    ? `<div class="macro-chip"><span class="k">^VIX Weather ${tip("vix_curl", "tip-down")}</span><span class="v tabular" style="color:${Number(vcDet.vix_close) >= 25 ? "var(--red)" : "var(--green)"};">${esc(vcDet.vix_close)}</span><span class="muted">&middot; 5d Peak ${esc(vcDet.vix_5d_peak ?? "—")}</span></div>`
-    : `<div class="macro-chip"><span class="k">Vol / VRP ${tip("vrp", "tip-down")}</span><span class="v">${esc(cleanCopy(String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")))}</span></div>`;
+  const vixHtml = vcDet.vix_close != null
+    ? `<div class="tel-item" title="5d VIX Peak ${esc(vcDet.vix_5d_peak ?? "—")} · Panic Curl activates at VIX >= 25"><span class="tel-k">^VIX ${tip("vix_curl", "tip-down tip-left")}</span><span class="tel-v mono" style="color:${Number(vcDet.vix_close) >= 25 ? "var(--red)" : "var(--green)"};">${esc(vcDet.vix_close)}</span><span class="muted mono">5d ${esc(vcDet.vix_5d_peak ?? "—")}</span></div>`
+    : `<div class="tel-item"><span class="tel-k">Vol ${tip("vrp", "tip-down tip-left")}</span><span class="tel-v">${esc(cleanCopy(String(macro.timeflies_vol_verdict || "—").replace(/`/g, "")))}</span></div>`;
+  const pnlSub = totUnrl != null
+    ? `(${totUnrl >= 0 ? "+" : ""}${fmtUsd(totUnrl)} · ${openPos.length} open)`
+    : `${openPos.length} open`;
   document.getElementById("macroBanner").innerHTML = `
-    <div class="macro-chips">
-      <div class="macro-chip"><span class="k">Market Regime</span><span class="v">${esc(cleanCopy(macro.jdb_macro_verdict || "—"))}</span></div>
-      <div class="macro-chip"><span class="k">Breadth ${tip("breadth", "tip-down")}</span><span class="v tabular">${esc(macro.breadth_above_ema20_pct ?? "—")}% &gt; W-EMA20</span><span class="muted">· Semis &lt; EMA20: ${esc(macro.semis_below_ema20 || "—")}</span></div>
-      ${vixChipHtml}
+    <div class="desk-telemetry">
+      <div class="tel-item">
+        <span class="tel-k">Open P&amp;L ${tip("bp", "tip-down tip-right")}</span>
+        <button type="button" class="tel-link" data-action="switch-tab" data-tab="portfolio" title="Open Portfolio tab · ${jrn.has_estimated_marks ? "Includes option estimates" : "Live mark-to-market"}">
+          <span class="tel-v mono" style="color:${unrlCol};">${esc(unrlPrimary)}</span>
+          <span class="muted mono">${esc(pnlSub)}</span>
+        </button>
+      </div>
+      <span class="tel-sep" aria-hidden="true"></span>
+      <div class="tel-item" title="1R = ${fmtUsd(cap.jdb_1r_usd)} · Used ${fmtUsd(jdbUsed)} (${esc(capStatus)}) · Mode: ${esc(humanInstMode(cap.jdb_instrument_mode))}">
+        <span class="tel-k">Risk Budget ${tip("r1", "tip-down")}</span>
+        <span class="tel-v mono">${fmtUsd(jdbRem)}</span>
+        <span class="tel-meter"><span class="tel-meter-fill" style="width:${jdbUsedPct}%;background:${jdbBarCol};"></span></span>
+        <span class="muted mono">Used ${fmtUsd(jdbUsed)}</span>
+      </div>
+      <span class="tel-sep" aria-hidden="true"></span>
+      <div class="tel-item" title="${esc(rawRegime)} · Semis < EMA20: ${esc(macro.semis_below_ema20 || "—")}">
+        <span class="tel-k">Regime ${tip("breadth", "tip-down")}</span>
+        <span class="tel-v">${esc(shortRegime)}</span>
+        <span class="muted mono">${esc(macro.breadth_above_ema20_pct ?? "—")}% &gt; W-EMA20</span>
+      </div>
+      <span class="tel-sep" aria-hidden="true"></span>
+      ${vixHtml}
     </div>
     ${macWarnHtml}
     ${staleWarnHtml}

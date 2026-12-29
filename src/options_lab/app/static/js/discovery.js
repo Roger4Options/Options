@@ -87,7 +87,7 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
         <div style="border:1px solid var(--border-strong);border-radius:10px;padding:12px 14px;background:var(--panel-2);">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="font-size:16px;color:#fff;">${esc(it.symbol)}</strong>
+              <strong style="font-size:16px;color:var(--text);">${esc(it.symbol)}</strong>
               <span class="badge b-neutral">${esc(it.exchange)}</span>
               <span class="badge ${it.score >= 70 ? "b-entry" : "b-approach"}">Score ${esc(it.score)}/100</span>
               ${badgesHtml}
@@ -177,12 +177,12 @@ export function createDiscoveryModule({ api, showToast, openDialog, renderAll, c
           const enc = encodeURIComponent(r.symbol);
           return `<tr>
             <td class="mono"><b>${esc(r.score)}</b></td>
-            <td><strong style="color:#fff;">${esc(r.symbol)}</strong><div class="muted">${esc(r.exchange)} · ${esc(r.category)}</div></td>
+            <td><strong style="color:var(--text);">${esc(r.symbol)}</strong><div class="muted">${esc(r.exchange)} · ${esc(r.category)}</div></td>
             <td><span class="badge ${r.score >= 75 ? "b-entry" : "b-approach"}">${esc(humanSetup(r.primary_opportunity))}</span><div class="muted">${esc(r.summary)}</div></td>
             <td class="mono right"><b>${esc(r.close_display)}</b> <span class="muted">${esc(r.display_ccy)}</span></td>
             <td class="mono right"><b style="color:${r.ret_1y_pct >= 0 ? "var(--green)" : "var(--red)"}">${r.ret_1y_pct >= 0 ? "+" : ""}${esc(r.ret_1y_pct)}%</b><div class="muted">${esc(r.dist_52w_pct)}% vs 52wH</div></td>
             <td class="mono right">${esc(r.rsi2)}</td>
-            <td class="mono" style="font-size:11.5px;max-width:320px;">${esc(r.execution_ticket)}</td>
+            <td class="mono" style="font-size:11.5px;min-width:210px;overflow-wrap:break-word;">${esc(r.execution_ticket)}</td>
             <td class="right" style="white-space:nowrap;">
               <button type="button" class="primary sm" style="margin-right:4px;" data-action="open-disc-chart" data-sym="${enc}">Chart</button>
               <button type="button" class="success sm" data-action="manage-custom" data-op="add" data-sym="${enc}" data-cat="${encodeURIComponent(r.category || "")}" data-note="${encodeURIComponent(r.summary || "")}">+ Track</button>

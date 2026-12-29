@@ -27,6 +27,12 @@ function toneBadgeClass(tone) {
   return "b-neutral";
 }
 
+function cardBadgeText(card) {
+  const b = card && card.badge ? String(card.badge) : "";
+  if (card && card.status === "STAND_DOWN_CALM" && b === "DORMANT") return "CALM";
+  return b;
+}
+
 // ── INLINE SVG CHART 1: HAA 13612U MOMENTUM BAR CHART ────────────────────────
 export function renderHaaMomentumSvg(details) {
   const d = details || {};
@@ -55,8 +61,8 @@ export function renderHaaMomentumSvg(details) {
   const scale = (plotW * 0.46) / maxAbs;
 
   let body = `
-    <line x1="${zeroX.toFixed(1)}" y1="${padT - 6}" x2="${zeroX.toFixed(1)}" y2="${H - padB + 4}" stroke="#475569" stroke-dasharray="3 3" stroke-width="1" />
-    <text x="${zeroX.toFixed(1)}" y="13" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="ui-monospace,Consolas,monospace">0% Momentum Gate</text>`;
+    <line x1="${zeroX.toFixed(1)}" y1="${padT - 6}" x2="${zeroX.toFixed(1)}" y2="${H - padB + 4}" stroke="#4f4941" stroke-dasharray="3 3" stroke-width="1" />
+    <text x="${zeroX.toFixed(1)}" y="13" text-anchor="middle" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">0% Momentum Gate</text>`;
 
   rows.forEach((r, idx) => {
     const y = padT + idx * rowH;
@@ -65,20 +71,20 @@ export function renderHaaMomentumSvg(details) {
     const isDef = r.group === "defensive";
     const bw = Math.max(2, Math.abs(r.sc) * scale);
     const bx = r.sc >= 0 ? zeroX : zeroX - bw;
-    let fill = r.sc >= 0 ? "#334155" : "rgba(239,68,68,0.45)";
-    if (isCanary) fill = r.sc > 0 ? "#22c55e" : "#ef4444";
-    else if (isSel) fill = isDef ? "#f59e0b" : "#10b981";
+    let fill = r.sc >= 0 ? "#47423b" : "rgba(179,126,118,0.38)";
+    if (isCanary) fill = r.sc > 0 ? "#7c9882" : "#b37e76";
+    else if (isSel) fill = isDef ? "#b89964" : "#6c8973";
 
     const tag = isCanary ? "CANARY" : (isSel ? "HOLD" : (isDef ? "SAFE" : ""));
-    const tagCol = isCanary ? (r.sc > 0 ? "#4ade80" : "#f87171") : (isSel ? "#fde68a" : "#64748b");
+    const tagCol = isCanary ? (r.sc > 0 ? "#7c9882" : "#b37e76") : (isSel ? "#c7aa77" : "#716b62");
     const valStr = `${r.sc >= 0 ? "+" : ""}${r.sc.toFixed(1)}%`;
     const valX = r.sc >= 0 ? bx + bw + 6 : bx - 6;
     const anchor = r.sc >= 0 ? "start" : "end";
 
     body += `
-      <text x="${labelW - 8}" y="${(y + 14).toFixed(1)}" text-anchor="end" fill="${isSel || isCanary ? "#f8fafc" : "#94a3b8"}" font-size="11" font-weight="${isSel || isCanary ? "700" : "500"}" font-family="ui-monospace,Consolas,monospace">${esc(r.sym)}${tag ? ` · ${esc(tag)}` : ""}</text>
+      <text x="${labelW - 8}" y="${(y + 14).toFixed(1)}" text-anchor="end" fill="${isSel || isCanary ? "#e5e0d7" : "#918a80"}" font-size="11" font-weight="${isSel || isCanary ? "700" : "500"}" font-family="ui-monospace,Consolas,monospace">${esc(r.sym)}${tag ? ` · ${esc(tag)}` : ""}</text>
       <rect x="${bx.toFixed(1)}" y="${(y + 4).toFixed(1)}" width="${bw.toFixed(1)}" height="13" rx="3" fill="${fill}" />
-      <text x="${valX.toFixed(1)}" y="${(y + 14).toFixed(1)}" text-anchor="${anchor}" fill="${isSel || isCanary ? tagCol : "#94a3b8"}" font-size="10.5" font-weight="${isSel || isCanary ? "700" : "500"}" font-family="ui-monospace,Consolas,monospace">${esc(valStr)}</text>`;
+      <text x="${valX.toFixed(1)}" y="${(y + 14).toFixed(1)}" text-anchor="${anchor}" fill="${isSel || isCanary ? tagCol : "#918a80"}" font-size="10.5" font-weight="${isSel || isCanary ? "700" : "500"}" font-family="ui-monospace,Consolas,monospace">${esc(valStr)}</text>`;
   });
 
   return `
@@ -139,7 +145,7 @@ export function renderJadeLizardPayoffSvg(details) {
   const upsideTxt = upsidePnl >= 0
     ? `Upside Shelf: +${fmtUsd(upsidePnl)} (Zero Upside Risk ✓)`
     : `Upside Risk: ${fmtUsd(upsidePnl)}`;
-  const upsideCol = upsidePnl >= 0 ? "#4ade80" : "#f87171";
+  const upsideCol = upsidePnl >= 0 ? "#7c9882" : "#b37e76";
 
   const strikeTicks = [
     { x: lp, lbl: `+${lp}P` },
@@ -147,8 +153,8 @@ export function renderJadeLizardPayoffSvg(details) {
     { x: sc, lbl: `-${sc}C` },
     { x: lc, lbl: `+${lc}C` },
   ].map(t => `
-    <line x1="${sx(t.x).toFixed(1)}" y1="${mT}" x2="${sx(t.x).toFixed(1)}" y2="${H - mB}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="2 3" />
-    <text x="${sx(t.x).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(t.lbl)}</text>`).join("");
+    <line x1="${sx(t.x).toFixed(1)}" y1="${mT}" x2="${sx(t.x).toFixed(1)}" y2="${H - mB}" stroke="rgba(145,138,128,0.22)" stroke-dasharray="2 3" />
+    <text x="${sx(t.x).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(t.lbl)}</text>`).join("");
 
   return `
     <div class="sb-chart-card">
@@ -157,17 +163,17 @@ export function renderJadeLizardPayoffSvg(details) {
         <span style="color:${upsideCol};font-weight:700;">${esc(upsideTxt)}</span>
       </div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Jade Lizard Expiration Payoff Curve">
-        <rect x="${mL}" y="${mT}" width="${pW}" height="${Math.max(0, zeroY - mT).toFixed(1)}" fill="rgba(34,197,94,0.06)" />
-        <rect x="${mL}" y="${zeroY.toFixed(1)}" width="${pW}" height="${Math.max(0, H - mB - zeroY).toFixed(1)}" fill="rgba(239,68,68,0.06)" />
+        <rect x="${mL}" y="${mT}" width="${pW}" height="${Math.max(0, zeroY - mT).toFixed(1)}" fill="rgba(124,152,130,0.06)" />
+        <rect x="${mL}" y="${zeroY.toFixed(1)}" width="${pW}" height="${Math.max(0, H - mB - zeroY).toFixed(1)}" fill="rgba(179,126,118,0.06)" />
         ${strikeTicks}
-        <line x1="${mL}" y1="${zeroY.toFixed(1)}" x2="${W - mR}" y2="${zeroY.toFixed(1)}" stroke="#64748b" stroke-dasharray="4 3" stroke-width="1" />
-        <line x1="${spotX.toFixed(1)}" y1="${mT}" x2="${spotX.toFixed(1)}" y2="${H - mB}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3 2" />
-        <polyline points="${polyPts}" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linejoin="round" />
-        <circle cx="${spotX.toFixed(1)}" cy="${sy(payoffAt(spot)).toFixed(1)}" r="4" fill="#f59e0b" />
-        <text x="${spotX.toFixed(1)}" y="${mT - 7}" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">Spot ${esc(spot)}</text>
-        <text x="${mL - 6}" y="${sy(credit).toFixed(1)}" text-anchor="end" fill="#4ade80" font-size="10" font-family="ui-monospace,Consolas,monospace">+${esc(fmtUsd(credit))}</text>
-        <text x="${mL - 6}" y="${(zeroY + 3).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace,Consolas,monospace">$0</text>
-        <text x="${mL - 6}" y="${sy(minPnl).toFixed(1)}" text-anchor="end" fill="#f87171" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(fmtUsd(minPnl))}</text>
+        <line x1="${mL}" y1="${zeroY.toFixed(1)}" x2="${W - mR}" y2="${zeroY.toFixed(1)}" stroke="#6e685f" stroke-dasharray="4 3" stroke-width="1" />
+        <line x1="${spotX.toFixed(1)}" y1="${mT}" x2="${spotX.toFixed(1)}" y2="${H - mB}" stroke="#b89964" stroke-width="1.5" stroke-dasharray="3 2" />
+        <polyline points="${polyPts}" fill="none" stroke="#7c9882" stroke-width="2.3" stroke-linejoin="round" />
+        <circle cx="${spotX.toFixed(1)}" cy="${sy(payoffAt(spot)).toFixed(1)}" r="4" fill="#b89964" />
+        <text x="${spotX.toFixed(1)}" y="${mT - 7}" text-anchor="middle" fill="#b89964" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">Spot ${esc(spot)}</text>
+        <text x="${mL - 6}" y="${sy(credit).toFixed(1)}" text-anchor="end" fill="#7c9882" font-size="10" font-family="ui-monospace,Consolas,monospace">+${esc(fmtUsd(credit))}</text>
+        <text x="${mL - 6}" y="${(zeroY + 3).toFixed(1)}" text-anchor="end" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">$0</text>
+        <text x="${mL - 6}" y="${sy(minPnl).toFixed(1)}" text-anchor="end" fill="#b37e76" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(fmtUsd(minPnl))}</text>
       </svg>
     </div>`;
 }
@@ -204,11 +210,11 @@ export function renderVixCurlSvg(details) {
   const threshY = sy(thresh);
   const lastX = sx(hist.length - 1);
   const lastY = sy(vixNow);
-  const strokeCol = vixNow >= thresh ? "#ef4444" : "#38bdf8";
+  const strokeCol = vixNow >= thresh ? "#b37e76" : "#7a93a6";
 
   const curlLine = curlTrig != null ? `
-    <line x1="${mL}" y1="${sy(curlTrig).toFixed(1)}" x2="${W - mR}" y2="${sy(curlTrig).toFixed(1)}" stroke="#22c55e" stroke-dasharray="3 3" stroke-width="1.2" />
-    <text x="${W - mR}" y="${(sy(curlTrig) - 4).toFixed(1)}" text-anchor="end" fill="#4ade80" font-size="10" font-family="ui-monospace,Consolas,monospace">-5% Curl Trigger (${esc(curlTrig)})</text>` : "";
+    <line x1="${mL}" y1="${sy(curlTrig).toFixed(1)}" x2="${W - mR}" y2="${sy(curlTrig).toFixed(1)}" stroke="#7c9882" stroke-dasharray="3 3" stroke-width="1.2" />
+    <text x="${W - mR}" y="${(sy(curlTrig) - 4).toFixed(1)}" text-anchor="end" fill="#7c9882" font-size="10" font-family="ui-monospace,Consolas,monospace">-5% Curl Trigger (${esc(curlTrig)})</text>` : "";
 
   return `
     <div class="sb-chart-card">
@@ -217,17 +223,17 @@ export function renderVixCurlSvg(details) {
         <span class="muted">Threshold ${esc(thresh)} &middot; 5d Peak ${esc(peak5)} &middot; Now ${esc(vixNow)}</span>
       </div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="30-Day VIX Panic Curl Chart">
-        <rect x="${mL}" y="${mT}" width="${pW}" height="${Math.max(0, threshY - mT).toFixed(1)}" fill="rgba(239,68,68,0.08)" />
-        <line x1="${mL}" y1="${threshY.toFixed(1)}" x2="${W - mR}" y2="${threshY.toFixed(1)}" stroke="#ef4444" stroke-dasharray="4 3" stroke-width="1.2" />
-        <text x="${mL + 6}" y="${(threshY - 4).toFixed(1)}" fill="#f87171" font-size="10" font-family="ui-monospace,Consolas,monospace">Panic Threshold (${esc(thresh)})</text>
+        <rect x="${mL}" y="${mT}" width="${pW}" height="${Math.max(0, threshY - mT).toFixed(1)}" fill="rgba(179,126,118,0.06)" />
+        <line x1="${mL}" y1="${threshY.toFixed(1)}" x2="${W - mR}" y2="${threshY.toFixed(1)}" stroke="#b37e76" stroke-dasharray="4 3" stroke-width="1.2" />
+        <text x="${mL + 6}" y="${(threshY - 4).toFixed(1)}" fill="#b37e76" font-size="10" font-family="ui-monospace,Consolas,monospace">Panic Threshold (${esc(thresh)})</text>
         ${curlLine}
         <polyline points="${linePts}" fill="none" stroke="${strokeCol}" stroke-width="2.2" stroke-linejoin="round" />
         <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4" fill="${strokeCol}" />
-        <text x="${(lastX - 6).toFixed(1)}" y="${(lastY - 8).toFixed(1)}" text-anchor="end" fill="#f8fafc" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">VIX ${esc(vixNow)}</text>
-        <text x="${mL - 6}" y="${(mT + 4).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(maxY.toFixed(0))}</text>
-        <text x="${mL - 6}" y="${(H - mB).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(minY.toFixed(0))}</text>
-        <text x="${mL}" y="${H - 8}" fill="#64748b" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(hist[0].date)}</text>
-        <text x="${W - mR}" y="${H - 8}" text-anchor="end" fill="#64748b" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(hist[hist.length - 1].date)}</text>
+        <text x="${(lastX - 6).toFixed(1)}" y="${(lastY - 8).toFixed(1)}" text-anchor="end" fill="#e5e0d7" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">VIX ${esc(vixNow)}</text>
+        <text x="${mL - 6}" y="${(mT + 4).toFixed(1)}" text-anchor="end" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(maxY.toFixed(0))}</text>
+        <text x="${mL - 6}" y="${(H - mB).toFixed(1)}" text-anchor="end" fill="#918a80" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(minY.toFixed(0))}</text>
+        <text x="${mL}" y="${H - 8}" fill="#716b62" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(hist[0].date)}</text>
+        <text x="${W - mR}" y="${H - 8}" text-anchor="end" fill="#716b62" font-size="10" font-family="ui-monospace,Consolas,monospace">${esc(hist[hist.length - 1].date)}</text>
       </svg>
     </div>`;
 }
@@ -426,7 +432,7 @@ function renderVixCurlDetailHtml(card) {
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <h3>VIX Panic Curl ${tip("vix_curl")} &middot; High-Vol Crisis Handover</h3>
-          <span class="badge ${toneBadgeClass(card.tone)}">${esc(card.badge)}</span>
+          <span class="badge ${toneBadgeClass(card.tone)}">${esc(cardBadgeText(card))}</span>
           ${bearBadge}
         </div>
         <div class="muted" style="margin-top:3px;">
@@ -508,8 +514,8 @@ export function renderStrategyBoardView({
   playbookHost.innerHTML = `
     <div class="playbook-bar">
       <div class="playbook-left">
-        <span class="playbook-kicker">TODAY'S PLAYBOOK</span>
-        <strong class="playbook-headline">${esc(board.playbook_headline || "All 6 strategies assessed")}</strong>
+        <span class="playbook-kicker">PLAYBOOK</span>
+        <span class="playbook-headline">${esc(board.playbook_headline || "All 6 strategies assessed")}</span>
       </div>
       <div class="playbook-right">
         ${stepsHtml}
@@ -525,31 +531,29 @@ export function renderStrategyBoardView({
     const armedCnt = Number((c.details && c.details.armed) || 0);
     const tfSigKey = c.id === "timeflies" && c.details && c.details.signal_key ? String(c.details.signal_key) : "";
     const canJumpExplore = c.detail_kind === "filter" && !c.action_needed && armedCnt > 0;
-    const hintHtml = tfSigKey
-      ? `<button type="button" class="sc-jump-link" data-action="open-viz-card" data-key="${encodeURIComponent(tfSigKey)}">Payoff Tent &rarr;</button>`
+    const actionLink = tfSigKey
+      ? `<button type="button" class="sc-jump-link" data-action="open-viz-card" data-key="${encodeURIComponent(tfSigKey)}">Payoff &rarr;</button>`
       : (canJumpExplore
         ? `<button type="button" class="sc-jump-link" data-action="jump-explore-sleeve" data-sleeve="${esc(c.id)}">Explore ${esc(armedCnt)} armed &rarr;</button>`
         : `<span class="sc-hint">${esc(
             c.detail_kind === "filter"
-              ? (activeSleeveFilter === c.id ? "Filtered (click to show all)" : "Click to filter queue")
-              : (selectedDetailId === c.id ? "Hide chart & details" : "Click for chart & ticket")
+              ? (activeSleeveFilter === c.id ? "Filtered" : "Filter")
+              : (selectedDetailId === c.id ? "Hide" : "Details")
           )}</span>`);
+    const cardTip = [c.cadence, c.headline, c.subline].filter(Boolean).join(" · ");
     return `
-      <article class="strategy-card tone-${esc(c.tone || "muted")} ${isSelected ? "selected" : ""} ${c.action_needed ? "action-hot" : ""} ${isDim ? "is-dim" : ""}">
+      <article class="strategy-card tone-${esc(c.tone || "muted")} ${isSelected ? "selected" : ""} ${c.action_needed ? "action-hot" : ""} ${isDim ? "is-dim" : ""}" title="${esc(cardTip)}">
         <div class="sc-body" role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}"
              data-action="select-strategy-card" data-id="${esc(c.id)}">
           <div class="sc-top">
-            <div>
-              <div class="sc-name">${esc(c.name)}</div>
-              <div class="sc-cadence">${esc(c.cadence)}</div>
-            </div>
-            <span class="badge ${toneBadgeClass(c.tone)}">${esc(c.badge)}</span>
+            <div class="sc-name">${esc(c.name)}</div>
+            <span class="badge ${toneBadgeClass(c.tone)}">${esc(cardBadgeText(c))}</span>
           </div>
           <div class="sc-headline">${esc(c.headline)}</div>
         </div>
         <div class="sc-foot">
           <span class="sc-subline" title="${esc(c.subline || "")}">${esc(c.subline)}</span>
-          ${hintHtml}
+          ${actionLink}
         </div>
       </article>`;
   }).join("");

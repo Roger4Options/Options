@@ -13,10 +13,10 @@
     <div class="nav-left">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#e5e7eb" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 17V9"/><rect x="3.5" y="11" width="3" height="4" fill="#e5e7eb"/>
-            <path d="M12 19V5"/><rect x="10.5" y="8" width="3" height="7" fill="#22c55e" stroke="#22c55e"/>
-            <path d="M19 15V7"/><rect x="17.5" y="9" width="3" height="4" fill="#e5e7eb"/>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#d5cdc0" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17V9"/><rect x="3.5" y="11" width="3" height="4" fill="#d5cdc0"/>
+            <path d="M12 19V5"/><rect x="10.5" y="8" width="3" height="7" fill="#7c9882" stroke="#7c9882"/>
+            <path d="M19 15V7"/><rect x="17.5" y="9" width="3" height="4" fill="#d5cdc0"/>
           </svg>
         </div>
         <div class="brand-text">
@@ -56,11 +56,9 @@
 
   <main>
     <div id="offlineBanner" class="offline-banner" role="alert" hidden></div>
-    <!-- Executive 4-Card KPI Strip -->
-    <section class="kpi-grid kpi-grid-4" id="kpiGrid" aria-label="Portfolio KPIs"></section>
 
-    <!-- Compact Market Weather Strip -->
-    <section class="macro-strip" id="macroBanner" aria-label="Market Conditions">
+    <!-- Unified 1-Line Desk Telemetry & Market Conditions Strip -->
+    <section class="macro-strip" id="macroBanner" aria-label="Desk Telemetry and Market Conditions">
       <div class="muted">Loading live market state...</div>
     </section>
 
@@ -141,7 +139,7 @@
       <div class="exposure-card" id="betaExposureBox"></div>
 
       <div class="table-wrap" style="margin-bottom:26px;">
-        <table>
+        <table class="table-compact">
           <thead>
             <tr>
               <th>Trade / Sleeve</th>
@@ -224,17 +222,24 @@
         </div>
 
         <div class="table-wrap scrollable">
-          <table>
+          <table class="table-compact radar-table">
+            <colgroup>
+              <col class="col-sym" />
+              <col class="col-setup" />
+              <col class="col-trig" />
+              <col class="col-lvls" />
+              <col class="col-ret" />
+              <col class="col-plan" />
+              <col class="col-act" />
+            </colgroup>
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Symbol</th>
+                <th>Symbol &amp; Status</th>
                 <th>Setup</th>
-                <th class="right">Live Price</th>
-                <th class="right">Trigger (Dist)</th>
-                <th class="right">Stop / K1 / Target</th>
+                <th class="right">Live &rarr; Trigger</th>
+                <th class="right">Levels</th>
                 <th class="right">Max Return</th>
-                <th>Order Summary</th>
+                <th>Order Plan</th>
                 <th class="right">Actions</th>
               </tr>
             </thead>
@@ -279,7 +284,7 @@
         </div>
 
         <div class="table-wrap scrollable" style="margin-bottom:16px;">
-          <table>
+          <table class="table-compact">
             <thead>
               <tr>
                 <th>Score</th>
@@ -369,7 +374,7 @@
         </div>
 
         <div class="table-wrap scrollable" style="margin-bottom:18px;">
-          <table>
+          <table class="table-compact">
             <thead>
               <tr>
                 <th>Ticker &amp; Change</th>

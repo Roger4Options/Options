@@ -11,6 +11,7 @@ import {
   renderVixCurlSvg,
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
+import { renderRadarTableView } from "../../src/options_lab/app/static/js/action_desk.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
 import { createBrokerModule, renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
 import { pricingSourceBadge, renderLiveChainCard, renderTwsStatusCard } from "../../src/options_lab/app/static/js/tws_quotes.js";
@@ -396,6 +397,10 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(elements.get("posBody").innerHTML.includes('data-action="void-pos"'));
     assert.ok(elements.get("posBody").innerHTML.includes('data-action="edit-pos"'));
     assert.ok(elements.get("posBody").innerHTML.includes(">IBKR<"));
+    const expHtml = elements.get("betaExposureBox").innerHTML;
+    assert.ok(expHtml.includes("exposure-meter"));
+    assert.ok(expHtml.includes("Within cap"));
+    assert.ok(!expHtml.includes("exposure-bar"));
     const taxHtml = elements.get("taxSummaryHost").innerHTML;
     assert.ok(taxHtml.includes("Polish PIT-38 / Belka Summary"));
     assert.ok(taxHtml.includes("380 PLN"));
@@ -446,11 +451,43 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(brokerEl.innerHTML.includes("U***543"));
     assert.ok(brokerEl.innerHTML.includes("80,000 PLN (~$20,000)"));
     assert.ok(brokerEl.innerHTML.includes("FX 4.0000"));
-    assert.ok(brokerEl.innerHTML.includes("Cash vs. Deployed:"));
+    assert.ok(brokerEl.innerHTML.includes("Capital Allocation:"));
+    assert.ok(brokerEl.innerHTML.includes("81%</span> Cash ($16,250)"));
+    assert.ok(brokerEl.innerHTML.includes("19%</span> Open Value ($3,750)"));
+    assert.ok(brokerEl.innerHTML.includes("broker-alloc-legend"));
+    assert.ok(brokerEl.innerHTML.includes("USD 50%"));
+    assert.ok(brokerEl.innerHTML.includes("$2,000"));
+    assert.ok(!brokerEl.innerHTML.includes("&amp;middot;"));
+    assert.ok(brokerEl.innerHTML.includes("Statement 2026-12-26 · IBKR EOD"));
     assert.ok(brokerEl.innerHTML.includes("chkBrokerSyncFx"));
     assert.ok(brokerEl.innerHTML.includes("25,000 PLN"));
     assert.ok(brokerEl.innerHTML.includes("Accept &amp; Apply Sync"));
     assert.ok(brokerEl.innerHTML.includes("2 manual/IKE untouched"));
+
+    // Verify 0-change preview hides zero chips, collapses warnings into <details>, and labels CTA cleanly
+    renderBrokerSyncPanel(
+      sampleBrokerStatus,
+      {
+        masked_account_id: "U***543",
+        as_of: "2026-12-28",
+        base_currency: "PLN",
+        net_liquidation_base: 80000,
+        ibkr_usd_total_est: 20000,
+        usd_to_base_fx: 4.0,
+        new_open_positions: [],
+        updated_open_positions: [],
+        closed_open_positions: [],
+        new_closed_trades: [],
+        preserved_manual_or_ike_count: 1,
+        warnings: ["Skipped 4 zero-value rows"],
+      },
+      false,
+      [{ symbol: "MCD", source: "ibkr_flex", buying_power_usd: 2000 }]
+    );
+    assert.ok(brokerEl.innerHTML.includes("Positions Up to Date"));
+    assert.ok(brokerEl.innerHTML.includes("Update Cash &amp; FX"));
+    assert.ok(brokerEl.innerHTML.includes("<details class=\"broker-notes-disclosure\">"));
+    assert.ok(!brokerEl.innerHTML.includes("+0 open"));
 
     renderBrokerTopbarPill(sampleBrokerStatus, true, false);
     assert.ok(topbarEl.innerHTML.includes("IBKR U***543"));
@@ -664,6 +701,53 @@ test("tws_quotes.js & viz_modal.js render Paper TWS status, live chain Greeks, w
     sbHost.dataset.chainSig = "XSP:mid_28dte:2027-01-29";
     bMod.renderCurrent();
     assert.equal(sbHost.innerHTML, "");
+  } finally {
+    globalThis.document = origDoc;
+  }
+});
+
+test("renderRadarTableView renders compact 7-column layout and splits multi-leg order plans", () => {
+  const radarEl = { innerHTML: "" };
+  const origDoc = globalThis.document;
+  globalThis.document = { getElementById: (id) => (id === "radarBody" ? radarEl : null) };
+  try {
+    renderRadarTableView({
+      activeFilter: "ALL",
+      radarQuery: "",
+      signals: [
+        {
+          signal_key: "IWM:C2:SHORT",
+          symbol: "IWM",
+          category: "US_Indices",
+          state: "ARMED",
+          tier: "TIER2",
+          setup_type: "C2_FIB_BOUNCE_SHORT",
+          timeframe: "W",
+          direction: "short",
+          last_price: 267.21,
+          trigger_price: 279.22,
+          distance_pct: 4.49,
+          stop_price: 288.53,
+          k1_price: 259.46,
+          target_price: 219.94,
+          max_return: { return_on_bp_pct: 329.1, max_return_usd: 2962, max_r: 6.4, return_on_acct_pct: 14.8 },
+          execution_summary: "Opts: Buy 270P / Sell 235P || Fut: SELL 1x M2K",
+          wait_note: "Armed C2 waiting for bounce",
+          correlation_risk: { would_breach: true, badge: "Corr Cap (18.9%>6%)", warning: "Cap breached" },
+        },
+      ],
+    });
+    const html = radarEl.innerHTML;
+    assert.ok(html.includes("IWM"));
+    assert.ok(html.includes("267.21 &rarr;"));
+    assert.ok(html.includes("279.22"));
+    assert.ok(html.includes("radar-order-leg"));
+    assert.ok(html.includes("Opts: Buy 270P / Sell 235P"));
+    assert.ok(html.includes("Fut: SELL 1x M2K"));
+    assert.ok(html.includes("radar-actions"));
+    assert.ok(html.includes(">Fill<"));
+    assert.ok(html.includes("Corr Cap (18.9%&gt;6%)"));
+    assert.equal((html.match(/<td\b/g) || []).length, 7);
   } finally {
     globalThis.document = origDoc;
   }
