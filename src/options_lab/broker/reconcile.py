@@ -309,6 +309,18 @@ def _find_matching_manual_snapshot(
     return best
 
 
+def _refresh_open_mark_dates(
+    open_ibkr_by_ref: dict[str, Position],
+    bp_by_ref: dict[str, BrokerPositionDict],
+    as_of: str,
+) -> None:
+    """Keep `broker_mark_as_of` current for unchanged synced open positions."""
+    for ref, cur in open_ibkr_by_ref.items():
+        bp = bp_by_ref.get(ref)
+        if bp is not None and bp["has_unrealized_pnl"]:
+            cur.broker_mark_as_of = as_of
+
+
 def apply_flex_reconciliation(
     positions_path: Path,
     snapshot: BrokerSnapshotDict,
@@ -345,6 +357,8 @@ def apply_flex_reconciliation(
             cur.broker_mark_as_of = snapshot["as_of"] if bp["has_unrealized_pnl"] else None
             cur.fx_rate_to_base = bp["fx_rate_to_base"]
             cur.base_currency = snapshot["base_currency"]
+
+        _refresh_open_mark_dates(open_ibkr_by_ref, bp_by_ref, snapshot["as_of"])
 
         # 2. Add new IBKR open positions
         for add_item in diff["new_open_positions"]:

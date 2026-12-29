@@ -218,3 +218,28 @@ class LiveChainQuoteResultDict(TypedDict):
     oi_ok: bool
     strategy_checks: dict[str, object]
     warnings: list[str]
+
+
+class LiveOpenMtmEntryDict(TypedDict):
+    position_id: str
+    symbol: str
+    mark_value_usd: float
+    unrealized_pnl_usd: float
+    pricing_source: PricingSource
+    as_of: str
+    net_mid_pts: float
+    legs_quoted: int
+    legs_total: int
+    max_half_spread_pct: float | None
+
+
+class LiveOpenMtmResultDict(TypedDict):
+    connected: bool
+    account_mode: TWSAccountMode
+    pricing_source: PricingSource
+    as_of: str
+    marked_count: int
+    eligible_count: int
+    marks: dict[str, LiveOpenMtmEntryDict]
+    skipped_ids: list[str]
+    warnings: list[str]

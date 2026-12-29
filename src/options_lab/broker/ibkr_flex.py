@@ -49,13 +49,16 @@ logger = logging.getLogger(__name__)
 ENV_FLEX_TOKEN = "IBKR_FLEX_TOKEN"
 ENV_FLEX_QUERY_ID = "IBKR_FLEX_QUERY_ID"
 
+PRIMARY_FLEX_HOST = "ndcdyn.interactivebrokers.com"
+LEGACY_FLEX_HOST = "gdcdyn.interactivebrokers.com"
 ALLOWED_FLEX_HOSTS = frozenset(
     {
-        "ndcdyn.interactivebrokers.com",
-        "gdcdyn.interactivebrokers.com",
+        PRIMARY_FLEX_HOST,
+        LEGACY_FLEX_HOST,
     }
 )
-FLEX_SEND_REQUEST_URL = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest"
+FLEX_SEND_REQUEST_URL = f"https://{PRIMARY_FLEX_HOST}/AccountManagement/FlexWebService/SendRequest"
+FLEX_GET_STATEMENT_URL = f"https://{PRIMARY_FLEX_HOST}/AccountManagement/FlexWebService/GetStatement"
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{10,128}$")
 _QUERY_ID_RE = re.compile(r"^[0-9]{1,20}$")
 _REF_CODE_RE = re.compile(r"^[0-9A-Za-z_-]{4,64}$")
@@ -125,6 +128,16 @@ def _flex_https_get_xml(url: str, *, timeout: float = 15.0) -> str:
         raise RuntimeError(f"IBKR Flex connection failed for {safe_target} ({exc.reason})") from None
 
 
+def _canonicalize_flex_url(url: str, *, resolve_dns: bool = True) -> str:
+    """Validate against the pinned IBKR Flex allowlist and rewrite legacy `gdcdyn` to `ndcdyn`."""
+    clean = _validate_pinned_flex_url(url, resolve_dns=False)
+    parsed = urllib.parse.urlparse(clean)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if host == LEGACY_FLEX_HOST:
+        clean = urllib.parse.urlunparse(parsed._replace(netloc=PRIMARY_FLEX_HOST))
+    return _validate_pinned_flex_url(clean, resolve_dns=resolve_dns)
+
+
 def _parse_send_request_response(xml_text: str) -> tuple[str, str]:
     root = _parse_safe_xml(xml_text)
     status = (root.findtext("Status") or "").strip()
@@ -133,11 +146,11 @@ def _parse_send_request_response(xml_text: str) -> tuple[str, str]:
         msg = (root.findtext("ErrorMessage") or "Flex SendRequest failed").strip()
         raise RuntimeError(f"IBKR Flex SendRequest error ({code}): {msg}")
     ref_code = (root.findtext("ReferenceCode") or "").strip()
-    base_url = (root.findtext("Url") or "").strip()
+    base_url = (root.findtext("Url") or "").strip() or FLEX_GET_STATEMENT_URL
     if not _REF_CODE_RE.match(ref_code):
         raise ValueError("Invalid ReferenceCode returned by IBKR Flex.")
-    _validate_pinned_flex_url(base_url, resolve_dns=True)
-    return ref_code, base_url
+    canonical_url = _canonicalize_flex_url(base_url, resolve_dns=True)
+    return ref_code, canonical_url
 
 
 class IBKRFlexAdapter:
@@ -213,7 +226,15 @@ class IBKRFlexAdapter:
         stmt_url = f"{stmt_base_url}?{qs2}"
         last_pending_msg = "IBKR Flex statement generation timed out."
         for attempt in range(self._poll_attempts):
-            stmt_xml = _flex_https_get_xml(stmt_url, timeout=self._timeout_sec)
+            try:
+                stmt_xml = _flex_https_get_xml(stmt_url, timeout=self._timeout_sec)
+            except RuntimeError as exc:
+                if "connection failed" in str(exc).lower() and attempt + 1 < self._poll_attempts:
+                    last_pending_msg = str(exc)
+                    if self._poll_delay_sec > 0:
+                        time.sleep(self._poll_delay_sec)
+                    continue
+                raise
             root = _parse_safe_xml(stmt_xml)
             pending, pmsg = _check_statement_pending_error(root)
             if not pending:

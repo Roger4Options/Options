@@ -366,7 +366,18 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
         max_drawdown_usd: 0,
         equity_curve: [],
         closed_trades: [],
-        open_marks: {},
+        open_marks: {
+          "HAA-2026-12-27-SPXS": {
+            live_price: 512.0,
+            unrealized_pnl_usd: 120.0,
+            unrealized_r: 0.16,
+            unrealized_bp_pct: 2.4,
+            is_estimate: false,
+            mark_note: "DELAYED IBKR TWS mark",
+            pricing_source: "ibkr_delayed",
+            mark_as_of: "2026-12-29T21:15:00+00:00",
+          },
+        },
         tax_summary: {
           "2026": {
             year: "2026",
@@ -418,6 +429,7 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(kpiHtml.includes("JDB"));
     assert.ok(kpiHtml.includes("JL"));
     assert.ok(kpiHtml.includes("VIX"));
+    assert.ok(elements.get("posBody").innerHTML.includes("TWS MTM"));
     // Inactive TF & MR with 0 open / 0 closed stay uncluttered
     assert.ok(!kpiHtml.includes("TF:"));
     assert.ok(!kpiHtml.includes("MR:"));

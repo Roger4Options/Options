@@ -792,6 +792,89 @@ class TestTWSHTTPEndpoints(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_tws_refresh_mtm_http_and_debit_credit_math(self) -> None:
+        from options_lab.portfolio.positions import save_positions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = SignalAppController(ROOT, db_path=Path(tmp) / "s.db", positions_path=Path(tmp) / "p.json")
+            save_positions(
+                ctrl.positions_path,
+                [
+                    Position(
+                        id="JDB-2026-12-09-MCD-IBKR",
+                        sleeve="jdb",
+                        status="open",
+                        symbol="MCD",
+                        category="IBKR_OPT",
+                        instrument="option_spread",
+                        direction="short",
+                        qty=1,
+                        entry_date="2026-12-09",
+                        buying_power_usd=424.0,
+                        risk_usd=424.0,
+                        entry_price=282.3,
+                        exit_by_date="2027-06-17",
+                        notes="IBKR Flex (U***789): MCD 2027-06-17 Bear Put Spread 260P/240P",
+                        source="ibkr_flex",
+                        broker_unrealized_pnl_usd=-83.55,
+                        broker_mark_as_of="2026-12-28",
+                    ),
+                    Position(
+                        id="VIX-2026-12-20-XSP-IBKR",
+                        sleeve="vix_curl",
+                        status="open",
+                        symbol="XSP",
+                        category="IBKR_OPT",
+                        instrument="option_spread",
+                        direction="long",
+                        qty=1,
+                        entry_date="2026-12-20",
+                        buying_power_usd=700.0,  # Width 10 ($1000) - $300 credit
+                        risk_usd=700.0,
+                        exit_by_date="2027-01-29",
+                        notes="IBKR Flex (U***789): XSP 2027-01-29 Bull Put Spread 570P/560P",
+                        source="ibkr_flex",
+                        broker_unrealized_pnl_usd=10.0,
+                        broker_mark_as_of="2026-12-28",
+                    ),
+                ],
+            )
+            ctrl.tws = IBKRTWSAdapter(
+                IBKRTWSConfig(port=4002, market_data_type=4),
+                ib_module_loader=lambda: _make_fake_ib_module(
+                    spot=280.0,
+                    quote_map={
+                        (260.0, "P"): {"bid": 6.40, "ask": 6.60, "oi": 500},
+                        (240.0, "P"): {"bid": 2.90, "ask": 3.10, "oi": 400},
+                        (570.0, "P"): {"bid": 4.90, "ask": 5.10, "oi": 900},
+                        (560.0, "P"): {"bid": 3.40, "ask": 3.60, "oi": 800},
+                    },
+                ),
+            )
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(ctrl))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                mtm_res = self._post(port, "/api/broker/tws/refresh-mtm", {})
+                self.assertTrue(mtm_res["ok"])
+                self.assertEqual(mtm_res["mtm"]["marked_count"], 2)
+                self.assertEqual(mtm_res["mtm"]["eligible_count"], 2)
+                # MCD debit spread: (6.50 - 3.00)*100 = $350 value vs $424 cost => -$74.00
+                self.assertAlmostEqual(
+                    mtm_res["mtm"]["marks"]["JDB-2026-12-09-MCD-IBKR"]["unrealized_pnl_usd"], -74.0, places=2
+                )
+                # XSP credit spread: $300 initial credit - (5.00 - 3.50)*100 ($150 close) => +$150.00
+                self.assertAlmostEqual(
+                    mtm_res["mtm"]["marks"]["VIX-2026-12-20-XSP-IBKR"]["unrealized_pnl_usd"], 150.0, places=2
+                )
+                j_marks = mtm_res["state"]["journal"]["open_marks"]
+                self.assertAlmostEqual(j_marks["JDB-2026-12-09-MCD-IBKR"]["unrealized_pnl_usd"], -74.0, places=2)
+                self.assertEqual(j_marks["JDB-2026-12-09-MCD-IBKR"]["pricing_source"], "ibkr_delayed")
+                self.assertAlmostEqual(j_marks["VIX-2026-12-20-XSP-IBKR"]["unrealized_pnl_usd"], 150.0, places=2)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

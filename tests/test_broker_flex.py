@@ -133,7 +133,7 @@ class TestBrokerFlexSync(unittest.TestCase):
         self.assertEqual(snap["closed_trades"][0]["realized_pnl_base"], 145.0)
         self.assertEqual(snap["closed_trades"][0]["commission_base"], -1.15)
 
-        # Test two-step SendRequest -> 1019 pending -> GetStatement retry flow
+        # Test two-step SendRequest -> legacy gdcdyn canonicalized to ndcdyn -> 1019 pending -> GetStatement retry flow
         send_resp = (
             "<FlexStatementResponse><Status>Success</Status>"
             "<ReferenceCode>REF123456</ReferenceCode>"
@@ -141,15 +141,30 @@ class TestBrokerFlexSync(unittest.TestCase):
             "</FlexStatementResponse>"
         )
         pending_resp = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1019</ErrorCode><ErrorMessage>Generating</ErrorMessage></FlexStatementResponse>"
+        called_urls: list[str] = []
+        responses = iter([send_resp, RuntimeError("IBKR Flex connection failed for ndcdyn (transient)"), pending_resp, SAMPLE_FLEX_XML])
+
+        def _fake_get(url: str, *, timeout: float = 15.0) -> str:
+            called_urls.append(url)
+            nxt = next(responses)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
         with (
             mock.patch.dict(os.environ, {"IBKR_FLEX_TOKEN": "ValidToken1234567890", "IBKR_FLEX_QUERY_ID": "123456"}),
             mock.patch("options_lab.broker.ibkr_flex._validate_pinned_flex_url", side_effect=lambda u, **kw: u),
-            mock.patch("options_lab.broker.ibkr_flex._flex_https_get_xml", side_effect=[send_resp, pending_resp, SAMPLE_FLEX_XML]),
+            mock.patch("options_lab.broker.ibkr_flex._flex_https_get_xml", side_effect=_fake_get),
         ):
-            adapter = IBKRFlexAdapter(poll_attempts=3, poll_delay_sec=0.0)
+            adapter = IBKRFlexAdapter(poll_attempts=4, poll_delay_sec=0.0)
             self.assertTrue(adapter.is_configured)
             fetched = adapter.fetch_snapshot()
             self.assertEqual(fetched["masked_account_id"], "U***543")
+            # Legacy gdcdyn URL returned by SendRequest MUST be canonicalized to ndcdyn
+            self.assertTrue(
+                all(u.startswith("https://ndcdyn.interactivebrokers.com/") for u in called_urls),
+                f"Expected canonical ndcdyn URLs only, got: {called_urls}",
+            )
 
         # Non-destructive reconciliation preserves manual + IKE positions and is strictly idempotent
         with tempfile.TemporaryDirectory() as tmp:
@@ -201,11 +216,15 @@ class TestBrokerFlexSync(unittest.TestCase):
             self.assertIn("JDB-2026-12-10-NVDA", ids1)
             self.assertIn("HAA-2026-12-01-EXUS", ids1)
 
-            # Second apply is 100% idempotent (zero duplicates)
-            applied2 = apply_flex_reconciliation(pos_path, snap)
+            # Second apply is 100% idempotent (zero duplicates) and still refreshes broker_mark_as_of
+            snap_same_day = dict(snap)
+            snap_same_day["as_of"] = "2026-12-28"
+            applied2 = apply_flex_reconciliation(pos_path, snap_same_day)  # type: ignore[arg-type]
             self.assertEqual(len(applied2["new_open_positions"]), 0)
             self.assertEqual(len(applied2["new_closed_trades"]), 0)
             self.assertEqual(len(load_positions(pos_path)), 5)
+            spxs_after = next(p for p in load_positions(pos_path) if p.symbol == "SPXS")
+            self.assertEqual(spxs_after.broker_mark_as_of, "2026-12-28")
 
             # When MES disappears from next Flex snapshot, ONLY MES closes; manual NVDA & IKE EXUS stay open
             snap_next = dict(snap)
@@ -274,6 +293,19 @@ class TestBrokerFlexSync(unittest.TestCase):
                     raw_meta = ctrl.db.get_meta("broker_status_json") or ""
                     self.assertIn("U***543", raw_meta)
                     self.assertNotIn("U9876543", raw_meta)
+
+                # Upstream Flex RuntimeError returns clean redacted 502 instead of generic 500
+                with mock.patch.object(
+                    ctrl.broker,
+                    "fetch_snapshot",
+                    side_effect=RuntimeError("IBKR Flex connection failed for https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement (timeout)"),
+                ):
+                    conn.request("POST", "/api/broker/preview", body="{}", headers=hdrs)
+                    err_resp = conn.getresponse()
+                    err_data = json.loads(err_resp.read().decode("utf-8"))
+                    self.assertEqual(err_resp.status, 502)
+                    self.assertFalse(err_data["ok"])
+                    self.assertIn("IBKR Flex connection failed", err_data["error"])
                 conn.close()
             finally:
                 srv.shutdown()

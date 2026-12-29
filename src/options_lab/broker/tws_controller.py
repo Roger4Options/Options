@@ -20,6 +20,7 @@ from options_lab.broker.ibkr_tws import (
     validate_loopback_host,
     validate_tws_port,
 )
+from options_lab.broker.live_mtm import mark_open_positions_tws
 from options_lab.broker.quote_calibration import record_quote_calibration
 from options_lab.broker.quote_chain import (
     build_jade_lizard_legs,
@@ -31,9 +32,11 @@ from options_lab.broker.quote_chain import (
 from options_lab.broker.types import (
     BrokerStatusDict,
     LiveChainQuoteResultDict,
+    LiveOpenMtmResultDict,
     OptionLegRequestDict,
     TWSStatusDict,
 )
+from options_lab.portfolio.positions import load_positions
 
 
 def get_flex_broker_status(ctrl: Any) -> BrokerStatusDict:
@@ -338,4 +341,35 @@ def quote_broker_chain(ctrl: Any, body: Mapping[str, Any]) -> LiveChainQuoteResu
     pos_path = getattr(ctrl, "positions_path", None)
     if pos_path is not None and str(res.get("pricing_source") or "").startswith("ibkr_"):
         record_quote_calibration(pos_path.parent / "quote_calibration.jsonl", res)
+    return res
+
+
+def refresh_open_positions_mtm(ctrl: Any) -> LiveOpenMtmResultDict:
+    """Mark eligible open option spreads intraday via read-only IB Gateway / TWS and cache in SQLite meta."""
+    positions = load_positions(ctrl.positions_path)
+    res = mark_open_positions_tws(ctrl.tws, positions)
+    open_ids = {p.id for p in positions if p.status == "open"}
+    raw_prev = ctrl.db.get_meta("tws_open_marks_json") or "{}"
+    try:
+        prev = json.loads(raw_prev)
+        merged = {k: v for k, v in prev.items() if k in open_ids} if isinstance(prev, dict) else {}
+    except (ValueError, TypeError):
+        merged = {}
+    if res["marks"]:
+        for pid, entry in res["marks"].items():
+            if pid in open_ids:
+                merged[pid] = entry
+        ctrl.db.set_meta("tws_open_marks_json", json.dumps(merged, allow_nan=False))
+    if res["connected"]:
+        status = ctrl.tws.get_status()
+        public_meta = {
+            "connected": status["connected"],
+            "account_mode": status["account_mode"],
+            "masked_account_id": status["masked_account_id"],
+            "host": status["host"],
+            "port": status["port"],
+            "market_data_type": status["market_data_type"],
+            "last_check_at": status["last_check_at"],
+        }
+        ctrl.db.set_meta("tws_status_json", json.dumps(public_meta, allow_nan=False))
     return res

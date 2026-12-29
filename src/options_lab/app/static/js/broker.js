@@ -421,6 +421,7 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
   let pendingDiff = null;
   let busy = false;
   let twsBusy = false;
+  let mtmBusy = false;
   let popoverOpen = false;
   let alignHaaChecked = false;
   let syncFxChecked = true;
@@ -610,6 +611,39 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     }
   }
 
+  async function refreshLiveMtm() {
+    if (mtmBusy) return;
+    const btn = document.getElementById("btnRefreshLiveMtm");
+    mtmBusy = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Marking via IBKR...";
+    }
+    try {
+      if (onMutation) onMutation();
+      const res = await api("/api/broker/tws/refresh-mtm", "POST", {}, { timeoutMs: 35000 });
+      if (onMutation) onMutation();
+      if (res.state) renderAll(res.state, true);
+      const m = res.mtm || {};
+      const warns = Array.isArray(m.warnings) ? m.warnings : [];
+      if (Number(m.marked_count || 0) > 0) {
+        const suffix = warns.length ? ` (${warns[0]})` : "";
+        showToast(`Live IBKR MTM updated for ${m.marked_count}/${m.eligible_count} open spread(s).${suffix}`, "success");
+      } else {
+        showToast(warns[0] || "Could not refresh IBKR MTM — check IB Gateway Paper.", "warn");
+      }
+    } catch (err) {
+      showToast(err.message || "IBKR Live MTM failed.", "error");
+    } finally {
+      mtmBusy = false;
+      const curBtn = document.getElementById("btnRefreshLiveMtm");
+      if (curBtn) {
+        curBtn.disabled = false;
+        curBtn.textContent = "Live MTM (IB Gateway)";
+      }
+    }
+  }
+
   return {
     bindEvents,
     renderCurrent,
@@ -620,6 +654,7 @@ export function createBrokerModule({ api, showToast, getState, renderAll, onMuta
     applySync,
     cancelPreview,
     connectTws,
+    refreshLiveMtm,
     quoteStrategyChain,
   };
 }

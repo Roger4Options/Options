@@ -614,8 +614,12 @@ def build_dashboard_snapshot(
                 live_quotes[k] = LiveQuote(**{fk: v[fk] for fk in _LIVE_QUOTE_FIELDS})
             except (TypeError, ValueError):
                 continue
+    tws_marks = _safe_json_dict(meta.get("tws_open_marks_json"), "tws_open_marks_json")
     journal = compute_portfolio_analytics(
-        positions, live_quotes, initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
+        positions,
+        live_quotes,
+        initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0),
+        live_tws_marks=tws_marks or None,
     )
 
     eff_cache_dir = cache_dir if cache_dir is not None else (positions_path.parent / "cache")

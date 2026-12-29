@@ -8,8 +8,10 @@ and are re-exported here for 100% backward compatibility.
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import io
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -52,12 +54,44 @@ from options_lab.core.types import (
 from options_lab.portfolio.positions import Position
 
 
+def _resolve_fresh_tws_mark(
+    pos: Position,
+    live_tws_marks: Mapping[str, object] | None,
+    now_utc: dt.datetime,
+) -> tuple[float | None, str | None, str | None]:
+    """Return `(pnl_usd, pricing_source, as_of)` if a fresh (<18h) TWS mark exists and is not older than Flex."""
+    if not live_tws_marks:
+        return None, None, None
+    raw = live_tws_marks.get(pos.id)
+    if not isinstance(raw, Mapping):
+        return None, None, None
+    raw_pnl = raw.get("unrealized_pnl_usd")
+    if not isinstance(raw_pnl, int | float) or isinstance(raw_pnl, bool) or not math.isfinite(float(raw_pnl)):
+        return None, None, None
+    as_of = str(raw.get("as_of") or "").strip()
+    if as_of:
+        try:
+            ts = dt.datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=dt.UTC)
+            if (now_utc - ts).total_seconds() > 18 * 3600:
+                return None, None, None
+        except ValueError:
+            pass
+        if pos.broker_mark_as_of and as_of[:10] < str(pos.broker_mark_as_of)[:10]:
+            return None, None, None
+    src = str(raw.get("pricing_source") or "ibkr_delayed")
+    return float(raw_pnl), src, as_of or None
+
+
 def compute_portfolio_analytics(
     positions: list[Position],
     live_quotes: dict[str, LiveQuote],
     initial_capital: float = 20_000.0,
+    live_tws_marks: Mapping[str, object] | None = None,
 ) -> PortfolioAnalyticsDict:
     """Compute open unrealized marks + closed-trade journal metrics & realized equity curve."""
+    now_utc = dt.datetime.now(dt.UTC)
     open_pos = [p for p in positions if p.status == "open"]
     closed_pos = sorted(
         [p for p in positions if p.status == "closed"],
@@ -83,7 +117,14 @@ def compute_portfolio_analytics(
         for slv_id in ("haa", "jdb", "timeflies", "mean_reversion", "jade_lizard", "vix_curl")
     }
     for p in open_pos:
-        unrl = _estimate_open_unrealized(p, live_quotes.get(p.symbol.upper()))
+        tws_pnl, tws_src, tws_asof = _resolve_fresh_tws_mark(p, live_tws_marks, now_utc)
+        unrl = _estimate_open_unrealized(
+            p,
+            live_quotes.get(p.symbol.upper()),
+            live_tws_pnl_usd=tws_pnl,
+            live_tws_source=tws_src,
+            live_tws_as_of=tws_asof,
+        )
         mpot = _estimate_open_max_potential(p)
         dte_info = _compute_open_dte(p)
         qtp = _evaluate_quick_tp_50(p, unrl["unrealized_pnl_usd"], unrl["unrealized_bp_pct"])
@@ -104,6 +145,11 @@ def compute_portfolio_analytics(
             "dte_label": dte_info["dte_label"],
             "quick_tp_50": qtp,
         }
+        if unrl.get("pricing_source"):
+            mk["pricing_source"] = str(unrl["pricing_source"])
+        eff_asof = tws_asof or p.broker_mark_as_of
+        if eff_asof:
+            mk["mark_as_of"] = str(eff_asof)
         open_marks[p.id] = mk
         r_u = float(p.risk_usd or 0.0)
         bp_u = float(p.buying_power_usd or p.risk_usd or 0.0)

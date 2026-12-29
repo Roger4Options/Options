@@ -669,6 +669,7 @@ function dispatchDataAction(el, e) {
     case "broker-apply": brokerMod.applySync(); break;
     case "broker-cancel": brokerMod.cancelPreview(); break;
     case "broker-tws-connect": brokerMod.connectTws(); break;
+    case "broker-tws-mtm": brokerMod.refreshLiveMtm(); break;
     case "quote-strategy-chain": brokerMod.quoteStrategyChain(el.dataset.kind || ""); break;
     default: break;
   }

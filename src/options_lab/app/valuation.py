@@ -428,6 +428,7 @@ def _estimate_open_unrealized(
     *,
     live_tws_pnl_usd: float | None = None,
     live_tws_source: str | None = None,
+    live_tws_as_of: str | None = None,
 ) -> OpenUnrealizedDict:
     """
     Compute live unrealized PnL ($ and R-multiple) for any open position:
@@ -445,6 +446,8 @@ def _estimate_open_unrealized(
         upnl = round(float(live_tws_pnl_usd), 2)
         src = live_tws_source or "ibkr_live"
         lbl = "LIVE IBKR TWS mark" if src == "ibkr_live" else "DELAYED IBKR TWS mark"
+        if live_tws_as_of:
+            lbl = f"{lbl} ({live_tws_as_of})"
         return {
             "live_price": live_px,
             "unrealized_pnl_usd": upnl,

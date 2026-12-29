@@ -301,6 +301,11 @@ def _post_broker_quote_chain(ctrl: Any, body: Mapping[str, Any]) -> ApiResponseD
     return {"ok": True, "chain": chain}
 
 
+def _post_broker_tws_refresh_mtm(ctrl: Any, _body: Mapping[str, Any]) -> ApiResponseDict:
+    mtm = ctrl.refresh_open_positions_mtm()
+    return {"ok": True, "mtm": mtm, "state": ctrl.get_state()}
+
+
 _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]] = {
     "/api/sync": _post_sync,
     "/api/custom-sync": _post_custom_sync,
@@ -309,6 +314,7 @@ _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]]
     "/api/broker/preview": _post_broker_preview,
     "/api/broker/sync": _post_broker_sync,
     "/api/broker/tws/connect": _post_broker_tws_connect,
+    "/api/broker/tws/refresh-mtm": _post_broker_tws_refresh_mtm,
     "/api/broker/quote-chain": _post_broker_quote_chain,
     "/api/tools/spread-check": _post_spread_check,
     "/api/signals/fill": _post_signals_fill,
@@ -327,6 +333,21 @@ _POST_API_ROUTES: dict[str, Callable[[Any, Mapping[str, Any]], ApiResponseDict]]
     "/api/alerts/ack": _post_alerts_ack,
     "/api/actions/send-digest": _post_send_digest,
 }
+
+
+def _handle_post_exception(h: Any, path: str, exc: Exception) -> None:
+    if isinstance(exc, BrokenPipeError | ConnectionResetError | ConnectionAbortedError):
+        logger.debug("Client aborted POST %s", path)
+        return
+    if isinstance(exc, ValueError | KeyError | TypeError):
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+        return
+    if isinstance(exc, RuntimeError) and path.startswith("/api/broker/"):
+        logger.warning("Broker request failed on %s: %s", path, exc)
+        h._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_GATEWAY)
+        return
+    logger.exception("Unhandled error in POST %s", path)
+    h._send_json({"ok": False, "error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
 def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
@@ -483,12 +504,7 @@ def _make_handler(ctrl: Any) -> type[BaseHTTPRequestHandler]:
                 return
             try:
                 self._send_json(handler_fn(ctrl, body))
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                logger.debug("Client aborted POST %s", path)
-            except (ValueError, KeyError, TypeError) as exc:
-                self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-            except Exception:
-                logger.exception("Unhandled error in POST %s", path)
-                self._send_json({"ok": False, "error": "Internal server error."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+            except Exception as exc:
+                _handle_post_exception(self, path, exc)
 
     return Handler

@@ -217,9 +217,21 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     let markHtml = `<span class="muted">${esc(mk.mark_note || "—")}</span>`;
     if (mk.unrealized_pnl_usd != null) {
       const col = mk.unrealized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
-      const markBadge = mk.is_estimate
-        ? `<span class="badge b-approach" title="${esc(mk.mark_note)}">Est.</span>`
-        : `<span class="badge b-entry" title="${esc(mk.mark_note)}">Exact</span>`;
+      const psrc = String(mk.pricing_source || "").toLowerCase();
+      const shortDate = mk.mark_as_of ? String(mk.mark_as_of).slice(5, 10) : "";
+      let markBadge;
+      if (psrc === "ibkr_live") {
+        markBadge = `<span class="badge b-entry" title="${esc(mk.mark_note)}">TWS Live</span>`;
+      } else if (psrc === "ibkr_delayed") {
+        markBadge = `<span class="badge b-entry" title="${esc(mk.mark_note)}">TWS MTM</span>`;
+      } else if (psrc === "ibkr_flex") {
+        const flexLbl = shortDate ? `Flex ${shortDate}` : "Flex EOD";
+        markBadge = `<span class="badge b-neutral" title="${esc(mk.mark_note)}">${esc(flexLbl)}</span>`;
+      } else if (mk.is_estimate) {
+        markBadge = `<span class="badge b-approach" title="${esc(mk.mark_note)}">Est.</span>`;
+      } else {
+        markBadge = `<span class="badge b-entry" title="${esc(mk.mark_note)}">Exact</span>`;
+      }
       const pctMain = mk.unrealized_bp_pct != null ? `${mk.unrealized_bp_pct >= 0 ? "+" : ""}${mk.unrealized_bp_pct}% on BP` : `${mk.unrealized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(mk.unrealized_pnl_usd)}`;
       const subDetails = `${mk.unrealized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(mk.unrealized_pnl_usd)}${mk.unrealized_r != null ? ` · ${mk.unrealized_r >= 0 ? "+" : ""}${mk.unrealized_r}R` : ""}`;
       markHtml = `

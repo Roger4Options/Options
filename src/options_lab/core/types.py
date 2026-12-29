@@ -168,6 +168,8 @@ class OpenPositionMarkDict(TypedDict):
     days_to_exit: int | None
     dte_label: str | None
     quick_tp_50: QuickTP50Dict
+    pricing_source: NotRequired[str]
+    mark_as_of: NotRequired[str]
 
 
 # ---------------------------------------------------------------------------
@@ -868,6 +870,7 @@ class ApiResponseDict(TypedDict, total=False):
     broker_status: Any
     tws_status: Any
     chain: Any
+    mtm: Any
     diff: Any
 
 

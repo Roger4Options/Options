@@ -81,9 +81,13 @@ from options_lab.broker.tws_controller import (
 from options_lab.broker.tws_controller import (
     quote_broker_chain as _quote_broker_chain,
 )
+from options_lab.broker.tws_controller import (
+    refresh_open_positions_mtm as _refresh_open_positions_mtm,
+)
 from options_lab.broker.types import (
     BrokerStatusDict,
     LiveChainQuoteResultDict,
+    LiveOpenMtmResultDict,
     ReconcileDiffDict,
     TWSStatusDict,
 )
@@ -448,6 +452,10 @@ class SignalAppController:
     def quote_broker_chain(self, body: Mapping[str, Any]) -> LiveChainQuoteResultDict:
         with self._tws_lock:
             return _quote_broker_chain(self, body)
+
+    def refresh_open_positions_mtm(self) -> LiveOpenMtmResultDict:
+        with self._tws_lock:
+            return _refresh_open_positions_mtm(self)
 
     def _active_account_usd(self) -> float:
         cap_raw = self.db.get_meta("capital_summary_json") or "{}"
