@@ -100,10 +100,22 @@ class TestIntegrationAndE2E(unittest.TestCase):
 
                 from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, generate_synthetic_rut_daily_bars
 
-                synth_bars, synth_vol = generate_synthetic_rut_daily_bars(n_days=120)
-                with mock.patch(
-                    "options_lab.app.sync.load_symbol_and_vol_series",
-                    return_value=(synth_bars, synth_vol, SYMBOL_PROFILES["XSP"]),
+                synth_bars, synth_vol = generate_synthetic_rut_daily_bars(n_days=260)
+                with (
+                    mock.patch(
+                        "options_lab.app.sync.load_symbol_and_vol_series",
+                        return_value=(synth_bars, synth_vol, SYMBOL_PROFILES["XSP"]),
+                    ),
+                    mock.patch(
+                        "options_lab.core.data.fetch_yahoo_bars",
+                        return_value=synth_bars,
+                    ),
+                    mock.patch(
+                        "options_lab.app.watcher.fetch_live_quotes",
+                        return_value={
+                            "XSP": LiveQuote("XSP", 600.0, 602.0, 598.0, 599.0, 0.17, "REGULAR", "2026-12-28T15:00:00+00:00")
+                        },
+                    ),
                 ):
                     code_tf, res_tf = _http_json(
                         f"{base}/api/custom-sync",

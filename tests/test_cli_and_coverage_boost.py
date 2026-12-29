@@ -418,7 +418,10 @@ class TestCLIRoutingAndCoverage(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ctrl.sync_custom({"strategy": "jdb", "account": 20000, "jdb_instrument": "invalid_mode"})
                 syn_d = _make_daily(260, 100.0, 0.002)
-                with mock.patch("options_lab.core.data.load_or_fetch_yahoo_bars", return_value=syn_d):
+                with (
+                    mock.patch("options_lab.core.data.load_or_fetch_yahoo_bars", return_value=syn_d),
+                    mock.patch("options_lab.app.visualizer.load_or_fetch_yahoo_bars", return_value=syn_d),
+                ):
                     insp = ctrl.discovery_inspect_symbol("RR.L")
                     self.assertEqual(insp["symbol"], "RR.L")
                     ch = ctrl.discovery_chart("RR.L")
