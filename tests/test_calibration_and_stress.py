@@ -109,10 +109,73 @@ class TestCalibrationAndStress(unittest.TestCase):
         self.assertEqual(len(scenarios), 4)
         by_id = {s["id"]: s for s in scenarios}
         # Crash (-10%): short QQQ profits strongly (outweighing XSP put spread downside)
-        self.assertGreater(by_id["crash_10"]["pnl_usd"], 1000.0)
+        self.assertGreater(by_id["crash_10"]["pnl_usd"], 800.0)
         # Squeeze (+10%): QQQ defined loss strictly capped at -$600 remaining risk; JL has zero upside loss!
         self.assertGreaterEqual(by_id["squeeze_10"]["pnl_usd"], -600.0)
         self.assertIn("QQQ", by_id["crash_10"]["dominant_driver"])
+
+    def test_option_spread_stress_uses_bs_strikes_and_dte_not_expiry_max(self) -> None:
+        # OTM Bear Put Spread (QQQ 600P/540P @ spot 678, 170 DTE, currently worth $731 -> -$679 unrealized)
+        pos = Position(
+            id="JDB-QQQ-OTM",
+            sleeve="jdb",
+            status="open",
+            symbol="QQQ",
+            category="US_Indices",
+            instrument="option_spread",
+            direction="short",
+            qty=1,
+            entry_date="2026-12-10",
+            buying_power_usd=1410.0,
+            risk_usd=1410.0,
+            entry_price=631.5,
+            exit_by_date="2027-06-17",
+            notes="QQQ 2027-06-17 Bear Put Spread 600P/540P",
+        )
+        exp = compute_directional_exposure([pos], jdb_capital=17_000.0)
+        exp["position_correlations"] = [
+            {
+                "symbol": "QQQ",
+                "direction": "SHORT",
+                "risk_usd": 1410.0,
+                "corr_spy": 0.94,
+                "beta_spy": 1.45,
+                "max_peer_corr": None,
+                "max_peer_symbol": None,
+                "is_correlated": True,
+                "method": "empirical_252d",
+            }
+        ]
+        marks = {
+            "JDB-QQQ-OTM": {
+                "live_price": 678.7,
+                "unrealized_pnl_usd": -679.0,
+                "unrealized_r": -0.48,
+                "unrealized_bp_pct": -48.2,
+                "underlying_move_pct": 7.5,
+                "is_estimate": False,
+                "mark_note": "Flex",
+                "max_profit_usd": 4590.0,
+                "max_rr": 3.3,
+                "max_return_bp_pct": 325.0,
+                "max_potential_note": "",
+                "dte": 170,
+                "days_to_exit": 170,
+                "dte_label": "170d",
+                "quick_tp_50": {"triggered": False, "badge": None, "note": None},
+            }
+        }
+        by_id = {s["id"]: s for s in compute_portfolio_stress([pos], marks, exp, account_usd=20_000.0)}
+        # On SPY -10% (QQQ -14.5% -> ~580 with 170 DTE remaining), instant BS gain must be realistic (~$1,500-$2,800),
+        # NEVER close to full expiry max gain ($5,269)
+        self.assertGreater(by_id["crash_10"]["pnl_usd"], 1200.0)
+        self.assertLess(by_id["crash_10"]["pnl_usd"], 3200.0)
+        # On SPY -5% (QQQ ~629, still OTM above 600P), instant BS gain must be modest (<$1,500)
+        self.assertGreater(by_id["pullback_5"]["pnl_usd"], 400.0)
+        self.assertLess(by_id["pullback_5"]["pnl_usd"], 1500.0)
+        # On SPY +10%, loss strictly capped at remaining value (-$731)
+        self.assertLess(by_id["squeeze_10"]["pnl_usd"], -300.0)
+        self.assertGreaterEqual(by_id["squeeze_10"]["pnl_usd"], -731.0)
 
     def test_quote_calibration_recorder_ignores_bs_and_summarizes_live(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

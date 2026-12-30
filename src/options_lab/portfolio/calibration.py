@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
@@ -14,8 +16,11 @@ from options_lab.core.calibration_types import (
     SleeveCalibrationDict,
     StressScenarioDict,
 )
+from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.core.types import DirectionalExposureDict, OpenPositionMarkDict
 from options_lab.portfolio.positions import Position
+
+_SPREAD_STRIKE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([CP])\s*/\s*(\d+(?:\.\d+)?)\s*([CP])", re.IGNORECASE)
 
 SAFE_HARBOR_CASH_ETFS: frozenset[str] = frozenset({"IB01", "XEON", "BIL", "SHV", "SGOV", "CSH2"})
 NON_EQUITY_HEDGE_SYMS: frozenset[str] = frozenset({"GLD", "SLV", "TLT", "IEF", "UUP", "SGLD", "EGLN", "SXRM", "CBU7"})
@@ -48,6 +53,141 @@ def _wilson_90_ci(wins: int, total: int) -> tuple[float, float]:
     center = (p + (z * z) / (2.0 * total)) / denom
     half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * total)) / total)) / denom
     return round(max(0.0, center - half) * 100.0, 1), round(min(1.0, center + half) * 100.0, 1)
+
+
+def _parse_spread_spec(
+    pos: Position,
+    spot: float,
+) -> tuple[float, float, Literal["call", "put"], bool]:
+    """Return `(k_long, k_short, opt_type, is_credit)` from position notes or realistic fallback strikes."""
+    direction = (pos.direction or "short").strip().lower()
+    low_notes = (pos.notes or "").lower()
+    m = _SPREAD_STRIKE_RE.search(pos.notes or "")
+    if m and m.group(2).upper() == m.group(4).upper():
+        k1, k2 = float(m.group(1)), float(m.group(3))
+        if k1 > 0 and k2 > 0 and abs(k1 - k2) > 1e-6:
+            opt_t: Literal["call", "put"] = "call" if m.group(2).upper() == "C" else "put"
+            lo, hi = min(k1, k2), max(k1, k2)
+            is_credit = (
+                "credit" in low_notes
+                or "bull put" in low_notes
+                or "bear call" in low_notes
+                or (direction == "long" and opt_t == "put")
+                or (direction == "short" and opt_t == "call")
+            )
+            if opt_t == "put":
+                return (lo, hi, opt_t, True) if is_credit else (hi, lo, opt_t, False)
+            return (hi, lo, opt_t, True) if is_credit else (lo, hi, opt_t, False)
+
+    # Fallback when manual spread notes omit explicit strikes
+    if direction == "long":
+        return spot * 1.02, spot * 1.20, "call", False
+    return spot * 0.96, spot * 0.80, "put", False
+
+
+def _calibrate_spread_iv(
+    spot: float,
+    k_long: float,
+    k_short: float,
+    t_yr: float,
+    opt_t: Literal["call", "put"],
+    is_credit: bool,
+    target_val_sh: float | None,
+    fallback_iv: float,
+) -> float:
+    """Calibrate baseline IV to match current spread market value (12-step bisection, monotonic for OTM spreads)."""
+    if target_val_sh is None or target_val_sh <= 0.02:
+        return fallback_iv
+
+    def _val(sig: float) -> float:
+        p_long = bs_price(spot, k_long, t_yr, 0.045, sig, opt_t)
+        p_short = bs_price(spot, k_short, t_yr, 0.045, sig, opt_t)
+        return max(0.0, (p_short - p_long) if is_credit else (p_long - p_short))
+
+    lo, hi = 0.08, 1.40
+    v_lo, v_hi = _val(lo), _val(hi)
+    if target_val_sh <= min(v_lo, v_hi) or target_val_sh >= max(v_lo, v_hi):
+        return fallback_iv
+    increasing = v_hi >= v_lo
+    for _ in range(12):
+        mid = 0.5 * (lo + hi)
+        v_mid = _val(mid)
+        if (v_mid < target_val_sh) == increasing:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def _estimate_option_spread_shock_pnl(
+    pos: Position,
+    mark: OpenPositionMarkDict | None,
+    eff_beta: float,
+    spy_shock: float,
+    vix_shock_pts: float,
+) -> float:
+    """Reprice a vertical option spread instantaneously with Black-Scholes at actual strikes & remaining DTE."""
+    bp = max(float(pos.buying_power_usd or 0.0), 0.0)
+    risk = max(float(pos.risk_usd or bp), 0.0)
+    raw_unrl = mark.get("unrealized_pnl_usd") if mark else None
+    cur_unrl = float(raw_unrl) if raw_unrl is not None else 0.0
+    qty = max(1, int(pos.qty or 1))
+
+    live_px = mark.get("live_price") if mark else None
+    spot = float(live_px) if (live_px is not None and float(live_px) > 0) else float(pos.entry_price or 0.0)
+    if spot <= 0:
+        spot = 100.0
+
+    raw_dte = mark.get("dte") if mark else None
+    dte_days = int(raw_dte) if (raw_dte is not None and int(raw_dte) > 0) else 0
+    if dte_days <= 0 and pos.exit_by_date:
+        try:
+            dte_days = max(1, (dt.date.fromisoformat(pos.exit_by_date[:10]) - dt.date.today()).days)
+        except ValueError:
+            dte_days = 0
+    t_yr = max(1, dte_days or 120) / 365.0
+
+    k_long, k_short, opt_t, is_credit = _parse_spread_spec(pos, spot)
+    width_usd = abs(k_long - k_short) * 100.0 * qty
+    if is_credit:
+        entry_credit_usd = max(0.0, width_usd - bp)
+        cur_close_usd = max(0.0, entry_credit_usd - cur_unrl)
+        target_sh: float | None = cur_close_usd / (100.0 * qty) if raw_unrl is not None else None
+    else:
+        cur_val_usd = max(0.0, bp + cur_unrl)
+        target_sh = cur_val_usd / (100.0 * qty) if raw_unrl is not None else None
+
+    if pos.model_entry_iv_pct is not None and pos.model_entry_iv_pct > 5.0:
+        base_fallback_iv = min(1.40, max(0.10, float(pos.model_entry_iv_pct) / 100.0))
+    else:
+        base_fallback_iv = min(0.65, max(0.20, 0.22 * max(0.8, abs(eff_beta))))
+
+    iv0 = _calibrate_spread_iv(spot, k_long, k_short, t_yr, opt_t, is_credit, target_sh, base_fallback_iv)
+    iv_beta = min(1.50, max(0.35, 0.55 + 0.35 * abs(eff_beta)))
+    iv1 = min(1.80, max(0.08, iv0 + (vix_shock_pts / 100.0) * iv_beta))
+    s1 = max(0.01, spot * (1.0 + eff_beta * spy_shock))
+
+    p0_l = bs_price(spot, k_long, t_yr, 0.045, iv0, opt_t)
+    p0_s = bs_price(spot, k_short, t_yr, 0.045, iv0, opt_t)
+    p1_l = bs_price(s1, k_long, t_yr, 0.045, iv1, opt_t)
+    p1_s = bs_price(s1, k_short, t_yr, 0.045, iv1, opt_t)
+
+    if is_credit:
+        v0 = max(0.0, p0_s - p0_l) * 100.0 * qty
+        v1 = max(0.0, p1_s - p1_l) * 100.0 * qty
+        dpnl = v0 - v1
+        rem_loss_floor = -max(0.0, risk + cur_unrl)
+        rem_upside = max(0.0, max(0.0, width_usd - bp) - cur_unrl)
+    else:
+        v0 = max(0.0, p0_l - p0_s) * 100.0 * qty
+        v1 = max(0.0, p1_l - p1_s) * 100.0 * qty
+        dpnl = v1 - v0
+        rem_loss_floor = -max(0.0, risk + cur_unrl)
+        raw_mp = mark.get("max_profit_usd") if mark else None
+        max_prof = float(raw_mp) if raw_mp is not None else max(0.0, width_usd - bp)
+        rem_upside = max(0.0, max_prof - cur_unrl)
+
+    return max(rem_loss_floor, min(rem_upside, dpnl))
 
 
 def _estimate_position_shock_pnl(
@@ -90,22 +230,9 @@ def _estimate_position_shock_pnl(
         frac = min(1.0, abs(sym_move) / 0.08)
         return max(-(risk + max(0.0, cur_unrl)), -risk * frac)
 
-    # 4. Defined-risk directional option spreads (JDB / VIX Curl B1)
+    # 4. Defined-risk directional option spreads (JDB / VIX Curl B1): real BS instant repricing
     if inst == "option_spread":
-        fav = sym_move * (sign or 1.0)
-        rem_loss_floor = -max(0.0, risk + cur_unrl)
-        raw_mp = mark.get("max_profit_usd") if mark else None
-        raw_max_prof = float(raw_mp) if raw_mp is not None else (risk * 3.0)
-        rem_upside = max(0.0, raw_max_prof - cur_unrl)
-        # Mild vega sensitivity on long vertical debit spreads (~1.2% of cost per VIX pt)
-        vega_adj = risk * 0.012 * vix_shock_pts if pos.sleeve == "jdb" else -risk * 0.015 * vix_shock_pts
-        if fav >= 0:
-            frac = min(1.0, fav / 0.15)
-            est = rem_upside * (frac**0.85) + vega_adj
-        else:
-            frac = min(1.0, abs(fav) / 0.12)
-            est = rem_loss_floor * (frac**0.85) + vega_adj * 0.5
-        return max(rem_loss_floor, min(rem_upside, est))
+        return _estimate_option_spread_shock_pnl(pos, mark, eff_beta, spy_shock, vix_shock_pts)
 
     # 5. CME Micro / E-Mini futures (stop-capped downside, linear upside)
     fav = sym_move * (sign or 1.0)
