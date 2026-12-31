@@ -1,8 +1,28 @@
 """Strict TypedDict schemas for Portfolio Stress Scenarios and Model-vs-Live Calibration."""
 
-from __future__ import annotations
+from typing import Literal, NotRequired, TypedDict
 
-from typing import Literal, TypedDict
+
+class SignalMaxReturnDict(TypedDict):
+    max_return_usd: float
+    max_r: float
+    trade_rr: NotRequired[float]
+    account_1r_usd: NotRequired[float]
+    risk_in_1r: NotRequired[float | None]
+    exceeds_1r: NotRequired[bool]
+    live_fut_risk_1x_usd: NotRequired[float | None]
+    live_fut_risk_in_1r: NotRequired[float | None]
+    live_fut_exceeds_1r: NotRequired[bool]
+    live_fut_micro: NotRequired[str | None]
+    live_fut_notional_usd: NotRequired[float | None]
+    return_on_bp_pct: float
+    return_on_risk_pct: float
+    return_on_acct_pct: float | None
+    risk_usd: float
+    bp_usd: float
+    instrument: str
+    basis: str
+    label: str
 
 
 class StressScenarioDict(TypedDict):

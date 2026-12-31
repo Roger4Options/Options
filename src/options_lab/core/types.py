@@ -9,7 +9,15 @@ import dataclasses
 from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
-from options_lab.core.calibration_types import ModelCalibrationDict, StressScenarioDict
+from options_lab.core.calibration_types import (
+    ModelCalibrationDict as ModelCalibrationDict,
+)
+from options_lab.core.calibration_types import (
+    SignalMaxReturnDict as SignalMaxReturnDict,
+)
+from options_lab.core.calibration_types import (
+    StressScenarioDict as StressScenarioDict,
+)
 
 # ---------------------------------------------------------------------------
 # Literal Domain Aliases
@@ -89,19 +97,6 @@ class CanonicalBacktestSummaryDict(TypedDict):
 # ---------------------------------------------------------------------------
 # Valuation & Open-Position Mark-to-Market Schemas
 # ---------------------------------------------------------------------------
-
-
-class SignalMaxReturnDict(TypedDict):
-    max_return_usd: float
-    max_r: float
-    return_on_bp_pct: float
-    return_on_risk_pct: float
-    return_on_acct_pct: float | None
-    risk_usd: float
-    bp_usd: float
-    instrument: str
-    basis: str
-    label: str
 
 
 class SignalSimPnlDict(TypedDict):

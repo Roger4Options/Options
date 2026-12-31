@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { esc, fmtUsd, humanInstrument, safeDecode, tip } from "../../src/options_lab/app/static/js/formatters.js";
+import { esc, fmtUsd, humanCategory, humanInstrument, safeDecode, tip } from "../../src/options_lab/app/static/js/formatters.js";
 import { api } from "../../src/options_lab/app/static/js/api.js";
 import { renderCardMiniViz, renderJournalCurve, renderTimefliesChart } from "../../src/options_lab/app/static/js/charts.js";
 import {
@@ -11,7 +11,7 @@ import {
   renderVixCurlSvg,
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
-import { renderRadarTableView } from "../../src/options_lab/app/static/js/action_desk.js";
+import { isFuturesSignal, renderRadarTableView, shortVehicleFlag } from "../../src/options_lab/app/static/js/action_desk.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
 import { createBrokerModule, renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
 import { pricingSourceBadge, renderLiveChainCard, renderTwsStatusCard } from "../../src/options_lab/app/static/js/tws_quotes.js";
@@ -877,6 +877,57 @@ test("renderRadarTableView renders compact 7-column layout and splits multi-leg 
     assert.ok(html.includes(">Fill<"));
     assert.ok(html.includes("Corr Cap (18.9%&gt;6%)"));
     assert.equal((html.match(/<td\b/g) || []).length, 7);
+
+    // CME Futures filter isolates direct =F futures and CME Micro/E-Mini signals cleanly
+    assert.equal(humanCategory("Futures_Energy"), "CME Futures · Energy");
+    assert.equal(shortVehicleFlag("CME Micro MCL (2x)"), "MCL 2x");
+    assert.equal(shortVehicleFlag("CME MGC (0x · >1R)"), "MGC 0x");
+    assert.equal(isFuturesSignal({ symbol: "CL=F", category: "Futures_Energy", payload: {} }), true);
+    assert.equal(isFuturesSignal({ symbol: "AAPL", category: "MegaCap_Growth", payload: { recommended_instrument: "option_spread" } }), false);
+    renderRadarTableView({
+      activeFilter: "FUTURES",
+      radarQuery: "",
+      signals: [
+        {
+          signal_key: "CL=F:W",
+          symbol: "CL=F",
+          category: "Futures_Energy",
+          state: "APPROACHING",
+          tier: "TIER1",
+          setup_type: "C2_FIB50_SHORT",
+          timeframe: "W",
+          direction: "short",
+          last_price: 80.39,
+          trigger_price: 82.0,
+          distance_pct: 2.0,
+          stop_price: 85.0,
+          k1_price: 75.0,
+          target_price: 62.0,
+          execution_summary: "SELL 1x MCL",
+          max_return: {
+            return_on_bp_pct: 250.0,
+            max_return_usd: 4252,
+            max_r: 8.3,
+            trade_rr: 3.4,
+            risk_usd: 1247,
+            account_1r_usd: 510,
+            risk_in_1r: 2.45,
+            exceeds_1r: true,
+            live_fut_micro: "MCL",
+            live_fut_risk_1x_usd: 1137,
+            live_fut_risk_in_1r: 2.23,
+            live_fut_exceeds_1r: true,
+          },
+          payload: { recommended_instrument: "cme_micro_future" },
+        },
+        { signal_key: "AAPL:W", symbol: "AAPL", category: "MegaCap_Growth", state: "ARMED", tier: "TIER2", setup_type: "C2_FIB50_SHORT", timeframe: "W", direction: "short", last_price: 230, trigger_price: 240, distance_pct: 4.3, stop_price: 250, k1_price: 210, target_price: 180, execution_summary: "Opts: Buy 235P", payload: { recommended_instrument: "option_spread" } },
+      ],
+    });
+    assert.ok(radarEl.innerHTML.includes("CL=F"));
+    assert.ok(radarEl.innerHTML.includes("CME Futures · Energy"));
+    assert.ok(radarEl.innerHTML.includes("+8.3R (3.4x R/R)"));
+    assert.ok(radarEl.innerHTML.includes("Live 1x MCL -2.23R"));
+    assert.ok(!radarEl.innerHTML.includes("AAPL"));
   } finally {
     globalThis.document = origDoc;
   }

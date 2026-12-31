@@ -558,7 +558,7 @@ def _is_equity_beta_category(category: str) -> bool:
     if not c or c in NON_EQUITY_CATEGORIES:
         return False
     low = c.lower()
-    if any(k in low for k in ("bond", "treasury", "rate", "commodit", "metal", "gold", "fx", "currency", "timeflies")):
+    if any(k in low for k in ("bond", "treasury", "rate", "commodit", "metal", "gold", "fx", "currency", "timeflies", "energy", "agri", "crypto")):
         return False
     return True
 

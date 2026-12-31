@@ -29,6 +29,7 @@ from options_lab.core.calendar import (
     to_ny_time as to_ny_time,
 )
 from options_lab.core.http import safe_http_get_json
+from options_lab.core.instruments import round_market_price
 
 logger = logging.getLogger(__name__)
 
@@ -131,10 +132,10 @@ def fetch_live_quote(symbol: str, timeout: float = 10.0) -> LiveQuote | None:
 
     return LiveQuote(
         symbol=symbol.upper(),
-        price=round(price, 2),
-        day_high=round(day_high, 2),
-        day_low=round(day_low, 2),
-        prev_close=round(prev_close, 2),
+        price=round_market_price(price),
+        day_high=round_market_price(day_high),
+        day_low=round_market_price(day_low),
+        prev_close=round_market_price(prev_close),
         change_pct=round(chg_pct, 2),
         market_state=str(meta.get("marketState", "UNKNOWN")),
         as_of=as_of,

@@ -117,11 +117,20 @@ export function createModalsModule({ api, showToast, openDialog, closeDialog, ge
     }
     const rawRecQty = pl.recommended_qty != null ? Number(pl.recommended_qty) : (pl.recommended_lots != null ? Number(pl.recommended_lots) : 1);
     document.getElementById("fQty").value = Number.isFinite(rawRecQty) ? rawRecQty : 1;
-    if (rawRecQty <= 0) {
+    const mr = sig.max_return || {};
+    const liveFutRisk = (mr.live_fut_risk_1x_usd != null && sig.tier !== "TIER2" && (instVal === "cme_micro_future" || instVal === "cme_emini_future"))
+      ? Number(mr.live_fut_risk_1x_usd)
+      : null;
+    if (liveFutRisk != null && mr.live_fut_exceeds_1r) {
+      document.getElementById("fillTicketPreview").textContent =
+        `⚠ WARNING: Live 1x ${mr.live_fut_micro || "Future"} stop risk at current price is ${fmtUsd(liveFutRisk)} (${mr.live_fut_risk_in_1r}R > 1R=${fmtUsd(mr.account_1r_usd)}). ${execSummary}`;
+    } else if (rawRecQty <= 0) {
       document.getElementById("fillTicketPreview").textContent = `⚠ WARNING: Recommended size is 0 (1 share/contract exceeds your 1R risk budget). Adjust quantity >= 1 only if overriding intentionally. ${execSummary}`;
     }
     const recBp = pl.recommended_bp_usd ?? pl.deployed_bp_usd ?? pl.default_risk_usd ?? 500;
-    const recRisk = pl.recommended_risk_usd ?? pl.risk_usd ?? pl.default_risk_usd ?? 500;
+    const recRisk = liveFutRisk != null
+      ? Math.max(liveFutRisk, Number(pl.recommended_risk_usd ?? 0))
+      : (pl.recommended_risk_usd ?? pl.risk_usd ?? pl.default_risk_usd ?? 500);
     document.getElementById("fBp").value = Math.round(Number(recBp) || 0);
     document.getElementById("fRisk").value = Math.round(Number(recRisk) || 0);
     document.getElementById("fComboABp").value = "";

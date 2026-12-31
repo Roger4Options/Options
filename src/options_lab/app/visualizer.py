@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from options_lab.core.data import load_or_fetch_yahoo_bars, resample_bars
+from options_lab.core.instruments import is_direct_future_symbol, round_market_price
 from options_lab.core.pricing import black_scholes_price, round_exchange_strike
 from options_lab.strategies.jdb.backtest import compute_bollinger, compute_ema, compute_rsi, compute_sma
 from options_lab.strategies.timeflies.advisor import TimeFliesAdvisorConfig, build_live_friday_ticket
@@ -149,17 +150,17 @@ def _compute_c2_fib_overlay(sig: Mapping[str, Any], trig: float, stop: float) ->
     if span <= 0 or anchor_l <= 0:
         return None
     return {
-        "anchor_high": round(anchor_h, 2),
-        "anchor_low": round(anchor_l, 2),
-        "golden_pocket_low": round(anchor_l + 0.50 * span, 2),
-        "golden_pocket_high": round(anchor_l + 0.618 * span, 2),
+        "anchor_high": round_market_price(anchor_h),
+        "anchor_low": round_market_price(anchor_l),
+        "golden_pocket_low": round_market_price(anchor_l + 0.50 * span),
+        "golden_pocket_high": round_market_price(anchor_l + 0.618 * span),
         "levels": [
-            {"ratio": "0.0%", "label": "0% Low", "price": round(anchor_l, 2), "role": "anchor"},
-            {"ratio": "38.2%", "label": "38.2%", "price": round(anchor_l + 0.382 * span, 2), "role": "minor"},
-            {"ratio": "50.0%", "label": "50.0% Entry", "price": round(anchor_l + 0.50 * span, 2), "role": "golden"},
-            {"ratio": "61.8%", "label": "61.8% Pocket", "price": round(anchor_l + 0.618 * span, 2), "role": "golden"},
-            {"ratio": "69.44%", "label": "69.44% SL", "price": round(anchor_l + 0.6944 * span, 2), "role": "stop"},
-            {"ratio": "100%", "label": "100% High", "price": round(anchor_h, 2), "role": "anchor"},
+            {"ratio": "0.0%", "label": "0% Low", "price": round_market_price(anchor_l), "role": "anchor"},
+            {"ratio": "38.2%", "label": "38.2%", "price": round_market_price(anchor_l + 0.382 * span), "role": "minor"},
+            {"ratio": "50.0%", "label": "50.0% Entry", "price": round_market_price(anchor_l + 0.50 * span), "role": "golden"},
+            {"ratio": "61.8%", "label": "61.8% Pocket", "price": round_market_price(anchor_l + 0.618 * span), "role": "golden"},
+            {"ratio": "69.44%", "label": "69.44% SL", "price": round_market_price(anchor_l + 0.6944 * span), "role": "stop"},
+            {"ratio": "100%", "label": "100% High", "price": round_market_price(anchor_h), "role": "anchor"},
         ],
     }
 
@@ -253,18 +254,18 @@ def _build_jdb_chart(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80
         series.append(
             {
                 "d": b.date.isoformat(),
-                "o": round(b.open, 2),
-                "h": round(b.high, 2),
-                "l": round(b.low, 2),
-                "c": round(b.close, 2),
-                "ema20": round(e20, 2) if e20 is not None else None,
-                "ema50": round(e50, 2) if e50 is not None else None,
-                "sma200": round(s200, 2) if s200 is not None else None,
-                "sma5": round(s5, 2) if s5 is not None else None,
+                "o": round_market_price(b.open),
+                "h": round_market_price(b.high),
+                "l": round_market_price(b.low),
+                "c": round_market_price(b.close),
+                "ema20": round_market_price(e20) if e20 is not None else None,
+                "ema50": round_market_price(e50) if e50 is not None else None,
+                "sma200": round_market_price(s200) if s200 is not None else None,
+                "sma5": round_market_price(s5) if s5 is not None else None,
                 "rsi2": round(float(r2), 1) if r2 is not None else None,
                 "rsi14": round(float(r14), 1) if r14 is not None else None,
-                "bbu": round(bu, 2) if bu is not None else None,
-                "bbl": round(bl, 2) if bl is not None else None,
+                "bbu": round_market_price(bu) if bu is not None else None,
+                "bbl": round_market_price(bl) if bl is not None else None,
             }
         )
 
@@ -314,11 +315,11 @@ def _build_jdb_chart(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80
             else None
         ),
         "levels": {
-            "live": round(live_px, 2),
-            "trigger": round(trig, 2),
-            "stop": round(stop, 2),
-            "k1": round(k1, 2),
-            "target": round(target, 2),
+            "live": round_market_price(live_px),
+            "trigger": round_market_price(trig),
+            "stop": round_market_price(stop),
+            "k1": round_market_price(k1),
+            "target": round_market_price(target),
         },
         "metrics": {
             "live_rr": _rr(live_px),
@@ -329,7 +330,7 @@ def _build_jdb_chart(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80
         "pricing_source": "bs_estimate",
         "spread_suggestions": (
             []
-            if sleeve == "mean_reversion"
+            if (sleeve == "mean_reversion" or is_direct_future_symbol(sym))
             else suggest_narrowed_spreads(
                 direction=direction,
                 ref_price=trig if (sig.get("tier") == "TIER2" and trig > 0) else live_px,

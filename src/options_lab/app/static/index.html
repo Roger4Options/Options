@@ -211,6 +211,7 @@
         <div class="radar-toolbar">
           <div class="filter-pills" id="filterTabs" role="group" aria-label="Filter watchlist by setup tier">
             <button type="button" class="tab active" data-filter="ALL" aria-pressed="true">All Active</button>
+            <button type="button" class="tab" data-filter="FUTURES" aria-pressed="false">CME Futures</button>
             <button type="button" class="tab" data-filter="TIER1" aria-pressed="false">Confirmed (Tier 1)</button>
             <button type="button" class="tab" data-filter="TIER2" aria-pressed="false">50% Fib Traps</button>
             <button type="button" class="tab" data-filter="POSSIBLE" aria-pressed="false">Developing</button>
@@ -274,7 +275,8 @@
             <select id="discUniverse" aria-label="Discovery Market Universe">
               <option value="eu_uk_leaders">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE, ASML.AS)</option>
               <option value="us_growth_leaders">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
-              <option value="global_all">Global All (~193 US + EU/UK Leaders)</option>
+              <option value="cme_futures">CME Micro &amp; Mini Futures (17: ES, NQ, GC, SI, CL, NG, 6E, ZN, ZC, BTC)</option>
+              <option value="global_all">Global All (~210 US, EU/UK Leaders &amp; CME Futures)</option>
               <option value="jdb_50">Core JDB 50 Watchlist</option>
             </select>
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;">
@@ -492,18 +494,19 @@
               <option value="auto">Auto-Suggest Most Efficient Instrument</option>
               <option value="both">EU Spreads + CME Micro &amp; E-Mini Futures</option>
               <option value="options">EU Vertical Option Spreads</option>
-              <option value="mes">CME Micro Futures (MES/MNQ/M2K/MYM/MGC)</option>
-              <option value="emini">CME Full E-Mini Futures (ES/NQ/RTY/YM/GC)</option>
+              <option value="mes">CME Micro Futures (MES/MNQ/MGC/MCL/M6E/XC/MBT)</option>
+              <option value="emini">CME Full Futures (ES/NQ/GC/CL/6E/ZN/ZC/BTC)</option>
               <option value="jdb_original">Original JDB (2/3 Shares + 1/3 Option Ladder)</option>
             </select>
           </div>
           <div class="form-row" id="rowWatchlist" style="grid-column: 1 / -1;">
             <label for="cWatchlist">Watchlist Universe Pack</label>
             <select id="cWatchlist">
-              <option value="config/watchlists/jdb_50.json">Core JDB 50 Watchlist</option>
+              <option value="config/watchlists/jdb_50.json">Core JDB 50 + All 17 CME Futures (Default)</option>
+              <option value="config/watchlists/cme_futures.json">CME Micro &amp; Mini Futures Only (17 contracts)</option>
               <option value="config/watchlists/eu_uk_leaders.json">EU &amp; UK Leaders (~60: RR.L, RHM.DE, ENR.DE)</option>
               <option value="config/watchlists/us_growth_leaders.json">US Growth Leaders (~85: GEV, VST, VRT, APP)</option>
-              <option value="config/watchlists/global_all.json">Global All (~193 US + EU/UK Leaders)</option>
+              <option value="config/watchlists/global_all.json">Global All (~210 US, EU/UK Leaders &amp; CME Futures)</option>
             </select>
           </div>
         </div>

@@ -19,14 +19,26 @@ import {
 } from "./formatters.js";
 import { renderCardMiniViz } from "./charts.js";
 
+export function isFuturesSignal(s) {
+  if (!s) return false;
+  const sym = String(s.symbol || "").toUpperCase();
+  const cat = String(s.category || "").toLowerCase();
+  const pl = s.payload || {};
+  const inst = String(pl.recommended_instrument || "").toLowerCase();
+  return sym.endsWith("=F") || cat.startsWith("futures_") || inst === "cme_micro_future" || inst === "cme_emini_future";
+}
+
 export function shortVehicleFlag(label) {
   if (!label) return "";
-  const paren = String(label).match(/\(([^)]+)\)/);
+  const txt = String(label);
+  const cme = txt.match(/^CME\s+(?:Micro|E-Mini)?\s*([A-Z0-9]+)\s*\((\d+x)/i);
+  if (cme) return `${cme[1]} ${cme[2]}`.slice(0, 10);
+  const paren = txt.match(/\(([^)]+)\)/);
   if (paren && paren[1]) return paren[1].trim().slice(0, 10);
-  const low = String(label).toLowerCase();
+  const low = txt.toLowerCase();
   if (low.includes("spread")) return "Spread";
   if (low.includes("original")) return "JDB";
-  return String(label).split(/\s+/)[0].slice(0, 10);
+  return txt.split(/\s+/)[0].slice(0, 10);
 }
 
 export function shortSimPct(sim) {
@@ -96,6 +108,12 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
     if (s.correlation_risk && s.correlation_risk.would_breach) {
       flags.push(`<span class="q-flag risk" title="${esc(s.correlation_risk.warning)}">&#9888; Cap</span>`);
     }
+    const liveFutOver = Boolean(mr.live_fut_exceeds_1r && s.tier !== "TIER2");
+    if (liveFutOver) {
+      flags.push(`<span class="q-flag risk" title="Live 1x ${esc(mr.live_fut_micro || "Future")} stop risk ${fmtUsd(mr.live_fut_risk_1x_usd)} (${esc(mr.live_fut_risk_in_1r)}R) exceeds 1R (${fmtUsd(mr.account_1r_usd)})">&#9888; ${esc(mr.live_fut_risk_in_1r)}R</span>`);
+    } else if (mr.exceeds_1r && mr.risk_in_1r != null) {
+      flags.push(`<span class="q-flag warn" title="1x minimum contract risk ${fmtUsd(mr.risk_usd)} (${esc(mr.risk_in_1r)}R) exceeds 1R (${fmtUsd(mr.account_1r_usd)})">&#9888; ${esc(mr.risk_in_1r)}R</span>`);
+    }
     if (vehFlag) {
       flags.push(`<span class="q-flag veh" title="${esc(s.payload.best_label)}">&#9733; ${esc(vehFlag)}</span>`);
     }
@@ -160,6 +178,27 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
   const hasMr = mr.max_return_usd > 0;
   const hasBest = Boolean(s.payload && s.payload.best_label);
   const acctTag = mr.return_on_acct_pct != null ? ` · +${mr.return_on_acct_pct}% Acct` : "";
+  const riskRTag = mr.risk_in_1r != null
+    ? (mr.exceeds_1r
+      ? `<span style="color:var(--amber);font-weight:600;">(-${esc(mr.risk_in_1r)}R &gt; 1R=${fmtUsd(mr.account_1r_usd)})</span>`
+      : `(-${esc(mr.risk_in_1r)}R)`)
+    : "";
+  const tradeRrTag = (mr.trade_rr != null && Number(mr.trade_rr) > 0 && s.sleeve !== "timeflies")
+    ? ` &middot; Trade R/R <b>${esc(mr.trade_rr)}x</b>`
+    : "";
+  const liveFutLine = (mr.live_fut_risk_1x_usd != null)
+    ? (() => {
+        const micro = esc(mr.live_fut_micro || "Future");
+        const rTxt = mr.live_fut_risk_in_1r != null ? ` (-${esc(mr.live_fut_risk_in_1r)}R${mr.live_fut_exceeds_1r ? " &gt; 1R" : ""})` : "";
+        const notTxt = mr.live_fut_notional_usd ? ` &middot; Notional ${fmtUsd(mr.live_fut_notional_usd)}` : "";
+        if (s.tier === "TIER2") {
+          return `<div class="muted" style="margin-top:2px;">At live: 1x ${micro} stop ${fmtUsd(mr.live_fut_risk_1x_usd)}${rTxt}${notTxt} &middot; wait for limit</div>`;
+        }
+        const col = mr.live_fut_exceeds_1r ? "var(--red)" : "var(--muted)";
+        const pfx = mr.live_fut_exceeds_1r ? "&#9888; " : "";
+        return `<div style="margin-top:2px;font-size:11.5px;color:${col};font-weight:${mr.live_fut_exceeds_1r ? "600" : "400"};">${pfx}Live 1x ${micro} stop ${fmtUsd(mr.live_fut_risk_1x_usd)}${rTxt}${notTxt}</div>`;
+      })()
+    : "";
   const distCol = s.distance_pct <= 0 ? "var(--green)" : "var(--amber)";
 
   const inspStateTxt = humanState(s.state, s);
@@ -210,7 +249,8 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
       <div class="hl-pill return">
         <span class="hl-k">Max Possible Return ${tip("bp", "right")}</span>
         <div class="num"><b style="color:var(--green);font-size:13.5px;">+${esc(mr.return_on_bp_pct)}% on BP</b> <span class="muted">(+${fmtUsd(mr.max_return_usd)} &middot; +${esc(mr.max_r)}R${esc(acctTag)})</span></div>
-        <div class="muted">Risk ${fmtUsd(mr.risk_usd)} &middot; ${esc(mr.basis || "")}</div>
+        <div class="muted">Risk ${fmtUsd(mr.risk_usd)} ${riskRTag}${tradeRrTag}</div>
+        ${liveFutLine}
       </div>` : ""}
       ${hasBest ? `
       <div class="hl-pill vehicle">
@@ -255,6 +295,9 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
       if (!["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)) return false;
     } else if (activeFilter === "MR_DAILY") {
       if (s.sleeve !== "mean_reversion") return false;
+    } else if (activeFilter === "FUTURES") {
+      if (["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)) return false;
+      if (!isFuturesSignal(s)) return false;
     } else {
       if (["FILLED", "INVALIDATED", "DISMISSED"].includes(s.state)) return false;
       if (activeFilter !== "ALL" && s.tier !== activeFilter) return false;
@@ -283,8 +326,16 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
     const radarStateTxt = humanState(s.state, s);
     const mr = s.max_return || {};
     const acctLine = mr.return_on_acct_pct != null ? `<div class="muted">+${esc(mr.return_on_acct_pct)}% Acct</div>` : "";
+    const rrDiff = mr.trade_rr != null && Math.abs(Number(mr.trade_rr) - Number(mr.max_r || 0)) >= 0.2
+      ? ` (${esc(mr.trade_rr)}x R/R)`
+      : "";
+    const riskWarnLine = (mr.live_fut_exceeds_1r && s.tier !== "TIER2")
+      ? `<div style="color:var(--red);font-size:11px;font-weight:600;">Live 1x ${esc(mr.live_fut_micro || "Fut")} -${esc(mr.live_fut_risk_in_1r)}R</div>`
+      : (mr.exceeds_1r && mr.risk_in_1r != null
+        ? `<div style="color:var(--amber);font-size:11px;">Risk -${esc(mr.risk_in_1r)}R (&gt;1R)</div>`
+        : "");
     const mrCell = (mr.max_return_usd > 0)
-      ? `<b style="color:var(--green);">+${esc(mr.return_on_bp_pct)}% BP</b><div class="muted">+${fmtUsd(mr.max_return_usd)} · +${esc(mr.max_r)}R</div>${acctLine}`
+      ? `<b style="color:var(--green);">+${esc(mr.return_on_bp_pct)}% BP</b><div class="muted">+${fmtUsd(mr.max_return_usd)} · +${esc(mr.max_r)}R${rrDiff}</div>${acctLine}${riskWarnLine}`
       : `<span class="muted">—</span>`;
     const blockedRow = isBlockedSignal(s);
     const fillAction = s.state !== "FILLED"

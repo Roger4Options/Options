@@ -41,6 +41,7 @@ from options_lab.app.notifier import AlertNotifier
 from options_lab.app.strategy_board import hydrate_board_with_live_signals
 from options_lab.app.sync import _resolve_directional_risk_budget
 from options_lab.core.data import get_stale_fallbacks
+from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.profiles import list_profiles
 from options_lab.core.types import AlertEventDict, DashboardSnapshotDict, FastTickResultDict, SignalRecordDict
 from options_lab.portfolio.calibration import compute_model_calibration, compute_portfolio_stress
@@ -208,6 +209,7 @@ def _classify_jdb_tier_state(
 def _apply_jdb_risk_guards(
     s: SignalRecordDict,
     payload: dict[str, Any],
+    tq: _SignalTickQuote,
     new_state: str,
     ctx: _JdbTickContext,
     pending_jdb_risk: float,
@@ -220,6 +222,16 @@ def _apply_jdb_risk_guards(
     rec_qty = payload.get("recommended_qty")
     if rec_qty is not None and int(rec_qty) <= 0:
         return "BLOCKED_RISK", pending_jdb_risk
+    inst = str(payload.get("recommended_instrument") or "").lower()
+    sym_u = str(s["symbol"]).upper()
+    if inst in ("cme_micro_future", "cme_emini_future") and sym_u in CME_FUTURES_SPECS and tq.px > 0 and tq.stop > 0:
+        spec = CME_FUTURES_SPECS[sym_u]
+        pt_val = float(spec["micro_pt_val"]) * (float(spec["ratio"]) if inst == "cme_emini_future" else 1.0)
+        live_1x_risk = abs(tq.px - tq.stop) * float(spec["price_mult"]) * pt_val
+        acct_1r = float(payload.get("default_risk_usd") or 0.0)
+        if acct_1r > 0 and live_1x_risk > acct_1r * 1.05:
+            return "BLOCKED_RISK", pending_jdb_risk
+        req_risk = max(req_risk, live_1x_risk * max(1, int(rec_qty or 1)))
     if s["category"] in ctx.sat_cats:
         return "BLOCKED_SECTOR", pending_jdb_risk
     if req_risk > 0 and (ctx.rem_jdb_risk - pending_jdb_risk) < req_risk - 1e-6:
@@ -242,7 +254,7 @@ def _evaluate_jdb_signal(
         new_state = _classify_jdb_tier_state(
             s, str(payload.get("status", "")), tq, cur_rr, min_rr, ctx.approach_threshold_pct
         )
-    return _apply_jdb_risk_guards(s, payload, new_state, ctx, pending_jdb_risk)
+    return _apply_jdb_risk_guards(s, payload, tq, new_state, ctx, pending_jdb_risk)
 
 
 def _dispatch_signal_transition_alert(

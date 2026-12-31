@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from options_lab.core.data import Bar
+from options_lab.core.instruments import format_market_price, is_direct_future_symbol, round_market_price
 from options_lab.strategies.jdb.backtest import (
     Component2State,
     JDBBacktester,
@@ -64,28 +65,36 @@ def _possible_near_rr_c2(
     bounce_pct = ((entry_50 / close) - 1.0) * 100.0
     if not (3.0 <= rr < ctx.acfg.min_rr and bounce_pct > -2.0):
         return None
+    e_fmt = format_market_price(entry_50)
+    is_fut = is_direct_future_symbol(ctx.sym)
     return {
         "ticker": ctx.sym, "category": ctx.cat, "timeframe": "W",
         "setup_type": "C2_FIB50_SHORT", "direction": "short", "status": "NEAR_RR_ARMED_C2",
-        "as_of": ctx.last_bar.date.isoformat(), "last_close": round(close, 2),
-        "trigger_level": round(entry_50, 2), "distance_pct": round(bounce_pct, 1),
-        "stop": round(stop_70, 2), "target": round(ctx.ma200, 2), "est_rr": round(rr, 2),
+        "as_of": ctx.last_bar.date.isoformat(), "last_close": round_market_price(close),
+        "trigger_level": round_market_price(entry_50), "distance_pct": round(bounce_pct, 1),
+        "stop": round_market_price(stop_70), "target": round_market_price(ctx.ma200), "est_rr": round(rr, 2),
         "why_possible": f"Armed C2 ({c2.reason}) with {rr:.2f}x linear R/R (just below {ctx.acfg.min_rr:.1f}x gate)",
         "what_to_wait_for": (
-            f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> Short 2/3 Cake + 1/3 Put Ladder (K1/K2/K3)"
-            if ctx.acfg.instrument_mode == "jdb_original"
-            else f"Bounce to {entry_50:.2f} (+{bounce_pct:.1f}%) -> Bear Put Spread or CME Micro Future"
+            f"Bounce to {e_fmt} (+{bounce_pct:.1f}%) -> Short CME Future"
+            if is_fut
+            else (
+                f"Bounce to {e_fmt} (+{bounce_pct:.1f}%) -> Short 2/3 Cake + 1/3 Put Ladder (K1/K2/K3)"
+                if ctx.acfg.instrument_mode == "jdb_original"
+                else f"Bounce to {e_fmt} (+{bounce_pct:.1f}%) -> Bear Put Spread or CME Micro Future"
+            )
         ),
     }
 
 
 def _possible_c1_long(ctx: _BarScanCtx) -> dict[str, Any] | None:
     close = ctx.last_bar.close
+    is_fut = is_direct_future_symbol(ctx.sym)
     for ma_name in ("EMA20", "SMA20", "EMA50"):
         ma_val = ctx.eng.mas[ma_name][ctx.last_t]
         if ma_val is None or ma_val <= 0:
             continue
         dist_pct = (close / ma_val - 1.0) * 100.0
+        ma_fmt = format_market_price(ma_val)
         prev_bear_streak, _ = measure_ma_streak(ctx.eng.closes, ctx.eng.mas[ma_name], ctx.last_t - 1, "below", 1, 0.03)
         cur_bear_streak, _ = measure_ma_streak(ctx.eng.closes, ctx.eng.mas[ma_name], ctx.last_t, "below", 1, 0.03)
         if prev_bear_streak >= 20 and close > ma_val and ctx.ma200 > close:
@@ -94,14 +103,18 @@ def _possible_c1_long(ctx: _BarScanCtx) -> dict[str, Any] | None:
             return {
                 "ticker": ctx.sym, "category": ctx.cat, "timeframe": ctx.tf,
                 "setup_type": "C1_MA_BREAK_LONG", "direction": "long", "status": "DEVELOPING_C1_LONG",
-                "as_of": ctx.last_bar.date.isoformat(), "last_close": round(close, 2),
-                "trigger_level": round(ma_val, 2), "distance_pct": round(dist_pct, 2),
-                "stop": round(stop, 2), "target": round(ctx.ma200, 2), "est_rr": round(rr, 2),
+                "as_of": ctx.last_bar.date.isoformat(), "last_close": round_market_price(close),
+                "trigger_level": round_market_price(ma_val), "distance_pct": round(dist_pct, 2),
+                "stop": round_market_price(stop), "target": round_market_price(ctx.ma200), "est_rr": round(rr, 2),
                 "why_possible": f"Just closed above {ctx.tf} {ma_name} after {prev_bear_streak} bear bars (R/R {rr:.2f}x to MA200)",
                 "what_to_wait_for": (
-                    f"Hold above {ma_val:.2f} -> Buy 2/3 Cake + 1/3 Call Ladder (K1/K2/K3)"
-                    if ctx.acfg.instrument_mode == "jdb_original"
-                    else f"Hold above {ma_val:.2f} -> Bull Call Spread or UCITS ETF"
+                    f"Hold above {ma_fmt} -> Long CME Future"
+                    if is_fut
+                    else (
+                        f"Hold above {ma_fmt} -> Buy 2/3 Cake + 1/3 Call Ladder (K1/K2/K3)"
+                        if ctx.acfg.instrument_mode == "jdb_original"
+                        else f"Hold above {ma_fmt} -> Bull Call Spread or UCITS ETF"
+                    )
                 ),
             }
         if cur_bear_streak >= 20 and -6.0 <= dist_pct <= 0.0 and ctx.ma200 > ma_val:
@@ -110,14 +123,18 @@ def _possible_c1_long(ctx: _BarScanCtx) -> dict[str, Any] | None:
             return {
                 "ticker": ctx.sym, "category": ctx.cat, "timeframe": ctx.tf,
                 "setup_type": "C1_MA_BREAK_LONG", "direction": "long", "status": "APPROACHING_C1_LONG",
-                "as_of": ctx.last_bar.date.isoformat(), "last_close": round(close, 2),
-                "trigger_level": round(ma_val, 2), "distance_pct": round(dist_pct, 2),
-                "stop": round(stop, 2), "target": round(ctx.ma200, 2), "est_rr": round(rr, 2),
+                "as_of": ctx.last_bar.date.isoformat(), "last_close": round_market_price(close),
+                "trigger_level": round_market_price(ma_val), "distance_pct": round(dist_pct, 2),
+                "stop": round_market_price(stop), "target": round_market_price(ctx.ma200), "est_rr": round(rr, 2),
                 "why_possible": f"{cur_bear_streak} {ctx.tf} bars below {ma_name}, now within {abs(dist_pct):.1f}% of breakout",
                 "what_to_wait_for": (
-                    f"{ctx.tf} close above {ma_val:.2f} -> Buy 2/3 Cake + 1/3 Call Ladder"
-                    if ctx.acfg.instrument_mode == "jdb_original"
-                    else f"{ctx.tf} close above {ma_val:.2f} -> Bull Call Spread"
+                    f"{ctx.tf} close above {ma_fmt} -> Long CME Future"
+                    if is_fut
+                    else (
+                        f"{ctx.tf} close above {ma_fmt} -> Buy 2/3 Cake + 1/3 Call Ladder"
+                        if ctx.acfg.instrument_mode == "jdb_original"
+                        else f"{ctx.tf} close above {ma_fmt} -> Bull Call Spread"
+                    )
                 ),
             }
     return None
@@ -135,6 +152,7 @@ def _possible_c3_bollinger(ctx: _BarScanCtx) -> list[dict[str, Any]]:
     assert bb_u is not None and bb_m is not None and bb_l is not None
     assert bb_m_prev is not None and bb_u_prev is not None
     close = ctx.last_bar.close
+    is_fut = is_direct_future_symbol(ctx.sym)
 
     dist_bbl = (close / bb_l - 1.0) * 100.0
     if close > ctx.ma200 and bb_m > bb_m_prev and -1.0 <= dist_bbl <= 5.0:
@@ -142,18 +160,23 @@ def _possible_c3_bollinger(ctx: _BarScanCtx) -> list[dict[str, Any]]:
         target = close + 2.5 * (bb_u - bb_l)
         rr = (target - close) / max(1e-6, close - stop) if close > stop else 0.0
         if rr >= 3.0:
+            bbl_fmt = format_market_price(bb_l)
             out.append(
                 {
                     "ticker": ctx.sym, "category": ctx.cat, "timeframe": ctx.tf,
                     "setup_type": "C3_BB_BULL_LONG", "direction": "long", "status": "NEAR_LOWER_BB_LONG",
-                    "as_of": ctx.last_bar.date.isoformat(), "last_close": round(close, 2),
-                    "trigger_level": round(bb_l, 2), "distance_pct": round(dist_bbl, 2),
-                    "stop": round(stop, 2), "target": round(target, 2), "est_rr": round(rr, 2),
-                    "why_possible": f"Uptrend (>MA200, rising BB mid) within {dist_bbl:+.1f}% of {ctx.tf} Lower BB ({bb_l:.2f})",
+                    "as_of": ctx.last_bar.date.isoformat(), "last_close": round_market_price(close),
+                    "trigger_level": round_market_price(bb_l), "distance_pct": round(dist_bbl, 2),
+                    "stop": round_market_price(stop), "target": round_market_price(target), "est_rr": round(rr, 2),
+                    "why_possible": f"Uptrend (>MA200, rising BB mid) within {dist_bbl:+.1f}% of {ctx.tf} Lower BB ({bbl_fmt})",
                     "what_to_wait_for": (
-                        f"Wick touch of {bb_l:.2f} closing above band -> Buy 2/3 Cake + 1/3 Call Ladder"
-                        if ctx.acfg.instrument_mode == "jdb_original"
-                        else f"Wick touch of {bb_l:.2f} closing above band -> Bull Call Spread"
+                        f"Wick touch of {bbl_fmt} closing above band -> Long CME Future"
+                        if is_fut
+                        else (
+                            f"Wick touch of {bbl_fmt} closing above band -> Buy 2/3 Cake + 1/3 Call Ladder"
+                            if ctx.acfg.instrument_mode == "jdb_original"
+                            else f"Wick touch of {bbl_fmt} closing above band -> Bull Call Spread"
+                        )
                     ),
                 }
             )
@@ -166,18 +189,23 @@ def _possible_c3_bollinger(ctx: _BarScanCtx) -> list[dict[str, Any]]:
         rr = (close - ctx.ma200) / max(1e-6, stop - close) if stop > close else 0.0
         if rr >= 3.0:
             div_note = " + C4 neg RSI div" if neg_div else " (no C4 RSI div yet)"
+            bbu_fmt = format_market_price(bb_u)
             out.append(
                 {
                     "ticker": ctx.sym, "category": ctx.cat, "timeframe": "W",
                     "setup_type": "C3_C4_TOP_SHORT", "direction": "short", "status": "NEAR_FLAT_UPPER_BB_SHORT",
-                    "as_of": ctx.last_bar.date.isoformat(), "last_close": round(close, 2),
-                    "trigger_level": round(bb_u, 2), "distance_pct": round(dist_bbu, 2),
-                    "stop": round(stop, 2), "target": round(ctx.ma200, 2), "est_rr": round(rr, 2),
-                    "why_possible": f"Within {dist_bbu:.1f}% of flattening W Upper BB ({bb_u:.2f}){div_note}",
+                    "as_of": ctx.last_bar.date.isoformat(), "last_close": round_market_price(close),
+                    "trigger_level": round_market_price(bb_u), "distance_pct": round(dist_bbu, 2),
+                    "stop": round_market_price(stop), "target": round_market_price(ctx.ma200), "est_rr": round(rr, 2),
+                    "why_possible": f"Within {dist_bbu:.1f}% of flattening W Upper BB ({bbu_fmt}){div_note}",
                     "what_to_wait_for": (
-                        f"Rejection wick at {bb_u:.2f} closing below band -> Short 2/3 Cake + 1/3 Put Ladder"
-                        if ctx.acfg.instrument_mode == "jdb_original"
-                        else f"Rejection wick at {bb_u:.2f} closing below band -> Bear Put Spread or CME Micro"
+                        f"Rejection wick at {bbu_fmt} closing below band -> Short CME Future"
+                        if is_fut
+                        else (
+                            f"Rejection wick at {bbu_fmt} closing below band -> Short 2/3 Cake + 1/3 Put Ladder"
+                            if ctx.acfg.instrument_mode == "jdb_original"
+                            else f"Rejection wick at {bbu_fmt} closing below band -> Bear Put Spread or CME Micro"
+                        )
                     ),
                 }
             )
@@ -300,6 +328,7 @@ def scan_possible_setups_now(req: PossibleScanRequest) -> list[dict[str, Any]]:
                 continue
             rvol = eng.rvol[last_t]
             cat = req.cat_map.get(sym, "Uncategorized")
+            sym_shorts_allowed = req.shorts_allowed or (is_direct_future_symbol(sym) and cat != "Futures_Indices")
             ctx = _BarScanCtx(
                 sym=sym,
                 cat=cat,
@@ -308,12 +337,12 @@ def scan_possible_setups_now(req: PossibleScanRequest) -> list[dict[str, Any]]:
                 last_t=last_t,
                 last_bar=last_bar,
                 ma200=ma200,
-                shorts_allowed=req.shorts_allowed,
+                shorts_allowed=sym_shorts_allowed,
                 scfg_relaxed=scfg_relaxed,
                 acfg=req.acfg,
             )
 
-            if tf == "W" and req.shorts_allowed and c2.armed and sym not in req.tier2_tickers:
+            if tf == "W" and sym_shorts_allowed and c2.armed and sym not in req.tier2_tickers:
                 c2_item = _possible_near_rr_c2(ctx, c2)
                 if c2_item is not None:
                     _add(c2_item, rvol_val=rvol)

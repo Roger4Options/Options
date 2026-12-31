@@ -28,7 +28,12 @@ from typing import Any
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars, resample_bars
 from options_lab.core.http import safe_http_get_json
 from options_lab.core.indicators import compute_atr, compute_ibs, compute_sma
-from options_lab.core.instruments import CME_FUTURES_SPECS
+from options_lab.core.instruments import (
+    CME_FUTURES_SPECS,
+    format_market_price,
+    is_direct_future_symbol,
+    round_market_price,
+)
 from options_lab.core.storage import atomic_write_json, file_lock
 from options_lab.core.types import (
     CustomTickerDict,
@@ -45,10 +50,11 @@ from options_lab.strategies.jdb.portfolio import load_watchlist_metadata
 
 logger = logging.getLogger(__name__)
 
-_SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^-]{1,18}$")
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,18}$")
 
 UNIVERSE_PACKS: dict[str, tuple[str, str]] = {
-    "global_all": ("config/watchlists/global_all.json", "Global All (~193 US + EU/UK Leaders)"),
+    "global_all": ("config/watchlists/global_all.json", "Global All (~210 US, EU/UK Leaders & CME Futures)"),
+    "cme_futures": ("config/watchlists/cme_futures.json", "CME Micro & Mini Futures (17: ES, NQ, GC, SI, CL, NG, 6E, ZN, ZC, BTC)"),
     "eu_uk_leaders": ("config/watchlists/eu_uk_leaders.json", "EU & UK Leaders (~60: RR.L, RHM.DE, ENR.DE, ASML.AS)"),
     "us_growth_leaders": ("config/watchlists/us_growth_leaders.json", "US Growth & Breakout Leaders (~85: GEV, VST, VRT, APP)"),
     "jdb_50": ("config/watchlists/jdb_50.json", "Core JDB 50 Watchlist"),
@@ -134,6 +140,15 @@ def validate_symbol(symbol: str) -> str:
 def infer_exchange_and_currency(symbol: str) -> ExchangeInfoDict:
     """Infer exchange, quote currency (including LSE GBp pence -> GBP), and preferred EU execution vehicle."""
     s = symbol.strip().upper()
+    if is_direct_future_symbol(s):
+        return {
+            "exchange": "CME Futures",
+            "quote_ccy": "USD",
+            "display_ccy": "USD",
+            "price_divisor": 1.0,
+            "is_us": True,
+            "linear_shares_preferred": False,
+        }
     for suffix, info in _EXCHANGE_MAP.items():
         if s.endswith(suffix):
             return info.copy()
@@ -154,7 +169,7 @@ def list_universe_packs(root_dir: Path) -> list[UniversePackDict]:
             # Dynamically composed from the 3 canonical packs (single source of truth; no duplicate static JSON)
             union_syms: set[str] = set()
             any_exists = False
-            for sub_id in ("jdb_50", "eu_uk_leaders", "us_growth_leaders"):
+            for sub_id in ("jdb_50", "eu_uk_leaders", "us_growth_leaders", "cme_futures"):
                 sp = root_dir / UNIVERSE_PACKS[sub_id][0]
                 if sp.exists():
                     any_exists = True
@@ -666,11 +681,21 @@ def _format_discovery_execution(ctx: _DiscoveryExecutionCtx) -> tuple[str, int, 
         )
         return vehicle, shares_1r, ticket
     if sym in CME_FUTURES_SPECS:
-        micro = CME_FUTURES_SPECS[sym]["micro"]
+        spec = CME_FUTURES_SPECS[sym]
+        micro = spec["micro"]
+        e_s, sl_s, t_s = format_market_price(entry_px), format_market_price(stop_px), format_market_price(target_px)
+        if is_direct_future_symbol(sym):
+            risk_per_1 = abs(entry_px - stop_px) * float(spec["micro_pt_val"])
+            cts = int(risk_1r_usd // risk_per_1) if risk_per_1 > 1e-6 else 0
+            return (
+                f"CME Future ({micro})",
+                cts,
+                f"{direction.upper()} {max(0, cts)}x {micro} ({spec['name']}) | Entry {e_s} | SL {sl_s} | Tgt {t_s}",
+            )
         return (
             f"CME Micro ({micro}) / US Spread",
             shares_1r,
-            f"{direction.upper()} {micro} or EU Spread | Entry {entry_px:.2f} | SL {stop_px:.2f} | Tgt {target_px:.2f}",
+            f"{direction.upper()} {micro} or EU Spread | Entry {e_s} | SL {sl_s} | Tgt {t_s}",
         )
     if exch["linear_shares_preferred"]:
         price_lbl = f"{close_display:.2f} {exch['display_ccy']}" + (f" ({close_raw:.1f} GBp)" if exch["quote_ccy"] == "GBp" else "")
@@ -761,15 +786,15 @@ def analyze_single_ticker(
         "quote_ccy": exch["quote_ccy"],
         "display_ccy": exch["display_ccy"],
         "as_of": last_d.date.isoformat(),
-        "close": round(close_raw, 2),
-        "close_display": round(close_display, 2),
+        "close": round_market_price(close_raw),
+        "close_display": round_market_price(close_display),
         "score": score,
         "primary_opportunity": primary_type,
         "direction": direction,
         "badges": badges,
-        "entry_price": round(entry_px, 2),
-        "stop_price": round(stop_px, 2),
-        "target_price": round(target_px, 2),
+        "entry_price": round_market_price(entry_px),
+        "stop_price": round_market_price(stop_px),
+        "target_price": round_market_price(target_px),
         "ret_1y_pct": secular["ret_1y_pct"],
         "ret_6m_pct": secular["ret_6m_pct"],
         "dist_52w_pct": secular["dist_52w_pct"],
@@ -801,8 +826,8 @@ def run_global_discovery(
     candidates: dict[str, dict[str, str]] = {}
 
     if universe_id == "global_all":
-        # Dynamically compose jdb_50 + eu_uk_leaders + us_growth_leaders (jdb_50 canonical categories win)
-        for pack_id in ("jdb_50", "eu_uk_leaders", "us_growth_leaders"):
+        # Dynamically compose jdb_50 + eu_uk_leaders + us_growth_leaders + cme_futures
+        for pack_id in ("jdb_50", "eu_uk_leaders", "us_growth_leaders", "cme_futures"):
             wl_path = root_dir / UNIVERSE_PACKS[pack_id][0]
             if wl_path.exists():
                 raw = json.loads(wl_path.read_text(encoding="utf-8"))

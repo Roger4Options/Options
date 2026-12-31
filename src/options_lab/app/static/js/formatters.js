@@ -3,7 +3,7 @@
 export const GLOSSARY_TIPS = {
   vrp: "Volatility Risk Premium (IV minus Realized Vol). Positive = options are priced richer than actual movement (good for sellers). Below 0 = hard stand-down.",
   bp: "Buying Power: cash or margin locked by your broker while the trade is open. Return % is measured on this deployed capital.",
-  r1: "1R (Risk Unit): the exact dollar loss if your hard stop-loss is hit (1%–3% of JDB capital). Profits are measured in multiples of 1R.",
+  r1: "1R (Risk Unit): fixed % of JDB capital (e.g. 3% × $17k = $510) lost if your hard stop is hit. Futures notional can exceed capital; actual risk = Stop Distance × Point Value. Both Risk (-R) and Target (+R) are measured in multiples of 1R.",
   k1: "K1 Milestone: first profit checkpoint. For JDB Cake+Cherry, close linear shares at K1 and let the option ladder ride.",
   dte: "Days to Expiration: calendar days left until option expiry. TimeFlies exits unconditionally at 2 DTE.",
   ibs: "Internal Bar Strength = (Close - Low) / (High - Low). Below 0.25 means price closed near the bottom of the day's range.",
@@ -55,7 +55,11 @@ export const tip = (key, align = "") => {
   return `<span class="tip-icon${cls}" tabindex="0" data-tip="${esc(text)}" aria-label="${esc(text)}">?</span>`;
 };
 
-export const humanCategory = (cat) => String(cat || "General").replace(/_/g, " ");
+export const humanCategory = (cat) => {
+  const raw = String(cat || "General");
+  if (/^Futures_/i.test(raw)) return `CME Futures · ${raw.slice(8).replace(/_/g, " ")}`;
+  return raw.replace(/_/g, " ");
+};
 
 export const humanInstMode = (m) => ({
   both: "Spreads & Futures",

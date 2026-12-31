@@ -414,12 +414,13 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
   const stepX = plotW / Math.max(1, validBars.length);
   const xOf = (i) => padL + (i + 0.5) * stepX;
 
+  const fmtAxisPx = (v) => (Math.abs(v) < 5 ? Number(v).toFixed(4) : Number(v).toFixed(2));
   let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(c.symbol || "Price")} candlestick chart">`;
   for (let g = 0; g <= 5; g++) {
     const val = yMin + (yMax - yMin) * (g / 5);
     const y = yOf(val);
     svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#2b2723" stroke-width="1"/>`;
-    svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#918a80" font-size="10.5" font-family="monospace">${val.toFixed(2)}</text>`;
+    svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#918a80" font-size="10.5" font-family="monospace">${fmtAxisPx(val)}</text>`;
   }
 
   const refEntry = lv.trigger > 0 ? lv.trigger : lv.live;
@@ -576,7 +577,7 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
       const bx = Math.max(padL + 4, Math.min(W - padR - 140, cx - 68));
       xhBg.setAttribute("x", bx.toFixed(1));
       xhTxt.setAttribute("x", (bx + 6).toFixed(1));
-      xhTxt.textContent = `${b.d} · C ${Number(b.c).toFixed(2)}`;
+      xhTxt.textContent = `${b.d} · C ${fmtAxisPx(Number(b.c))}`;
     }
   };
   host.querySelectorAll(".candle-hit").forEach(el => {

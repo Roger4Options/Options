@@ -14,7 +14,7 @@ import re
 from typing import Any, Literal
 
 from options_lab.app.market_feed import LiveQuote, to_ny_time
-from options_lab.core.instruments import CME_FUTURES_SPECS, quote_price_to_usd_multiplier
+from options_lab.core.instruments import CME_FUTURES_SPECS, is_direct_future_symbol, quote_price_to_usd_multiplier
 from options_lab.core.pricing import black_scholes_price as bs_price
 from options_lab.core.types import (
     OpenDteDict,
@@ -43,6 +43,10 @@ def _build_timeflies_max_return(
     return {
         "max_return_usd": round(tp_usd, 2),
         "max_r": max_r,
+        "trade_rr": max_r,
+        "account_1r_usd": round(risk, 2),
+        "risk_in_1r": 1.0 if risk > 0 else None,
+        "exceeds_1r": False,
         "return_on_bp_pct": roi_bp,
         "return_on_risk_pct": round((tp_usd / risk) * 100.0, 1) if risk > 0 else 0.0,
         "return_on_acct_pct": roi_acct,
@@ -112,23 +116,64 @@ def compute_signal_max_return(
         return _build_timeflies_max_return(pl, inst, bp, risk, account_usd)
 
     entry_px = float(sig.get("trigger_price") or sig.get("last_price") or 0.0)
+    live_px = float(sig.get("last_price") or 0.0)
     stop_px = float(sig.get("stop_price") or 0.0)
     target_px = float(sig.get("target_price") or 0.0)
+    sym_u = str(sig.get("symbol", "")).upper()
     struct_rr = _structural_rr(str(sig.get("direction", "short")).lower(), entry_px, stop_px, target_px)
     raw_profit, basis = _compute_directional_max_profit(
-        inst, str(sig.get("symbol", "")).upper(), pl, entry_px, target_px, qty, risk, struct_rr
+        inst, sym_u, pl, entry_px, target_px, qty, risk, struct_rr
     )
     max_profit = round(max(0.0, raw_profit), 2)
-    max_r = round(max_profit / risk, 1) if risk > 0 else round(struct_rr, 1)
+    trade_rr = round(max_profit / risk, 1) if risk > 0 else round(struct_rr, 1)
+    acct_1r = float(default_jdb_1r_usd or pl.get("default_risk_usd") or 0.0)
+    if acct_1r > 0:
+        max_r = round(max_profit / acct_1r, 1)
+        risk_in_1r: float | None = round(risk / acct_1r, 2) if risk > 0 else None
+        exceeds_1r = bool(risk > acct_1r * 1.02)
+    else:
+        max_r = trade_rr
+        risk_in_1r = None
+        exceeds_1r = False
+
+    # Live 1x CME futures stop-risk & notional at current live price (catches price drift away from stop)
+    live_fut_risk_1x_usd: float | None = None
+    live_fut_risk_in_1r: float | None = None
+    live_fut_exceeds_1r = False
+    live_fut_micro: str | None = None
+    live_fut_notional_usd: float | None = None
+    if (
+        sym_u in CME_FUTURES_SPECS
+        and (inst in ("cme_micro_future", "cme_emini_future") or is_direct_future_symbol(sym_u))
+        and live_px > 0
+        and stop_px > 0
+    ):
+        spec = CME_FUTURES_SPECS[sym_u]
+        is_emini = inst == "cme_emini_future"
+        unit_mult = float(spec["ratio"]) if is_emini else 1.0
+        pt_val = float(spec["micro_pt_val"]) * unit_mult
+        px_mult = float(spec["price_mult"])
+        live_fut_risk_1x_usd = round(abs(live_px - stop_px) * px_mult * pt_val, 2)
+        live_fut_notional_usd = round(live_px * px_mult * pt_val, 0)
+        live_fut_micro = str(spec["full"] if is_emini else spec["micro"])
+        if acct_1r > 0:
+            live_fut_risk_in_1r = round(live_fut_risk_1x_usd / acct_1r, 2)
+            live_fut_exceeds_1r = bool(live_fut_risk_1x_usd > acct_1r * 1.02)
+
     roi_bp = round((max_profit / bp) * 100.0, 1) if bp > 0 else 0.0
     roi_risk = round((max_profit / risk) * 100.0, 1) if risk > 0 else 0.0
     roi_acct = round((max_profit / account_usd) * 100.0, 1) if account_usd > 0 else None
     acct_part = f" / +{roi_acct:.1f}% Acct" if roi_acct is not None else ""
-    label = f"+{roi_bp:.1f}% on BP (+${max_profit:,.0f} · +{max_r:.1f}R{acct_part})" if max_profit > 0 else "—"
+    rr_part = f" ({trade_rr:.1f}x R/R)" if (acct_1r > 0 and abs(max_r - trade_rr) >= 0.2) else ""
+    label = f"+{roi_bp:.1f}% on BP (+${max_profit:,.0f} · +{max_r:.1f}R{rr_part}{acct_part})" if max_profit > 0 else "—"
 
-    return {
+    out: SignalMaxReturnDict = {
         "max_return_usd": max_profit,
         "max_r": max_r,
+        "trade_rr": trade_rr,
+        "account_1r_usd": round(acct_1r, 2),
+        "risk_in_1r": risk_in_1r,
+        "exceeds_1r": exceeds_1r,
         "return_on_bp_pct": roi_bp,
         "return_on_risk_pct": roi_risk,
         "return_on_acct_pct": roi_acct,
@@ -138,6 +183,13 @@ def compute_signal_max_return(
         "basis": basis,
         "label": label,
     }
+    if live_fut_risk_1x_usd is not None:
+        out["live_fut_risk_1x_usd"] = live_fut_risk_1x_usd
+        out["live_fut_risk_in_1r"] = live_fut_risk_in_1r
+        out["live_fut_exceeds_1r"] = live_fut_exceeds_1r
+        out["live_fut_micro"] = live_fut_micro
+        out["live_fut_notional_usd"] = live_fut_notional_usd
+    return out
 
 
 def compute_signal_simulated_pnl(

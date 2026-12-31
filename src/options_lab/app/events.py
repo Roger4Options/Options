@@ -163,7 +163,7 @@ def fetch_next_earnings_status(symbol: str, timeout: float = 5.0) -> EarningsSta
       - `unknown`: Yahoo returned 401/403/5xx/network error — caller MUST warn user!
     """
     sym = symbol.upper()
-    if sym in NON_EARNINGS_SYMBOLS or sym.startswith("^"):
+    if sym in NON_EARNINGS_SYMBOLS or sym.startswith("^") or sym.endswith("=F"):
         return {"status": "not_applicable", "date": None, "error": None}
     enc = urllib.parse.quote(sym, safe="")
     try:
@@ -214,7 +214,7 @@ def get_cached_earnings_status(
 ) -> EarningsStatusDict:
     """Return 3-state earnings status cached in SQLite (errors cached only 30m, never 24h!)."""
     sym = symbol.upper()
-    if sym in NON_EARNINGS_SYMBOLS or sym.startswith("^"):
+    if sym in NON_EARNINGS_SYMBOLS or sym.startswith("^") or sym.endswith("=F"):
         return {"status": "not_applicable", "date": None, "error": None}
     meta_key = f"earnings_cache:{sym}"
     now_ts = dt.datetime.now().timestamp()
@@ -290,7 +290,7 @@ def evaluate_signal_event_risk(
             pass
 
     sym = symbol.upper()
-    if earnings_status == "unknown" and sym not in NON_EARNINGS_SYMBOLS and not sym.startswith("^"):
+    if earnings_status == "unknown" and sym not in NON_EARNINGS_SYMBOLS and not sym.startswith("^") and not sym.endswith("=F"):
         return {
             "has_warning": True,
             "kind": "EARNINGS_UNKNOWN",

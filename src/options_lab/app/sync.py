@@ -20,7 +20,7 @@ from options_lab.app.discovery import load_custom_tickers
 from options_lab.app.events import get_cached_earnings_date
 from options_lab.app.strategy_board import build_strategy_board
 from options_lab.core.data import load_or_fetch_yahoo_bars
-from options_lab.core.instruments import select_most_efficient_instrument
+from options_lab.core.instruments import round_market_price, select_most_efficient_instrument
 from options_lab.core.profiles import load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
 from options_lab.portfolio.positions import load_positions
@@ -38,10 +38,14 @@ def _format_exec_summary(item: dict[str, Any], inst_mode: str, default_1r_usd: f
     if inst_mode == "auto":
         best = select_most_efficient_instrument(item, default_1r_usd=default_1r_usd)
         return f"BEST: {best['best_label']} — {best['summary']} | {best['reason']}"
-    if inst_mode == "jdb_original":
-        return item.get("jdb_original_proposal", {}).get("summary", "—")
     sp = item.get("option_spread", {})
     fp = item.get("futures_proposal", {})
+    if fp.get("supported") and not sp:
+        if inst_mode == "emini" and fp.get("fits_full_emini"):
+            return str(fp["emini_summary"])
+        return str(fp["summary"])
+    if inst_mode == "jdb_original":
+        return item.get("jdb_original_proposal", {}).get("summary", "—")
     sp_str = f"{sp['legs_label']} (R/R {sp['est_spread_rr']}x, {sp['sizing_note']})" if sp else "—"
     if inst_mode == "options":
         return sp_str
@@ -84,6 +88,32 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
             "recommended_bp_usd": round(float(best["bp_usd"]), 2),
             "recommended_risk_usd": round(float(best["risk_usd"]), 2),
             "recommended_max_profit_usd": round(float(best["max_profit_usd"]), 2),
+            **best_meta,
+        }
+
+    if fp.get("supported") and not sp:
+        if fp.get("fits_full_emini") and int(fp.get("rem_micros", 0)) == 0:
+            e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
+            e_rr = float(fp.get("rr", 0.0) or 0.0)
+            return {
+                "recommended_instrument": "cme_emini_future",
+                "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
+                "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
+                "recommended_risk_usd": e_risk,
+                "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
+                **best_meta,
+            }
+        fits = bool(fp.get("fits_1r"))
+        qty_m = max(0, int(fp.get("micro_contracts", 0))) if fits else 0
+        fut_risk = round(float(fp.get("actual_risk_usd") if fits else (fp.get("risk_per_micro_usd") or default_1r_usd)), 2)
+        fut_bp = round(float(fp.get("actual_margin_usd") if fits else (fp.get("margin_per_micro_usd") or 1000.0)), 2)
+        fut_rr = float(fp.get("rr", 0.0) or 0.0)
+        return {
+            "recommended_instrument": "cme_micro_future",
+            "recommended_qty": qty_m,
+            "recommended_bp_usd": fut_bp,
+            "recommended_risk_usd": fut_risk,
+            "recommended_max_profit_usd": round(fut_risk * fut_rr, 2) if fut_rr > 0 else 0.0,
             **best_meta,
         }
 
@@ -176,7 +206,11 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
 def _k1_level(entry: float, target: float) -> float:
     if entry <= 0 or target <= 0:
         return 0.0
-    return round(entry + (target - entry) / 3.0, 2)
+    return round_market_price(entry + (target - entry) / 3.0)
+
+
+def _key_price_tag(price: float) -> str:
+    return f"{price:.4f}" if abs(price) < 5.0 else f"{price:.2f}"
 
 
 _STRATEGY_MODE_MAP: dict[str, str] = {
@@ -356,7 +390,7 @@ def _sync_jdb_signals(
         if (p["ticker"].upper(), "short") in m_possible_sd or (p["ticker"].upper(), "short") in t1_by_sym_dir:
             continue
         trig = float(p["limit_entry_50"])
-        key = f"{prof_name}:jdb:{p['ticker']}:W:{trig:.2f}:T2_C2_FIB50_SHORT"
+        key = f"{prof_name}:jdb:{p['ticker']}:W:{_key_price_tag(trig)}:T2_C2_FIB50_SHORT"
         valid_keys.add(key)
         last_c = float(p["last_close"])
         dist = round(((trig / last_c) - 1.0) * 100.0, 2) if last_c > 0 else 0.0
@@ -401,13 +435,13 @@ def _sync_jdb_signals(
         jdb_section.get("possible_setups_now", []),
         key=lambda x: (0 if x.get("timeframe") == "M" else 1, abs(float(x.get("distance_pct", 0.0)))),
     )
-    for p in sorted_possible[:12]:
+    for p in sorted_possible[:20]:
         sd = (p["ticker"].upper(), p["direction"])
         if sd in seen_poss_sd:
             continue
         seen_poss_sd.add(sd)
         trig = float(p["trigger_level"])
-        key = f"{prof_name}:jdb:{p['ticker']}:{p['timeframe']}:{trig:.2f}:POSS_{p['setup_type']}"
+        key = f"{prof_name}:jdb:{p['ticker']}:{p['timeframe']}:{_key_price_tag(trig)}:POSS_{p['setup_type']}"
         valid_keys.add(key)
         last_c = float(p["last_close"])
         dist = round(((trig / last_c) - 1.0) * 100.0, 2) if last_c > 0 else 0.0
@@ -701,6 +735,18 @@ def _sync_mode_jdb_or_barbell(
     inst_mode = prof.get("jdb_instrument", "both")
 
     tickers, cat_map = load_watchlist_metadata(wl_path)
+    if prof.get("include_futures_watchlist", True) and wl_path.name != "cme_futures.json":
+        fut_wl = wl_path.parent / "cme_futures.json"
+        if fut_wl.is_file():
+            fut_syms, fut_cats = load_watchlist_metadata(fut_wl)
+            existing_upper = {t.upper() for t in tickers}
+            for fsym in fut_syms:
+                fsu = fsym.upper()
+                if fsu in existing_upper:
+                    continue
+                tickers.append(fsu)
+                cat_map[fsu] = fut_cats.get(fsym, "Futures_Macro")
+                existing_upper.add(fsu)
     for c_item in load_custom_tickers(positions_path.parent / "custom_tickers.json"):
         csym = c_item["symbol"]
         if csym not in cat_map:

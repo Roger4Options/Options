@@ -1,0 +1,23 @@
+{
+  "name": "CME Micro & Mini Futures Watchlist",
+  "description": "17 liquid CME Group continuous futures (=F) across Equity Indices, Metals, Energy, FX, Treasury Rates, Agriculture, and Crypto. 100% EU-tradable LONG & SHORT via IBKR CME Micro/Mini contracts with 23h Globex liquidity and zero PRIIPs/short-borrow restrictions.",
+  "tickers": [
+    {"symbol": "ES=F", "category": "Futures_Indices", "observed_on_jdb_feed": true, "notes": "CME E-mini / Micro S&P 500 (ES / MES · $5/pt)"},
+    {"symbol": "NQ=F", "category": "Futures_Indices", "observed_on_jdb_feed": true, "notes": "CME E-mini / Micro Nasdaq-100 (NQ / MNQ · $2/pt)"},
+    {"symbol": "RTY=F", "category": "Futures_Indices", "observed_on_jdb_feed": false, "notes": "CME E-mini / Micro Russell 2000 (RTY / M2K · $5/pt)"},
+    {"symbol": "YM=F", "category": "Futures_Indices", "observed_on_jdb_feed": false, "notes": "CME E-mini / Micro Dow (YM / MYM · $0.50/pt)"},
+    {"symbol": "GC=F", "category": "Futures_Metals", "observed_on_jdb_feed": true, "notes": "COMEX Gold / Micro Gold (GC / MGC · $10/pt)"},
+    {"symbol": "SI=F", "category": "Futures_Metals", "observed_on_jdb_feed": true, "notes": "COMEX Silver / Micro Silver (SI / SIL · $1,000/pt)"},
+    {"symbol": "HG=F", "category": "Futures_Metals", "observed_on_jdb_feed": false, "notes": "COMEX Copper / Micro Copper (HG / MHG · $2,500/pt)"},
+    {"symbol": "CL=F", "category": "Futures_Energy", "observed_on_jdb_feed": false, "notes": "NYMEX WTI Crude Oil / Micro Crude (CL / MCL · $100/pt)"},
+    {"symbol": "NG=F", "category": "Futures_Energy", "observed_on_jdb_feed": false, "notes": "NYMEX Natural Gas / Micro NatGas (NG / MNG · $1,000/pt)"},
+    {"symbol": "6E=F", "category": "Futures_FX", "observed_on_jdb_feed": false, "notes": "CME Euro FX / Micro EUR/USD (6E / M6E · $1.25/pip)"},
+    {"symbol": "6B=F", "category": "Futures_FX", "observed_on_jdb_feed": false, "notes": "CME British Pound / Micro GBP/USD (6B / M6B · $0.625/pip)"},
+    {"symbol": "ZN=F", "category": "Futures_Rates", "observed_on_jdb_feed": true, "notes": "CBOT 10-Year US Treasury Note (ZN · $1,000/pt)"},
+    {"symbol": "ZB=F", "category": "Futures_Rates", "observed_on_jdb_feed": true, "notes": "CBOT 30-Year US Treasury Bond (ZB · $1,000/pt)"},
+    {"symbol": "ZC=F", "category": "Futures_Agri", "observed_on_jdb_feed": false, "notes": "CBOT Corn / Mini Corn (ZC / XC · $10/cent)"},
+    {"symbol": "ZW=F", "category": "Futures_Agri", "observed_on_jdb_feed": false, "notes": "CBOT Chicago Wheat / Mini Wheat (ZW / XW · $10/cent)"},
+    {"symbol": "ZS=F", "category": "Futures_Agri", "observed_on_jdb_feed": false, "notes": "CBOT Soybeans / Mini Soybeans (ZS / XK · $10/cent)"},
+    {"symbol": "BTC=F", "category": "Futures_Crypto", "observed_on_jdb_feed": false, "notes": "CME Bitcoin / Micro Bitcoin (BTC / MBT · $0.10/pt)"}
+  ]
+}

@@ -35,7 +35,9 @@ from options_lab.core.instruments import (
     build_futures_proposal,
     build_jdb_original_proposal,
     build_vertical_spread_proposal,
+    is_direct_future_symbol,
     quote_price_to_usd_multiplier,
+    round_market_price,
 )
 from options_lab.strategies.jdb.backtest import (
     Component2State,
@@ -186,6 +188,8 @@ def analyze_macro_regime(
     for sym, bars in bars_weekly.items():
         if len(bars) < 205:
             continue
+        if is_direct_future_symbol(sym):
+            continue
         eng = JDBBacktester(bars, "W", StrategyConfig(), ticker=sym)
         t = len(bars) - 1
         close = eng.closes[t]
@@ -217,7 +221,7 @@ def analyze_macro_regime(
                 "realized_vol_pct": round(eng.rvol[t] * 100.0, 1),
             }
 
-    total_warm = sum(1 for b in bars_weekly.values() if len(b) >= 205)
+    total_warm = sum(1 for sym, b in bars_weekly.items() if len(b) >= 205 and not is_direct_future_symbol(sym))
     band_pct_disp = round(acfg.short_regime_hysteresis_pct * 100.0, 2)
     band_suffix = f" (±{band_pct_disp:g}% hysteresis)" if band_pct_disp > 0 else ""
 
@@ -252,11 +256,16 @@ def _build_execution_proposals(
 ) -> dict[str, Any]:
     """Build vertical spread, CME futures, and Original JDB Cake+Cherry proposals for one setup."""
     risk_usd = acfg.account_size * acfg.risk_per_trade
+    fp = build_futures_proposal(sym, direction, ref_entry, stop, target, acfg.account_size, risk_usd, acfg)
+    if is_direct_future_symbol(sym):
+        return {
+            "option_spread": {},
+            "futures_proposal": fp,
+            "jdb_original_proposal": {},
+        }
     return {
         "option_spread": build_vertical_spread_proposal(direction, ref_entry, target, rvol, risk_usd, acfg, symbol=sym),
-        "futures_proposal": build_futures_proposal(
-            sym, direction, ref_entry, stop, target, acfg.account_size, risk_usd, acfg
-        ),
+        "futures_proposal": fp,
         "jdb_original_proposal": build_jdb_original_proposal(
             direction, orig_entry if orig_entry is not None else ref_entry, stop, target, rvol,
             acfg.account_size, risk_usd, acfg, symbol=sym,
@@ -360,11 +369,11 @@ def _build_tier1_entry(
         "signal_date": sig.date.isoformat(),
         "as_of": last_bar.date.isoformat(),
         "score": score,
-        "signal_entry": round(sig.entry_price, 2),
-        "last_close": round(last_close, 2),
+        "signal_entry": round_market_price(sig.entry_price),
+        "last_close": round_market_price(last_close),
         "pct_from_entry": round(pct_from_entry, 2),
-        "stop": round(effective_stop, 2),
-        "target": round(sig.target_price, 2),
+        "stop": round_market_price(effective_stop),
+        "target": round_market_price(sig.target_price),
         "signal_rr": round(sig.rr_ratio, 2),
         "live_rr_at_close": round(live_rr, 2),
         "realized_vol_pct": round(rvol * 100.0, 1),
@@ -374,9 +383,13 @@ def _build_tier1_entry(
             acfg.account_size, acfg.risk_per_trade, last_close, effective_stop, sig.target_price, sig.direction, symbol=sym
         ),
         **_build_execution_proposals(sym, sig.direction, last_close, effective_stop, sig.target_price, rvol, acfg),
-        "execution_guidance": _instrument_guidance(
-            sig.direction, rvol, sig.low_iv_regime, pct_from_entry,
-            eu_options_only=(acfg.eu_options_only and acfg.instrument_mode != "jdb_original"),
+        "execution_guidance": (
+            f"CME Futures ({sym}): execute via Micro/Full contract with hard stop at {round_market_price(effective_stop)} (23h Globex liquidity, zero theta drag)"
+            if is_direct_future_symbol(sym)
+            else _instrument_guidance(
+                sig.direction, rvol, sig.low_iv_regime, pct_from_entry,
+                eu_options_only=(acfg.eu_options_only and acfg.instrument_mode != "jdb_original"),
+            )
         ),
     }
 
@@ -422,13 +435,13 @@ def _build_tier2_armed_c2(
         "as_of": last_bar.date.isoformat(),
         "score": score,
         "trigger_reason": c2.reason,
-        "last_close": round(last_close, 2),
-        "limit_entry_50": round(entry_50, 2),
-        "limit_entry_618": round(entry_618, 2),
+        "last_close": round_market_price(last_close),
+        "limit_entry_50": round_market_price(entry_50),
+        "limit_entry_618": round_market_price(entry_618),
         "in_golden_pocket": in_golden_pocket,
         "bounce_needed_pct": round(bounce_needed_pct, 1),
-        "stop_70": round(stop_70, 2),
-        "target_ma200": round(ma200, 2),
+        "stop_70": round_market_price(stop_70),
+        "target_ma200": round_market_price(ma200),
         "expected_rr": round(rr, 2),
         "realized_vol_pct": round(rvol * 100.0, 1),
         "hist_jdb_record": f"{hist_trades} trades, AvgR={hist_avg_r:+.2f}R" if hist_trades else "no prior trades",
@@ -437,9 +450,13 @@ def _build_tier2_armed_c2(
         ),
         **_build_execution_proposals(sym, "short", ref_entry, stop_70, ma200, rvol, acfg, orig_entry=entry_50),
         "execution_guidance": (
-            "Original JDB Cake+Cherry: When price bounces to 50% Entry (low IV), short 2/3 Cake shares (SL @ 69.44%, close @ K1) + buy 1/3 Cherry 3-strike OTM Put Ladder K1/K2/K3 (verify live Ask via `python run.py options-check`)"
-            if acfg.instrument_mode == "jdb_original"
-            else "EU Mode: When price bounces to 50% Entry (low IV), enter Bear Put Debit Spread or CME Micro Future (verify live Bid/Ask via `python run.py options-check --mode spread`)"
+            f"CME Futures ({sym}): place resting limit SELL at 50% Golden Pocket ({round_market_price(entry_50)}) with hard stop at 69.44% ({round_market_price(stop_70)})"
+            if is_direct_future_symbol(sym)
+            else (
+                "Original JDB Cake+Cherry: When price bounces to 50% Entry (low IV), short 2/3 Cake shares (SL @ 69.44%, close @ K1) + buy 1/3 Cherry 3-strike OTM Put Ladder K1/K2/K3 (verify live Ask via `python run.py options-check`)"
+                if acfg.instrument_mode == "jdb_original"
+                else "EU Mode: When price bounces to 50% Entry (low IV), enter Bear Put Debit Spread or CME Micro Future (verify live Bid/Ask via `python run.py options-check --mode spread`)"
+            )
         ),
     }
 
@@ -547,18 +564,19 @@ def _scan_timeframe(
             sym=sym, cat=cat, timeframe=timeframe, last_bar=last_bar,
             rvol=rvol, hist_trades=hist_trades, hist_avg_r=hist_avg_r, scfg=scfg, acfg=acfg,
         )
+        sym_shorts_allowed = shorts_allowed or (is_direct_future_symbol(sym) and cat != "Futures_Indices")
         for sig in recent_sigs:
             if sig.component == "C1_MA_BREAK_SHORT":
                 continue
             if timeframe == "M" and sig.direction == "short":
                 continue
-            if sig.direction == "short" and not shorts_allowed:
+            if sig.direction == "short" and not sym_shorts_allowed:
                 continue
             entry_item = _build_tier1_entry(sig, bars, ctx)
             if entry_item is not None:
                 tier1.append(entry_item)
 
-        if timeframe == "W" and shorts_allowed and c2.armed and eng.mas["SMA200"][last_t] is not None:
+        if timeframe == "W" and sym_shorts_allowed and c2.armed and eng.mas["SMA200"][last_t] is not None:
             ma200 = eng.mas["SMA200"][last_t]
             assert ma200 is not None
             t2_item = _build_tier2_armed_c2(c2, ma200, ctx)

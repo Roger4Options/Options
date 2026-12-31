@@ -37,6 +37,37 @@ _SUFFIX_USD_PER_QUOTE_UNIT: dict[str, float] = {
 }
 
 
+def is_direct_future_symbol(symbol: str) -> bool:
+    """Return True for direct Yahoo continuous futures contracts (e.g. `CL=F`, `GC=F`, `6E=F`)."""
+    return str(symbol or "").strip().upper().endswith("=F")
+
+
+def round_market_price(val: float) -> float:
+    """Round market price while preserving FX / micro-priced futures precision."""
+    a = abs(float(val))
+    if a == 0.0:
+        return 0.0
+    if a < 0.1:
+        return round(float(val), 5)
+    if a < 5.0:
+        return round(float(val), 4)
+    return round(float(val), 2)
+
+
+def format_market_price(val: float, *, compact: bool = False) -> str:
+    """Format market/futures price cleanly across FX (1.0603), Energy (80.39), and Index (7,365)."""
+    a = abs(float(val))
+    if a < 0.1:
+        return f"{val:.5f}"
+    if a < 5.0:
+        return f"{val:.4f}"
+    if a < 100.0:
+        return f"{val:.2f}"
+    if compact and a >= 1000.0:
+        return f"{val:,.0f}"
+    return f"{val:,.2f}"
+
+
 def quote_price_to_usd_multiplier(symbol: str) -> float:
     """Return USD value per 1 raw Yahoo Finance quote unit (handles LSE `.L` GBp pence and FX)."""
     s = str(symbol or "").strip().upper()
@@ -44,7 +75,10 @@ def quote_price_to_usd_multiplier(symbol: str) -> float:
         if s.endswith(suffix):
             return mult
     return 1.0
+
+
 CME_FUTURES_SPECS: dict[str, CmeFuturesSpecDict] = {
+    # ETF-to-CME Micro/E-Mini proxies
     "SPY": {
         "micro": "MES", "full": "ES", "ratio": 10,
         "price_mult": 10.0, "micro_pt_val": 5.0, "micro_margin": 1500.0,
@@ -69,6 +103,92 @@ CME_FUTURES_SPECS: dict[str, CmeFuturesSpecDict] = {
         "micro": "MGC", "full": "GC", "ratio": 10,
         "price_mult": 10.8, "micro_pt_val": 10.0, "micro_margin": 1200.0,
         "name": "Micro Gold",
+    },
+    # Direct CME Continuous Futures (=F) — Indices, Metals, Energy, FX, Rates, Agri, Crypto
+    "ES=F": {
+        "micro": "MES", "full": "ES", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 5.0, "micro_margin": 1500.0,
+        "name": "Micro E-mini S&P 500",
+    },
+    "NQ=F": {
+        "micro": "MNQ", "full": "NQ", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 2.0, "micro_margin": 2100.0,
+        "name": "Micro E-mini Nasdaq-100",
+    },
+    "RTY=F": {
+        "micro": "M2K", "full": "RTY", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 5.0, "micro_margin": 900.0,
+        "name": "Micro E-mini Russell 2000",
+    },
+    "YM=F": {
+        "micro": "MYM", "full": "YM", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 0.5, "micro_margin": 1100.0,
+        "name": "Micro E-mini Dow",
+    },
+    "GC=F": {
+        "micro": "MGC", "full": "GC", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 10.0, "micro_margin": 1600.0,
+        "name": "Micro Gold (10 oz)",
+    },
+    "SI=F": {
+        "micro": "SIL", "full": "SI", "ratio": 5,
+        "price_mult": 1.0, "micro_pt_val": 1000.0, "micro_margin": 3600.0,
+        "name": "Micro Silver (1,000 oz)",
+    },
+    "HG=F": {
+        "micro": "MHG", "full": "HG", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 2500.0, "micro_margin": 900.0,
+        "name": "Micro Copper (2,500 lbs)",
+    },
+    "CL=F": {
+        "micro": "MCL", "full": "CL", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 100.0, "micro_margin": 850.0,
+        "name": "Micro WTI Crude Oil (100 bbl)",
+    },
+    "NG=F": {
+        "micro": "MNG", "full": "NG", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 1000.0, "micro_margin": 550.0,
+        "name": "Micro Henry Hub Natural Gas",
+    },
+    "6E=F": {
+        "micro": "M6E", "full": "6E", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 12500.0, "micro_margin": 350.0,
+        "name": "Micro EUR/USD FX",
+    },
+    "6B=F": {
+        "micro": "M6B", "full": "6B", "ratio": 10,
+        "price_mult": 1.0, "micro_pt_val": 6250.0, "micro_margin": 300.0,
+        "name": "Micro GBP/USD FX",
+    },
+    "ZN=F": {
+        "micro": "ZN", "full": "ZN", "ratio": 1,
+        "price_mult": 1.0, "micro_pt_val": 1000.0, "micro_margin": 2200.0,
+        "name": "10-Year US Treasury Note",
+    },
+    "ZB=F": {
+        "micro": "ZB", "full": "ZB", "ratio": 1,
+        "price_mult": 1.0, "micro_pt_val": 1000.0, "micro_margin": 3800.0,
+        "name": "30-Year US Treasury Bond",
+    },
+    "ZC=F": {
+        "micro": "XC", "full": "ZC", "ratio": 5,
+        "price_mult": 1.0, "micro_pt_val": 10.0, "micro_margin": 300.0,
+        "name": "Mini-Sized Corn (1,000 bu)",
+    },
+    "ZW=F": {
+        "micro": "XW", "full": "ZW", "ratio": 5,
+        "price_mult": 1.0, "micro_pt_val": 10.0, "micro_margin": 400.0,
+        "name": "Mini-Sized Chicago Wheat (1,000 bu)",
+    },
+    "ZS=F": {
+        "micro": "XK", "full": "ZS", "ratio": 5,
+        "price_mult": 1.0, "micro_pt_val": 10.0, "micro_margin": 600.0,
+        "name": "Mini-Sized Soybeans (1,000 bu)",
+    },
+    "BTC=F": {
+        "micro": "MBT", "full": "BTC", "ratio": 50,
+        "price_mult": 1.0, "micro_pt_val": 0.1, "micro_margin": 2000.0,
+        "name": "Micro Bitcoin (0.1 BTC)",
     },
 }
 
@@ -120,16 +240,23 @@ def build_futures_proposal(
     micros = min(max_by_risk, max_by_margin)
     notional_1 = fut_entry * pt_val
 
+    direct_fut = is_direct_future_symbol(ticker)
     if micros == 0:
         full_cts = 0
         rem_micros = 0
         if max_by_risk == 0:
-            size_label = f"0x {spec['micro']} (1x stop risk ${risk_per_micro:,.0f} > 1R=${risk_usd:,.0f} -> use EU Option Spread instead)"
+            fallback_hint = "wait for tighter stop or scale 1R" if direct_fut else "use EU Option Spread instead"
+            size_label = f"0x {spec['micro']} (1x stop risk ${risk_per_micro:,.0f} > 1R=${risk_usd:,.0f} -> {fallback_hint})"
         else:
-            size_label = f"0x {spec['micro']} (margin ${margin_1:,.0f} > {max_margin_pct*100:.0f}% sleeve cap -> use EU Option Spread)"
+            fallback_hint = "exceeds futures margin cap" if direct_fut else "use EU Option Spread"
+            size_label = f"0x {spec['micro']} (margin ${margin_1:,.0f} > {max_margin_pct*100:.0f}% sleeve cap -> {fallback_hint})"
         actual_risk = 0.0
         actual_margin = 0.0
-        cake_cherry_note = "Insufficient 1R for 1 micro; use defined-risk vertical option spread."
+        cake_cherry_note = (
+            f"1x {spec['micro']} exceeds 1R (${risk_usd:,.0f}); wait for tighter pullback or scale up."
+            if direct_fut
+            else "Insufficient 1R for 1 micro; use defined-risk vertical option spread."
+        )
     else:
         ratio = spec["ratio"]
         full_cts = micros // ratio
@@ -146,7 +273,9 @@ def build_futures_proposal(
         cake_micros = max(1, int((risk_usd * (2.0 / 3.0)) // risk_per_micro))
         cake_micros = min(cake_micros, max_by_margin)
         cherry_usd = max(0.0, risk_usd - cake_micros * risk_per_micro)
-        if micros >= 2 and cherry_usd >= 150.0:
+        if direct_fut:
+            cake_cherry_note = f"Direct CME {size_str} ({spec['name']}, 23h Globex liquidity, zero theta drag)"
+        elif micros >= 2 and cherry_usd >= 150.0:
             cake_cherry_note = f"Cake+Cherry option: {cake_micros}x {spec['micro']} + ${cherry_usd:,.0f} in OTM option spread/ladder"
         else:
             cake_cherry_note = f"Pure linear {size_str} (100% risk in futures; add options once 1R allows >=2 micros)"
@@ -159,19 +288,22 @@ def build_futures_proposal(
     fits_full_emini = full_cts >= 1
     primary_future_instrument = "cme_emini_future" if fits_full_emini else "cme_micro_future"
     action = "BUY" if direction == "long" else "SELL"
+    e_s = format_market_price(fut_entry, compact=True)
+    sl_s = format_market_price(fut_stop, compact=True)
+    t_s = format_market_price(fut_target, compact=True)
     if fits_full_emini:
         emini_risk = full_cts * risk_per_full
         emini_margin = full_cts * full_margin
         emini_summary = (
             f"{action} {full_cts}x {spec['full']} (risk ${emini_risk:,.0f}, margin ${emini_margin:,.0f}) · "
-            f"E~{fut_entry:,.0f} SL~{fut_stop:,.0f} T~{fut_target:,.0f} ({rr:.1f}x)"
+            f"E~{e_s} SL~{sl_s} T~{t_s} ({rr:.1f}x)"
         )
     else:
         emini_risk = 0.0
         emini_margin = 0.0
+        alt_hint = f"use {spec['micro']}" if direct_fut else f"use {spec['micro']} or EU Option Spread"
         emini_summary = (
-            f"0x {spec['full']} (1x E-Mini stop risk ${risk_per_full:,.0f} > 1R=${risk_usd:,.0f} -> "
-            f"use {spec['micro']} or EU Option Spread)"
+            f"0x {spec['full']} (1x full stop risk ${risk_per_full:,.0f} > 1R=${risk_usd:,.0f} -> {alt_hint})"
         )
 
     return {
@@ -181,10 +313,10 @@ def build_futures_proposal(
         "ratio": ratio,
         "contract_name": spec["name"],
         "action": action,
-        "fut_entry": round(fut_entry, 1),
-        "fut_stop": round(fut_stop, 1),
-        "fut_target": round(fut_target, 1),
-        "stop_pts": round(stop_pts, 1),
+        "fut_entry": round_market_price(fut_entry),
+        "fut_stop": round_market_price(fut_stop),
+        "fut_target": round_market_price(fut_target),
+        "stop_pts": round_market_price(stop_pts),
         "risk_per_micro_usd": round(risk_per_micro, 0),
         "reward_per_micro_usd": round(reward_per_micro, 0),
         "risk_per_full_usd": round(risk_per_full, 0),
@@ -205,7 +337,7 @@ def build_futures_proposal(
         "actual_risk_usd": round(actual_risk, 0),
         "actual_margin_usd": round(actual_margin, 0),
         "fits_1r": micros >= 1,
-        "summary": f"{action} {size_label} · E~{fut_entry:,.0f} SL~{fut_stop:,.0f} T~{fut_target:,.0f} ({rr:.1f}x)",
+        "summary": f"{action} {size_label} · E~{e_s} SL~{sl_s} T~{t_s} ({rr:.1f}x)",
         "cake_cherry_note": cake_cherry_note,
     }
 
@@ -620,6 +752,26 @@ def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float
         candidates.append(orig_cand)
 
     if not candidates:
+        fp = item.get("futures_proposal") or {}
+        if fp.get("supported"):
+            risk_1 = float(fp.get("risk_per_micro_usd") or default_1r_usd)
+            bp_1 = float(fp.get("margin_per_micro_usd") or default_1r_usd)
+            rew_1 = float(fp.get("reward_per_micro_usd") or 0.0)
+            rr_1 = float(fp.get("rr") or 0.0)
+            roi_1 = round((rew_1 / bp_1) * 100.0, 1) if bp_1 > 0 else 0.0
+            return {
+                "best_instrument": "cme_micro_future",
+                "best_label": f"CME {fp['micro_symbol']} (0x · >1R)",
+                "qty": 0,
+                "bp_usd": round(bp_1, 2),
+                "risk_usd": round(risk_1, 2),
+                "max_profit_usd": round(rew_1, 2),
+                "rr": round(rr_1, 2),
+                "roi_on_bp_pct": roi_1,
+                "reason": f"1x {fp['micro_symbol']} stop (${risk_1:,.0f}) > 1R (${default_1r_usd:,.0f}) — wait for tighter stop or scale 1R",
+                "summary": str(fp.get("summary") or "—"),
+                "alternatives": [],
+            }
         return {
             "best_instrument": "option_spread",
             "best_label": "EU Option Spread",
@@ -694,6 +846,11 @@ def format_execution_cell(
 
     sp = item.get("option_spread", {})
     fp = item.get("futures_proposal", {})
+    if fp.get("supported") and not sp:
+        sym_tag = fp["full_symbol"] if fp.get("fits_full_emini") else fp["micro_symbol"]
+        if fp.get("fits_1r"):
+            return f"**CME `{sym_tag}`** (`{fp['action']}`)", f"{fp['summary']} · *{fp['cake_cherry_note']}*"
+        return f"CME `{fp['micro_symbol']}` *(0x · >1R)*", fp["summary"]
     sp_legs = sp.get("legs_label", "—")
     sp_meta = f"**`{sp['est_spread_rr']}x`** (debit `~${sp['est_debit']}`, {sp['sizing_note']})" if sp else "—"
 
