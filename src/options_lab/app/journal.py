@@ -11,7 +11,7 @@ import csv
 import datetime as dt
 import io
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -84,11 +84,203 @@ def _resolve_fresh_tws_mark(
     return float(raw_pnl), src, as_of or None
 
 
+def _compute_ytd_nav_summary(
+    nav_pts: Sequence[tuple[str, float, float, str, float, float]],
+    *,
+    has_deposit_data: bool,
+    period_net_dep_usd: float,
+    period_net_dep_base: float,
+) -> dict[str, object] | None:
+    """Compute calendar Year-To-Date (prior year-end close -> latest date) deposits & value change."""
+    if len(nav_pts) < 2:
+        return None
+    cur_yr = nav_pts[-1][0][:4]
+    if not (len(cur_yr) == 4 and cur_yr.isdigit()):
+        return None
+    jan1 = f"{cur_yr}-01-01"
+    prior_pts = [p for p in nav_pts if p[0] < jan1]
+    yr_pts = [p for p in nav_pts if p[0] >= jan1]
+    if not yr_pts:
+        return None
+    start_pt = prior_pts[-1] if prior_pts else yr_pts[0]
+    end_pt = yr_pts[-1]
+    dep_rows = yr_pts if prior_pts else yr_pts[1:]
+    has_daily = any(abs(p[4]) > 1e-6 or abs(p[5]) > 1e-6 for p in nav_pts)
+    if has_daily:
+        ytd_dep_u = round(sum(p[4] for p in dep_rows), 2)
+        ytd_dep_b = round(sum(p[5] for p in dep_rows), 2)
+        ytd_has_dep = True
+    elif not prior_pts and has_deposit_data:
+        ytd_dep_u = round(period_net_dep_usd, 2)
+        ytd_dep_b = round(period_net_dep_base, 2)
+        ytd_has_dep = True
+    else:
+        ytd_dep_u, ytd_dep_b, ytd_has_dep = 0.0, 0.0, False
+
+    vc_u = round((end_pt[1] - start_pt[1]) - ytd_dep_u, 2) if ytd_has_dep else round(end_pt[1] - start_pt[1], 2)
+    vc_b = round((end_pt[2] - start_pt[2]) - ytd_dep_b, 2) if ytd_has_dep else round(end_pt[2] - start_pt[2], 2)
+    avg_b = start_pt[2] + (0.5 * ytd_dep_b if ytd_has_dep else 0.0)
+    vc_pct = round((vc_b / avg_b) * 100.0, 1) if (ytd_has_dep and avg_b > 1e-6) else None
+    return {
+        "year": cur_yr,
+        "from_date": start_pt[0],
+        "to_date": end_pt[0],
+        "base_currency": end_pt[3],
+        "starting_base": start_pt[2],
+        "starting_usd": start_pt[1],
+        "ending_base": end_pt[2],
+        "ending_usd": end_pt[1],
+        "net_deposits_base": ytd_dep_b,
+        "net_deposits_usd": ytd_dep_u,
+        "value_change_base": vc_b,
+        "value_change_usd": vc_u,
+        "value_change_pct": vc_pct,
+        "has_deposit_data": ytd_has_dep,
+    }
+
+
+def _build_real_equity_curve(
+    closed_pos: Sequence[Position],
+    broker_nav_history: Sequence[Mapping[str, object]] | None,
+    broker_nav_summary: Mapping[str, object] | None = None,
+) -> tuple[list[EquityCurvePointDict], str, float, dict[str, object] | None]:
+    """Build real equity curve: IBKR daily NLV history (>=2 pts) or cumulative realized P&L from $0."""
+    nav_pts: list[tuple[str, float, float, str, float, float]] = []
+    for row in broker_nav_history or ():
+        if not isinstance(row, Mapping):
+            continue
+        d = str(row.get("date") or "").strip()[:10]
+        raw_usd = row.get("nlv_usd")
+        raw_base = row.get("nlv_base")
+        raw_dep_u = row.get("net_deposit_usd")
+        raw_dep_b = row.get("net_deposit_base")
+        if not d or not isinstance(raw_usd, int | float) or isinstance(raw_usd, bool) or float(raw_usd) <= 0.0:
+            continue
+        n_usd = round(float(raw_usd), 2)
+        n_base = round(float(raw_base), 2) if isinstance(raw_base, int | float) and not isinstance(raw_base, bool) else n_usd
+        dep_usd = round(float(raw_dep_u), 2) if isinstance(raw_dep_u, int | float) and not isinstance(raw_dep_u, bool) else 0.0
+        dep_base = round(float(raw_dep_b), 2) if isinstance(raw_dep_b, int | float) and not isinstance(raw_dep_b, bool) else dep_usd
+        ccy = str(row.get("base_currency") or "USD").upper()
+        nav_pts.append((d, n_usd, n_base, ccy, dep_usd, dep_base))
+
+    if len(nav_pts) >= 2:
+        nav_pts.sort(key=lambda x: x[0])
+        has_daily_deps = any(abs(x[4]) > 1e-6 or abs(x[5]) > 1e-6 for x in nav_pts)
+        curve: list[EquityCurvePointDict] = []
+        peak = nav_pts[0][1]
+        max_dd = 0.0
+        prev_usd: float | None = None
+        cum_basis_usd = nav_pts[0][1]
+        for idx, (d, n_usd, n_base, ccy, dep_usd, _dep_base) in enumerate(nav_pts):
+            if idx > 0:
+                cum_basis_usd = round(cum_basis_usd + dep_usd, 2)
+            delta = round(n_usd - prev_usd, 2) if prev_usd is not None else 0.0
+            prev_usd = n_usd
+            peak = max(peak, n_usd)
+            max_dd = max(max_dd, peak - n_usd)
+            pt: EquityCurvePointDict = {
+                "date": d,
+                "id": f"NAV-{d}",
+                "symbol": "IBKR NLV",
+                "pnl": delta,
+                "equity": n_usd,
+                "equity_base": n_base,
+                "base_currency": ccy,
+            }
+            if has_daily_deps:
+                pt["deposited_usd"] = cum_basis_usd
+                if abs(dep_usd) > 1e-6:
+                    pt["deposit_usd"] = dep_usd
+            curve.append(pt)
+        summary: dict[str, object]
+        if isinstance(broker_nav_summary, Mapping) and broker_nav_summary:
+            summary = dict(broker_nav_summary)
+        else:
+            summary = {
+                "from_date": nav_pts[0][0],
+                "to_date": nav_pts[-1][0],
+                "base_currency": nav_pts[-1][3],
+                "starting_base": nav_pts[0][2],
+                "starting_usd": nav_pts[0][1],
+                "ending_base": nav_pts[-1][2],
+                "ending_usd": nav_pts[-1][1],
+                "net_deposits_base": 0.0,
+                "net_deposits_usd": 0.0,
+                "value_change_base": 0.0,
+                "value_change_usd": 0.0,
+                "value_change_pct": None,
+                "has_deposit_data": False,
+                "has_daily_deposits": has_daily_deps,
+            }
+        # Reconcile when ChangeInNAV reported 0 deposits while daily CashTransactions carry real deposits
+        raw_sum_dep = summary.get("net_deposits_usd")
+        sum_dep_usd = float(raw_sum_dep) if isinstance(raw_sum_dep, int | float) and not isinstance(raw_sum_dep, bool) else 0.0
+        if has_daily_deps and abs(sum_dep_usd) < 1e-6:
+            tot_dep_usd = round(sum(x[4] for x in nav_pts), 2)
+            tot_dep_base = round(sum(x[5] for x in nav_pts), 2)
+            st_u, en_u = nav_pts[0][1], nav_pts[-1][1]
+            st_b, en_b = nav_pts[0][2], nav_pts[-1][2]
+            vc_u = round((en_u - st_u) - tot_dep_usd, 2)
+            vc_b = round((en_b - st_b) - tot_dep_base, 2)
+            avg_b = st_b + 0.5 * tot_dep_base
+            summary.update(
+                {
+                    "starting_base": st_b,
+                    "starting_usd": st_u,
+                    "ending_base": en_b,
+                    "ending_usd": en_u,
+                    "net_deposits_base": tot_dep_base,
+                    "net_deposits_usd": tot_dep_usd,
+                    "value_change_base": vc_b,
+                    "value_change_usd": vc_u,
+                    "value_change_pct": round((vc_b / avg_b) * 100.0, 1) if avg_b > 1e-6 else None,
+                    "has_deposit_data": True,
+                    "has_daily_deposits": True,
+                }
+            )
+        raw_du = summary.get("net_deposits_usd")
+        raw_db = summary.get("net_deposits_base")
+        ytd_sum = _compute_ytd_nav_summary(
+            nav_pts,
+            has_deposit_data=bool(summary.get("has_deposit_data")),
+            period_net_dep_usd=float(raw_du) if isinstance(raw_du, int | float) and not isinstance(raw_du, bool) else 0.0,
+            period_net_dep_base=float(raw_db) if isinstance(raw_db, int | float) and not isinstance(raw_db, bool) else 0.0,
+        )
+        if ytd_sum is not None:
+            summary["ytd"] = ytd_sum
+        return curve, "ibkr_nav", round(max_dd, 2), summary
+
+    # Zero-fake-capital cumulative realized P&L curve (starts at real $0, never template profile size)
+    cum = 0.0
+    peak_r = 0.0
+    max_dd_r = 0.0
+    r_curve: list[EquityCurvePointDict] = [
+        {"date": "Start", "id": "INIT", "symbol": "REALIZED", "pnl": 0.0, "equity": 0.0}
+    ]
+    for p in closed_pos:
+        pnl = float(p.realized_pnl_usd or 0.0)
+        cum = round(cum + pnl, 2)
+        peak_r = max(peak_r, cum)
+        max_dd_r = max(max_dd_r, peak_r - cum)
+        r_curve.append(
+            {
+                "date": p.exit_date or p.entry_date,
+                "id": p.id,
+                "symbol": p.symbol,
+                "pnl": round(pnl, 2),
+                "equity": cum,
+            }
+        )
+    return r_curve, "realized_pnl", round(max_dd_r, 2), None
+
+
 def compute_portfolio_analytics(
     positions: list[Position],
     live_quotes: dict[str, LiveQuote],
     initial_capital: float = 20_000.0,
     live_tws_marks: Mapping[str, object] | None = None,
+    broker_nav_history: Sequence[Mapping[str, object]] | None = None,
+    broker_nav_summary: Mapping[str, object] | None = None,
 ) -> PortfolioAnalyticsDict:
     """Compute open unrealized marks + closed-trade journal metrics & realized equity curve."""
     now_utc = dt.datetime.now(dt.UTC)
@@ -169,15 +361,14 @@ def compute_portfolio_analytics(
             if mk.get("is_estimate"):
                 has_estimated_marks = True
 
-    # Closed-trade statistics & equity curve (D3: breakeven == 0 is NOT counted as a loss!)
+    # Closed-trade statistics & real equity curve (D3: breakeven == 0 is NOT counted as a loss!)
     wins: list[float] = []
     losses: list[float] = []
     breakevens = 0
     r_vals: list[float] = []
-    equity = initial_capital
-    peak = equity
-    max_dd_usd = 0.0
-    curve: list[EquityCurvePointDict] = [{"date": "Start", "id": "INIT", "symbol": "INIT", "pnl": 0.0, "equity": round(equity, 2)}]
+    curve, curve_source, max_dd_usd, curve_summary = _build_real_equity_curve(
+        closed_pos, broker_nav_history, broker_nav_summary=broker_nav_summary
+    )
     closed_rows: list[ClosedTradeRowDict] = []
 
     for p in closed_pos:
@@ -199,19 +390,6 @@ def compute_portfolio_analytics(
         if pnl > 0:
             slv["wins"] += 1
         slv["pnl"] = round(slv["pnl"] + pnl, 2)
-
-        equity += pnl
-        peak = max(peak, equity)
-        max_dd_usd = max(max_dd_usd, peak - equity)
-        curve.append(
-            {
-                "date": p.exit_date or p.entry_date,
-                "id": p.id,
-                "symbol": p.symbol,
-                "pnl": round(pnl, 2),
-                "equity": round(equity, 2),
-            }
-        )
         closed_rows.append(
             {
                 "id": p.id,
@@ -246,7 +424,7 @@ def compute_portfolio_analytics(
     total_unrl_pct = round((total_unrealized / total_open_bp) * 100.0, 2) if (has_any_unrealized and total_open_bp > 0) else None
     total_realized_pct = round((total_realized / initial_capital) * 100.0, 2) if initial_capital > 0 else 0.0
 
-    return {
+    res_jrn: PortfolioAnalyticsDict = {
         "open_marks": open_marks,
         "total_unrealized_pnl_usd": round(total_unrealized, 2) if has_any_unrealized else None,
         "total_unrealized_pct": total_unrl_pct,
@@ -263,9 +441,13 @@ def compute_portfolio_analytics(
         "max_drawdown_usd": round(max_dd_usd, 2),
         "by_sleeve": by_sleeve,
         "equity_curve": curve,
+        "equity_curve_source": curve_source,
         "closed_trades": list(reversed(closed_rows)),
         "tax_summary": compute_pit38_summary(positions),
     }
+    if curve_summary is not None:
+        res_jrn["equity_curve_summary"] = curve_summary
+    return res_jrn
 
 
 def compute_pit38_summary(

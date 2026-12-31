@@ -367,7 +367,11 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
         <div class="muted" style="font-size:11px;margin-top:4px;">Informational estimate using synced execution FX — verify final PIT-38 amounts against official NBP D-1 rates &amp; IBKR annual tax statement.</div>
       </div>`;
   }
-  renderJournalCurve(jrn.equity_curve || []);
+  renderJournalCurve(jrn.equity_curve || [], {
+    source: jrn.equity_curve_source || "realized_pnl",
+    summary: jrn.equity_curve_summary || null,
+    brokerConfigured: Boolean(state.broker_status && state.broker_status.configured),
+  });
   document.getElementById("closedBody").innerHTML = (jrn.closed_trades || []).map(tr => {
     const col = tr.realized_pnl_usd >= 0 ? "var(--green)" : "var(--red)";
     const srcBadge = tr.source === "ibkr_flex"

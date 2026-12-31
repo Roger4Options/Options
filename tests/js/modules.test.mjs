@@ -75,11 +75,53 @@ test("charts.js escapes labels, survives negative equity curves, and guards empt
     renderJournalCurve([
       { date: "2026-12-01", symbol: "<img/onerror=x>", pnl: -500, equity: -500 },
       { date: "2026-12-02", symbol: "SPY", pnl: -200, equity: -700 },
-    ]);
+    ], { source: "realized_pnl" });
     const curveHtml = elements.get("journalCurveHost").innerHTML;
     assert.ok(curveHtml.includes("<svg"));
+    assert.ok(curveHtml.includes("REALIZED P&amp;L"));
     assert.ok(!curveHtml.includes("NaN"));
     assert.ok(!curveHtml.includes("<img/onerror=x>"));
+
+    // Real IBKR NLV curve shows REAL IBKR NLV badge, Deposits vs Value Change strip, and dashed basis line
+    renderJournalCurve([
+      { date: "2026-12-26", symbol: "IBKR NLV", pnl: 0, equity: 18400, equity_base: 76500, base_currency: "PLN", deposited_usd: 18400 },
+      { date: "2026-12-29", symbol: "IBKR NLV", pnl: 250, equity: 18650, equity_base: 77500, base_currency: "PLN", deposited_usd: 18500, deposit_usd: 100 },
+    ], {
+      source: "ibkr_nav",
+      summary: {
+        base_currency: "PLN",
+        starting_usd: 18400,
+        net_deposits_usd: 100,
+        net_deposits_base: 417,
+        value_change_usd: 150,
+        value_change_base: 583,
+        value_change_pct: 0.8,
+        has_deposit_data: true,
+        has_daily_deposits: true,
+        ytd: {
+          year: "2026",
+          from_date: "2025-12-31",
+          to_date: "2026-12-29",
+          base_currency: "PLN",
+          starting_usd: 5092,
+          net_deposits_usd: 8869,
+          net_deposits_base: 37000,
+          value_change_usd: 4661,
+          value_change_base: 19444,
+          value_change_pct: 48.9,
+          has_deposit_data: true,
+        },
+      },
+    });
+    const navHtml = elements.get("journalCurveHost").innerHTML;
+    assert.ok(navHtml.includes("REAL IBKR NLV"));
+    assert.ok(navHtml.includes("77,500 PLN"));
+    assert.ok(navHtml.includes("Deposits"));
+    assert.ok(navHtml.includes("Value Change"));
+    assert.ok(navHtml.includes("+$150 (+0.8%)"));
+    assert.ok(navHtml.includes("YTD 2026"));
+    assert.ok(navHtml.includes("+$4,661 (+48.9%)"));
+    assert.ok(navHtml.includes("stroke-dasharray=\"4,3\""));
 
     // Empty TimeFlies points must render fallback instead of throwing TypeError on pts[0]
     renderTimefliesChart({

@@ -19,6 +19,34 @@ class BrokerCashBalanceDict(TypedDict):
     value_in_base: float
 
 
+class BrokerNavPointDict(TypedDict):
+    date: str
+    nlv_base: float
+    nlv_usd: float
+    base_currency: str
+    net_deposit_base: NotRequired[float]
+    net_deposit_usd: NotRequired[float]
+
+
+class BrokerNavSummaryDict(TypedDict):
+    from_date: str
+    to_date: str
+    base_currency: str
+    starting_base: float
+    starting_usd: float
+    ending_base: float
+    ending_usd: float
+    net_deposits_base: float
+    net_deposits_usd: float
+    value_change_base: float
+    value_change_usd: float
+    value_change_pct: float | None
+    has_deposit_data: bool
+    has_daily_deposits: bool
+    mtm_base: NotRequired[float]
+    fx_translation_base: NotRequired[float]
+
+
 class BrokerPositionDict(TypedDict):
     broker_ref: str
     symbol: str
@@ -86,6 +114,8 @@ class BrokerSnapshotDict(TypedDict):
     positions: list[BrokerPositionDict]
     closed_trades: list[BrokerTradeDict]
     warnings: list[str]
+    nav_history: NotRequired[list[BrokerNavPointDict]]
+    nav_summary: NotRequired[BrokerNavSummaryDict]
 
 
 class BrokerStatusDict(TypedDict):

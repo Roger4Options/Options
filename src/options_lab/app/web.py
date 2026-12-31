@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import logging
 import math
@@ -83,6 +82,9 @@ from options_lab.broker.tws_controller import (
 )
 from options_lab.broker.tws_controller import (
     refresh_open_positions_mtm as _refresh_open_positions_mtm,
+)
+from options_lab.broker.tws_controller import (
+    save_flex_sync_meta as _save_flex_sync_meta,
 )
 from options_lab.broker.types import (
     BrokerStatusDict,
@@ -409,17 +411,7 @@ class SignalAppController:
             snapshot = self.broker.fetch_snapshot()
             diff = apply_flex_reconciliation(self.positions_path, snapshot, cache_dir=self.cache_dir)
             self._broker_pending_changes = 0
-            now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-            public_meta = {
-                "masked_account_id": snapshot["masked_account_id"],
-                "last_sync_at": now_iso,
-                "base_currency": snapshot["base_currency"],
-                "net_liquidation_base": snapshot["net_liquidation_base"],
-                "net_liquidation_usd": snapshot["net_liquidation_usd"],
-                "usd_to_base_fx": snapshot["usd_to_base_fx"],
-                "cash_balances": snapshot["cash_balances"],
-            }
-            self.db.set_meta("broker_status_json", json.dumps(public_meta, allow_nan=False))
+            _save_flex_sync_meta(self, snapshot)
 
             board_updates: dict[str, Any] = {}
             if update_haa_ibkr and diff["ibkr_usd_total_est"] > 0:

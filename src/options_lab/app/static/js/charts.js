@@ -78,49 +78,196 @@ export function renderCardMiniViz(s) {
     </div>`;
 }
 
-export function renderJournalCurve(curve) {
+let activeJournalCurveRange = "all";
+
+export function renderJournalCurve(curve, opts = {}) {
   const host = document.getElementById("journalCurveHost");
+  const isNav = String(opts.source || "") === "ibkr_nav";
+  const brokerConfigured = Boolean(opts.brokerConfigured);
+  const summary = (opts.summary && typeof opts.summary === "object") ? opts.summary : null;
   if (!curve || curve.length < 2) {
-    host.innerHTML = `<div class="muted" style="padding:56px 20px;text-align:center;">Close at least 1 live trade to plot your realized portfolio equity curve.</div>`;
+    const emptyMsg = brokerConfigured
+      ? "Sync IBKR Flex to plot your real daily account equity (NLV), or close a live trade to plot realized P&L."
+      : "Close at least 1 live trade to plot your cumulative realized P&L curve.";
+    host.innerHTML = `<div class="muted" style="padding:56px 20px;text-align:center;">${esc(emptyMsg)}</div>`;
     return;
   }
-  const W = 580, H = 240, padL = 66, padR = 18, padT = 18, padB = 28;
-  const eqs = curve.map(p => Number(p.equity)).filter(Number.isFinite);
+  const ytdSum = (isNav && summary && summary.ytd && typeof summary.ytd === "object") ? summary.ytd : null;
+  const canToggleYtd = Boolean(ytdSum && ytdSum.from_date);
+  const viewRange = (canToggleYtd && activeJournalCurveRange === "ytd") ? "ytd" : "all";
+  let plotCurve = curve;
+  if (viewRange === "ytd" && ytdSum && ytdSum.from_date) {
+    const sliced = curve.filter(p => String(p.date || "") >= String(ytdSum.from_date));
+    if (sliced.length >= 2) {
+      const hasDeps = sliced.every(p => p.deposited_usd != null && Number.isFinite(Number(p.deposited_usd)));
+      if (hasDeps) {
+        let basis = Number(sliced[0].equity) || 0;
+        plotCurve = sliced.map((p, idx) => {
+          if (idx > 0) basis = Number((basis + (Number(p.deposit_usd) || 0)).toFixed(2));
+          return { ...p, deposited_usd: basis };
+        });
+      } else {
+        plotCurve = sliced;
+      }
+    }
+  }
+  const activeSummary = (viewRange === "ytd" && ytdSum) ? ytdSum : summary;
+
+  const W = 580, H = 208, padL = 66, padR = 18, padT = 14, padB = 24;
+  const eqs = plotCurve.map(p => Number(p.equity)).filter(Number.isFinite);
   if (eqs.length < 2) {
     host.innerHTML = `<div class="muted" style="padding:56px 20px;text-align:center;">Not enough valid equity points to plot.</div>`;
     return;
   }
-  const rawMin = Math.min(...eqs), rawMax = Math.max(...eqs);
-  const pad = Math.max(10, Math.abs(rawMax - rawMin) * 0.08, Math.abs(rawMax) * 0.005);
+  const depSeries = isNav && plotCurve.every(p => p.deposited_usd != null && Number.isFinite(Number(p.deposited_usd)))
+    ? plotCurve.map(p => Number(p.deposited_usd))
+    : null;
+  const firstEq = eqs[0], lastEq = eqs[eqs.length - 1];
+  const deltaEq = lastEq - firstEq;
+  const hasDepSummary = Boolean(isNav && activeSummary && activeSummary.has_deposit_data);
+  const valChgUsd = hasDepSummary ? Number(activeSummary.value_change_usd || 0) : deltaEq;
+  const allVals = depSeries ? [...eqs, ...depSeries] : eqs;
+  const rawMin = Math.min(...allVals, isNav ? firstEq : 0);
+  const rawMax = Math.max(...allVals, isNav ? firstEq : 0);
+  const pad = Math.max(5, Math.abs(rawMax - rawMin) * 0.12, Math.abs(rawMax) * 0.004);
   const yMin = rawMin - pad, yMax = rawMax + pad;
-  const xOf = (i) => padL + (i / Math.max(1, curve.length - 1)) * (W - padL - padR);
+  const xOf = (i) => padL + (i / Math.max(1, plotCurve.length - 1)) * (W - padL - padR);
   const yOf = (v) => padT + ((yMax - v) / Math.max(1e-6, yMax - yMin)) * (H - padT - padB);
-  const pts = curve.map((p, i) => `${xOf(i).toFixed(1)},${yOf(Number(p.equity) || 0).toFixed(1)}`).join(" ");
-  const up = eqs[eqs.length - 1] >= eqs[0];
+  const pts = plotCurve.map((p, i) => `${xOf(i).toFixed(1)},${yOf(Number(p.equity) || 0).toFixed(1)}`).join(" ");
+  const up = valChgUsd >= 0;
   const col = up ? "#7c9882" : "#b37e76";
   const fillCol = up ? "rgba(124,152,130,0.11)" : "rgba(179,126,118,0.11)";
   const baseY = H - padB;
-  const areaPts = `${xOf(0).toFixed(1)},${baseY} ${pts} ${xOf(curve.length - 1).toFixed(1)},${baseY}`;
+  const areaPts = `${xOf(0).toFixed(1)},${baseY} ${pts} ${xOf(plotCurve.length - 1).toFixed(1)},${baseY}`;
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Realized portfolio equity curve">`;
+  const lastPt = plotCurve[plotCurve.length - 1] || {};
+  const titleTxt = isNav ? "Real IBKR Account Equity (NLV)" : "Cumulative Realized Trade P&L";
+  const srcBadge = isNav
+    ? `<span class="badge b-entry">REAL IBKR NLV</span>`
+    : `<span class="badge b-neutral">REALIZED P&amp;L</span>`;
+  const rangeToggleHtml = canToggleYtd
+    ? `<span style="display:inline-flex;gap:3px;margin-left:4px;">
+        <button type="button" class="${viewRange === "ytd" ? "primary" : "ghost"} sm" data-eq-range="ytd" style="padding:1px 7px;font-size:10.5px;">YTD ${esc(ytdSum.year)}</button>
+        <button type="button" class="${viewRange === "all" ? "primary" : "ghost"} sm" data-eq-range="all" style="padding:1px 7px;font-size:10.5px;">All</button>
+      </span>`
+    : "";
+  const baseCcy = String((activeSummary && activeSummary.base_currency) || lastPt.base_currency || "USD").toUpperCase();
+  const fmtBase = (v) => {
+    const n = Math.round(Number(v) || 0);
+    return `${n.toLocaleString("en-US")} ${baseCcy}`;
+  };
+  const fmtSignedUsd = (v) => `${Number(v) >= 0 ? "+" : ""}${fmtUsd(Math.round(Number(v) || 0))}`;
+  const fmtSignedBase = (v) => {
+    const n = Math.round(Number(v) || 0);
+    return `${n >= 0 ? "+" : ""}${n.toLocaleString("en-US")} ${baseCcy}`;
+  };
+  const baseSub = isNav && baseCcy !== "USD" && lastPt.equity_base
+    ? ` &middot; ${esc(fmtBase(lastPt.equity_base))}`
+    : "";
+  const summaryRight = isNav
+    ? `<span class="mono" style="font-size:11.5px;color:var(--text-secondary);">${esc(fmtUsd(Math.round(firstEq)))} &rarr; <b style="color:var(--text);">${esc(fmtUsd(Math.round(lastEq)))}</b>${baseSub}</span>`
+    : `<span class="mono" style="font-size:11.5px;color:var(--text-secondary);">Net <b style="color:${up ? "var(--green)" : "var(--red)"};">${esc(fmtSignedUsd(lastEq))}</b>${brokerConfigured ? " &middot; Sync Flex for daily NLV" : ""}</span>`;
+  const headerHtml = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:0 2px;">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <strong style="font-size:12px;color:var(--text);">${esc(titleTxt)}</strong>
+        ${srcBadge}${rangeToggleHtml}
+      </div>
+      ${summaryRight}
+    </div>`;
+
+  const fmtStripRow = (lbl, s, showLegend) => {
+    const depUsd = Number(s.net_deposits_usd || 0);
+    const depBase = Number(s.net_deposits_base || 0);
+    const vcUsd = Number(s.value_change_usd || 0);
+    const vcBase = Number(s.value_change_base || 0);
+    const vcPct = s.value_change_pct != null ? ` (${Number(s.value_change_pct) >= 0 ? "+" : ""}${s.value_change_pct}%)` : "";
+    const vcCol = vcUsd >= 0 ? "var(--green)" : "var(--red)";
+    const depSub = baseCcy !== "USD" ? ` <span class="muted">(${esc(fmtSignedBase(depBase))})</span>` : "";
+    const vcSub = baseCcy !== "USD" ? ` <span class="muted">(${esc(fmtSignedBase(vcBase))})</span>` : "";
+    const legHtml = showLegend && depSeries
+      ? `<span class="muted" style="margin-left:auto;font-size:10.5px;"><span style="color:${col};">&#9473;</span> NLV &nbsp;<span style="color:#918a80;">&#9476;</span> Deposited</span>`
+      : "";
+    return `
+      <div style="display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;">
+        ${lbl ? `<span class="badge b-neutral mono" style="font-size:10px;padding:1px 6px;">${esc(lbl)}</span>` : ""}
+        <span class="mono"><span class="muted">Start</span> <b>${esc(fmtUsd(Math.round(Number(s.starting_usd || firstEq))))}</b></span>
+        <span class="muted">&middot;</span>
+        <span class="mono"><span class="muted">Deposits</span> <b style="color:var(--text);">${esc(fmtSignedUsd(depUsd))}</b>${depSub}</span>
+        <span class="muted">&middot;</span>
+        <span class="mono"><span class="muted">Value Change</span> <b style="color:${vcCol};">${esc(fmtSignedUsd(vcUsd))}${esc(vcPct)}</b>${vcSub}</span>
+        ${legHtml}
+      </div>`;
+  };
+
+  let breakdownHtml = "";
+  if (hasDepSummary) {
+    const showSecondaryYtd = Boolean(viewRange === "all" && ytdSum && ytdSum.has_deposit_data);
+    const primaryLbl = viewRange === "ytd" ? `YTD ${ytdSum.year}` : (showSecondaryYtd ? "Period" : "");
+    const ytdRowHtml = showSecondaryYtd
+      ? `<div style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px;">${fmtStripRow(`YTD ${ytdSum.year}`, ytdSum, false)}</div>`
+      : "";
+    breakdownHtml = `
+      <div style="margin-bottom:6px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle);font-size:11px;">
+        ${fmtStripRow(primaryLbl, activeSummary, true)}
+        ${ytdRowHtml}
+      </div>`;
+  } else if (isNav) {
+    breakdownHtml = `<div class="muted" style="font-size:11px;margin-bottom:6px;padding:0 2px;">Includes cash deposits — enable <b>Change in NAV (Deposits &amp; Withdrawals)</b> or <b>Cash Transactions</b> in IBKR Flex and re-sync to split Deposits vs. Value Change.</div>`;
+  }
+
+  const fmtPointVal = (p) => {
+    const v = Number(p.equity) || 0;
+    if (isNav) {
+      const bStr = p.base_currency && p.base_currency !== "USD" && p.equity_base
+        ? ` (${Math.round(Number(p.equity_base)).toLocaleString("en-US")} ${p.base_currency})`
+        : "";
+      return `${fmtUsd(Math.round(v))}${bStr}`;
+    }
+    return `${v >= 0 ? "+" : ""}${fmtUsd(Math.round(v))}`;
+  };
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(titleTxt)}">`;
   for (let k = 0; k <= 4; k++) {
     const v = yMin + (yMax - yMin) * (k / 4), y = yOf(v);
     svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#2b2723" stroke-width="1"/>`;
-    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#918a80" font-size="10" font-family="monospace">${esc(fmtUsd(Math.round(v)))}</text>`;
+    const lbl = isNav ? fmtUsd(Math.round(v)) : `${v >= 0 ? "+" : ""}${fmtUsd(Math.round(v))}`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#918a80" font-size="10" font-family="monospace">${esc(lbl)}</text>`;
+  }
+  if (!isNav && yMin < 0 && yMax > 0) {
+    const y0 = yOf(0);
+    svg += `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="#575047" stroke-width="1" stroke-dasharray="4,3"/>`;
   }
   svg += `<polygon points="${areaPts}" fill="${fillCol}"/>`;
+  if (depSeries) {
+    const depPts = depSeries.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+    svg += `<polyline fill="none" stroke="#918a80" stroke-width="1.5" stroke-dasharray="4,3" points="${depPts}"/>`;
+  }
   svg += `<polyline fill="none" stroke="${col}" stroke-width="2.2" points="${pts}"/>`;
-  curve.forEach((p, i) => {
-    svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.5" fill="${col}" stroke="#151412" stroke-width="1.2"><title>${esc(p.date)} ${esc(p.symbol)}: ${p.pnl >= 0 ? "+" : ""}$${esc(p.pnl)} -&gt; $${esc(p.equity)}</title></circle>`;
-  });
+  if (plotCurve.length <= 40) {
+    plotCurve.forEach((p, i) => {
+      const dStr = p.pnl ? `${p.pnl >= 0 ? "+" : ""}$${p.pnl}` : "";
+      svg += `<circle cx="${xOf(i)}" cy="${yOf(p.equity)}" r="3.2" fill="${col}" stroke="#151412" stroke-width="1.2"><title>${esc(p.date)} ${esc(p.symbol)}: ${esc(fmtPointVal(p))}${dStr ? ` (${esc(dStr)})` : ""}</title></circle>`;
+    });
+  }
   svg += `<g class="eq-xhair" style="display:none;pointer-events:none;">
     <line class="eq-xv" x1="0" y1="${padT}" x2="0" y2="${baseY}" stroke="#918a80" stroke-width="1" stroke-dasharray="3,3"/>
-    <circle class="eq-xdot" cx="0" cy="0" r="5" fill="${col}" stroke="#151412" stroke-width="1.8"/>
-    <rect class="eq-xbg" x="${padL + 6}" y="${padT + 2}" width="248" height="19" rx="4" fill="#25221e" stroke="#443e37" stroke-width="1"/>
+    <circle class="eq-xdot" cx="0" cy="0" r="4.5" fill="${col}" stroke="#151412" stroke-width="1.8"/>
+    <rect class="eq-xbg" x="${padL + 6}" y="${padT + 2}" width="330" height="19" rx="4" fill="#25221e" stroke="#443e37" stroke-width="1"/>
     <text class="eq-xtxt" x="${padL + 12}" y="${padT + 15}" fill="#e5e0d7" font-size="10" font-family="ui-monospace,Consolas,monospace"></text>
   </g>`;
   svg += `</svg>`;
-  host.innerHTML = svg;
+  host.innerHTML = `${headerHtml}${breakdownHtml}${svg}`;
+  if (typeof host.querySelectorAll === "function") {
+    host.querySelectorAll("[data-eq-range]").forEach((btn) => {
+      if (typeof btn.addEventListener === "function") {
+        btn.addEventListener("click", () => {
+          activeJournalCurveRange = btn.dataset.eqRange === "ytd" ? "ytd" : "all";
+          renderJournalCurve(curve, opts);
+        });
+      }
+    });
+  }
   const svgEl = typeof host.querySelector === "function" ? host.querySelector("svg") : null;
   if (svgEl && typeof svgEl.addEventListener === "function") {
     const g = svgEl.querySelector(".eq-xhair");
@@ -132,15 +279,20 @@ export function renderJournalCurve(curve) {
       if (!rect.width || !g) return;
       const sx = ((ev.clientX - rect.left) / rect.width) * W;
       const frac = Math.max(0, Math.min(1, (sx - padL) / Math.max(1, W - padL - padR)));
-      const idx = Math.round(frac * (curve.length - 1));
-      const p = curve[idx];
+      const idx = Math.round(frac * (plotCurve.length - 1));
+      const p = plotCurve[idx];
       if (!p) return;
       const cx = xOf(idx).toFixed(1), cy = yOf(Number(p.equity) || 0).toFixed(1);
       g.style.display = "";
       lv.setAttribute("x1", cx); lv.setAttribute("x2", cx);
       dot.setAttribute("cx", cx); dot.setAttribute("cy", cy);
-      const pnlStr = p.pnl ? ` (${p.pnl >= 0 ? "+" : ""}${fmtUsd(Math.round(p.pnl))})` : "";
-      txt.textContent = `${p.date} ${p.symbol}: ${fmtUsd(Math.round(p.equity))}${pnlStr}`;
+      if (isNav && p.deposited_usd != null) {
+        const gain = Number(p.equity) - Number(p.deposited_usd);
+        txt.textContent = `${p.date} · NLV ${fmtUsd(Math.round(p.equity))} · Basis ${fmtUsd(Math.round(p.deposited_usd))} · Gain ${fmtSignedUsd(gain)}`;
+      } else {
+        const pnlStr = p.pnl ? ` (${p.pnl >= 0 ? "+" : ""}${fmtUsd(Math.round(p.pnl))})` : "";
+        txt.textContent = `${p.date} ${isNav ? "" : p.symbol + " "}· ${fmtPointVal(p)}${pnlStr}`.trim();
+      }
     });
     svgEl.addEventListener("mouseleave", () => { if (g) g.style.display = "none"; });
   }

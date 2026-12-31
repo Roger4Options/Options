@@ -172,9 +172,7 @@ class OpenPositionMarkDict(TypedDict):
     mark_as_of: NotRequired[str]
 
 
-# ---------------------------------------------------------------------------
 # Portfolio Ledger, Journal & Risk Exposure Schemas
-# ---------------------------------------------------------------------------
 
 
 class SleeveAnalyticsDict(TypedDict):
@@ -193,6 +191,10 @@ class EquityCurvePointDict(TypedDict):
     symbol: str
     pnl: float
     equity: float
+    equity_base: NotRequired[float]
+    base_currency: NotRequired[str]
+    deposited_usd: NotRequired[float]
+    deposit_usd: NotRequired[float]
 
 
 class ClosedTradeRowDict(TypedDict):
@@ -244,6 +246,8 @@ class PortfolioAnalyticsDict(TypedDict):
     max_drawdown_usd: float
     by_sleeve: dict[str, SleeveAnalyticsDict]
     equity_curve: list[EquityCurvePointDict]
+    equity_curve_source: NotRequired[str]
+    equity_curve_summary: NotRequired[dict[str, object]]
     closed_trades: list[ClosedTradeRowDict]
     tax_summary: NotRequired[dict[str, Pit38YearSummaryDict]]
 
@@ -874,9 +878,7 @@ class ApiResponseDict(TypedDict, total=False):
     diff: Any
 
 
-# ---------------------------------------------------------------------------
 # HAA & Jade Lizard Strategy Schemas
-# ---------------------------------------------------------------------------
 
 
 class HaaAllocationDict(TypedDict, total=False):
@@ -951,9 +953,7 @@ class JadeLizardSummaryDict(TypedDict, total=False):
     skipped: dict[str, int]
 
 
-# ---------------------------------------------------------------------------
 # Unified 6-Strategy Assessment Board Schemas
-# ---------------------------------------------------------------------------
 
 
 class StrategyBoardSettingsDict(TypedDict):

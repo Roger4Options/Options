@@ -457,6 +457,33 @@ class TestSignalApp(unittest.TestCase):
             self.assertEqual(jrn["total_realized_pnl_usd"], 62.0)
             self.assertEqual(jrn["win_rate_pct"], 100.0)
             self.assertEqual(len(jrn["equity_curve"]), 2)
+            # Without IBKR NLV history, curve tracks real cumulative realized P&L from $0 (never template $20k)
+            self.assertEqual(jrn["equity_curve_source"], "realized_pnl")
+            self.assertEqual(jrn["equity_curve"][0]["equity"], 0.0)
+            self.assertEqual(jrn["equity_curve"][1]["equity"], 62.0)
+
+            # With >=2 real IBKR daily NLV points across year boundary, compute both period & YTD breakdown
+            jrn_nav = compute_portfolio_analytics(
+                load_positions(pfile),
+                quotes,
+                initial_capital=18_600.0,
+                broker_nav_history=[
+                    {"date": "2025-12-29", "nlv_base": 21400.0, "nlv_usd": 5130.0, "base_currency": "PLN"},
+                    {"date": "2025-12-31", "nlv_base": 21240.0, "nlv_usd": 5090.0, "base_currency": "PLN"},
+                    {"date": "2026-06-15", "nlv_base": 50000.0, "nlv_usd": 12000.0, "base_currency": "PLN", "net_deposit_base": 20000.0, "net_deposit_usd": 4800.0},
+                    {"date": "2026-12-29", "nlv_base": 77680.0, "nlv_usd": 18620.0, "base_currency": "PLN", "net_deposit_base": 17000.0, "net_deposit_usd": 4070.0},
+                ],
+            )
+            self.assertEqual(jrn_nav["equity_curve_source"], "ibkr_nav")
+            self.assertEqual(jrn_nav["equity_curve"][0]["equity"], 5130.0)
+            self.assertEqual(jrn_nav["equity_curve"][-1]["equity"], 18620.0)
+            eq_sum = jrn_nav.get("equity_curve_summary") or {}
+            ytd = eq_sum.get("ytd")
+            assert isinstance(ytd, dict)
+            self.assertEqual(ytd["year"], "2026")
+            self.assertEqual(ytd["from_date"], "2025-12-31")
+            self.assertEqual(ytd["net_deposits_base"], 37000.0)
+            self.assertAlmostEqual(float(ytd["value_change_base"]), 19440.0, places=2)
             csv_out = export_positions_csv(load_positions(pfile))
             self.assertIn("62.0", csv_out)
 

@@ -615,11 +615,23 @@ def build_dashboard_snapshot(
             except (TypeError, ValueError):
                 continue
     tws_marks = _safe_json_dict(meta.get("tws_open_marks_json"), "tws_open_marks_json")
+    broker_meta = _safe_json_dict(meta.get("broker_status_json"), "broker_status_json")
+    broker_nlv_usd = float(broker_meta.get("net_liquidation_usd") or 0.0)
+    raw_nav_hist = meta.get("broker_nav_history_json") or "[]"
+    try:
+        parsed_nav = json.loads(raw_nav_hist)
+        broker_nav_history = parsed_nav if isinstance(parsed_nav, list) else []
+    except (ValueError, TypeError):
+        broker_nav_history = []
+    broker_nav_summary = _safe_json_dict(meta.get("broker_nav_summary_json"), "broker_nav_summary_json")
+    real_acct_usd = broker_nlv_usd if broker_nlv_usd > 0 else float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
     journal = compute_portfolio_analytics(
         positions,
         live_quotes,
-        initial_capital=float(cap.get("total_account_usd", 20_000.0) or 20_000.0),
+        initial_capital=real_acct_usd,
         live_tws_marks=tws_marks or None,
+        broker_nav_history=broker_nav_history or None,
+        broker_nav_summary=broker_nav_summary or None,
     )
 
     eff_cache_dir = cache_dir if cache_dir is not None else (positions_path.parent / "cache")
@@ -648,7 +660,7 @@ def build_dashboard_snapshot(
         positions,
         journal.get("open_marks", {}),
         directional_exposure,
-        account_usd=acct_usd or 20_000.0,
+        account_usd=real_acct_usd,
     )
     model_calibration = compute_model_calibration(
         positions,

@@ -37,8 +37,13 @@ SAMPLE_FLEX_XML = """<?xml version="1.0" encoding="UTF-8"?>
   <FlexStatements count="1">
     <FlexStatement accountId="U9876543" fromDate="20261201" toDate="20261226" whenGenerated="20261226;210000">
       <EquitySummaryInBase>
+        <EquitySummaryByReportDateInBase currency="USD" reportDate="20261224" total="21100.25" />
         <EquitySummaryByReportDateInBase currency="USD" reportDate="20261226" total="21450.75" />
       </EquitySummaryInBase>
+      <ChangeInNAV currency="USD" fromDate="20261224" toDate="20261226" startingValue="21100.25" endingValue="21450.75" depositsWithdrawals="200.00" mtm="150.50" />
+      <CashTransactions>
+        <CashTransaction type="Deposits/Withdrawals" reportDate="20261226" amount="200.00" currency="USD" fxRateToBase="1" />
+      </CashTransactions>
       <CashReport>
         <CashReportCurrency currency="BASE_SUMMARY" endingCash="21450.75" endingSettledCash="21450.75" fxRateToBase="1" />
         <CashReportCurrency currency="USD" endingCash="4200.50" endingSettledCash="4200.50" fxRateToBase="1" />
@@ -123,6 +128,23 @@ class TestBrokerFlexSync(unittest.TestCase):
         self.assertEqual(snap["masked_account_id"], "U***543")
         self.assertNotIn("U9876543", json.dumps(snap))
         self.assertEqual(snap["net_liquidation_base"], 21450.75)
+        nav_hist = snap.get("nav_history") or []
+        self.assertEqual([(p["date"], p["nlv_usd"]) for p in nav_hist], [("2026-12-24", 21100.25), ("2026-12-26", 21450.75)])
+        self.assertEqual(nav_hist[1].get("net_deposit_usd"), 200.0)
+        nav_sum = snap.get("nav_summary")
+        assert nav_sum is not None
+        self.assertTrue(nav_sum["has_deposit_data"])
+        self.assertTrue(nav_sum["has_daily_deposits"])
+        self.assertAlmostEqual(nav_sum["net_deposits_usd"], 200.0, places=2)
+        self.assertAlmostEqual(nav_sum["value_change_usd"], 150.5, places=2)
+
+        # Regression: ChangeInNAV depositsWithdrawals="0" must fall back to real CashTransaction deposits
+        zero_nav_xml = SAMPLE_FLEX_XML.replace('depositsWithdrawals="200.00"', 'depositsWithdrawals="0"')
+        snap_zero_nav = parse_flex_statement_xml(zero_nav_xml)
+        z_sum = snap_zero_nav.get("nav_summary")
+        assert z_sum is not None
+        self.assertAlmostEqual(z_sum["net_deposits_usd"], 200.0, places=2)
+        self.assertAlmostEqual(z_sum["value_change_usd"], 150.5, places=2)
         ccys = {c["currency"]: c["ending_cash"] for c in snap["cash_balances"]}
         self.assertEqual(ccys, {"USD": 4200.50, "EUR": 100.0, "PLN": 25000.0})
         self.assertEqual(len(snap["positions"]), 2)
@@ -289,6 +311,12 @@ class TestBrokerFlexSync(unittest.TestCase):
                     self.assertTrue(sy_data["diff"]["applied"])
                     self.assertTrue(sy_data["diff"]["updated_haa_ibkr_usd"])
                     self.assertEqual(ctrl.db.get_meta("haa_synced_val"), "21450.75")
+                    self.assertEqual(sy_data["state"]["journal"]["equity_curve_source"], "ibkr_nav")
+                    self.assertEqual(len(sy_data["state"]["journal"]["equity_curve"]), 2)
+                    self.assertEqual(sy_data["state"]["journal"]["equity_curve"][-1]["equity"], 21450.75)
+                    self.assertEqual(sy_data["state"]["journal"]["equity_curve"][-1]["deposited_usd"], 21300.25)
+                    self.assertEqual(sy_data["state"]["journal"]["equity_curve_summary"]["net_deposits_usd"], 200.0)
+                    self.assertEqual(sy_data["state"]["journal"]["equity_curve_summary"]["value_change_usd"], 150.5)
                     # Ensure raw account ID and tokens are never saved in broker_status_json
                     raw_meta = ctrl.db.get_meta("broker_status_json") or ""
                     self.assertIn("U***543", raw_meta)

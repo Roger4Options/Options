@@ -86,6 +86,78 @@ def get_flex_broker_status(ctrl: Any) -> BrokerStatusDict:
     return status
 
 
+def save_flex_sync_meta(ctrl: Any, snapshot: Mapping[str, Any]) -> None:
+    """Persist masked IBKR Flex account metadata and merge real daily NLV history into SQLite meta."""
+    now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    public_meta = {
+        "masked_account_id": snapshot["masked_account_id"],
+        "last_sync_at": now_iso,
+        "base_currency": snapshot["base_currency"],
+        "net_liquidation_base": snapshot["net_liquidation_base"],
+        "net_liquidation_usd": snapshot["net_liquidation_usd"],
+        "usd_to_base_fx": snapshot["usd_to_base_fx"],
+        "cash_balances": snapshot["cash_balances"],
+    }
+    ctrl.db.set_meta("broker_status_json", json.dumps(public_meta, allow_nan=False))
+
+    raw_hist = ctrl.db.get_meta("broker_nav_history_json") or "[]"
+    by_date: dict[str, dict[str, object]] = {}
+    def _pack_nav_pt(src: Mapping[str, object], fallback_ccy: str) -> dict[str, object] | None:
+        raw_d = str(src.get("date") or "")[:10]
+        raw_u = src.get("nlv_usd")
+        if not raw_d or not isinstance(raw_u, int | float) or isinstance(raw_u, bool) or float(raw_u) <= 0.0:
+            return None
+        raw_b = src.get("nlv_base")
+        nb = float(raw_b) if isinstance(raw_b, int | float) and not isinstance(raw_b, bool) else float(raw_u)
+        out_pt: dict[str, object] = {
+            "date": raw_d,
+            "nlv_base": round(nb, 2),
+            "nlv_usd": round(float(raw_u), 2),
+            "base_currency": str(src.get("base_currency") or fallback_ccy or "USD").upper(),
+        }
+        dep_b = src.get("net_deposit_base")
+        dep_u = src.get("net_deposit_usd")
+        if isinstance(dep_b, int | float) and not isinstance(dep_b, bool) and abs(float(dep_b)) > 1e-6:
+            out_pt["net_deposit_base"] = round(float(dep_b), 2)
+        if isinstance(dep_u, int | float) and not isinstance(dep_u, bool) and abs(float(dep_u)) > 1e-6:
+            out_pt["net_deposit_usd"] = round(float(dep_u), 2)
+        return out_pt
+
+    try:
+        prev_list = json.loads(raw_hist)
+        if isinstance(prev_list, list):
+            for item in prev_list:
+                if isinstance(item, Mapping):
+                    packed = _pack_nav_pt(item, "USD")
+                    if packed is not None:
+                        by_date[str(packed["date"])] = packed
+    except (ValueError, TypeError):
+        pass
+
+    incoming = list(snapshot.get("nav_history") or [])
+    if not incoming and float(snapshot.get("net_liquidation_usd") or 0.0) > 0 and snapshot.get("as_of"):
+        incoming = [
+            {
+                "date": str(snapshot["as_of"])[:10],
+                "nlv_base": float(snapshot.get("net_liquidation_base") or 0.0),
+                "nlv_usd": float(snapshot["net_liquidation_usd"]),
+                "base_currency": str(snapshot.get("base_currency") or "USD").upper(),
+            }
+        ]
+    snap_ccy = str(snapshot.get("base_currency") or "USD").upper()
+    for pt in incoming:
+        if isinstance(pt, Mapping):
+            packed = _pack_nav_pt(pt, snap_ccy)
+            if packed is not None:
+                by_date[str(packed["date"])] = packed
+    if by_date:
+        ordered = [by_date[k] for k in sorted(by_date.keys())[-365:]]
+        ctrl.db.set_meta("broker_nav_history_json", json.dumps(ordered, allow_nan=False))
+    nav_summary = snapshot.get("nav_summary")
+    if isinstance(nav_summary, Mapping):
+        ctrl.db.set_meta("broker_nav_summary_json", json.dumps(dict(nav_summary), allow_nan=False))
+
+
 def _load_saved_tws_meta(ctrl: Any) -> dict[str, Any]:
     raw = ctrl.db.get_meta("tws_status_json") or "{}"
     try:
