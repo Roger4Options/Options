@@ -377,12 +377,18 @@ export function renderPortfolioAndRisk({ state, cap, jrn, openPos, totUnrl, unrl
     const srcBadge = tr.source === "ibkr_flex"
       ? ` <span class="badge b-armed" title="Synced from IBKR Flex">IBKR</span>`
       : (tr.source === "ike_external" ? ` <span class="badge b-neutral">IKE</span>` : "");
+    const hasRisk = Number(tr.risk_usd || 0) > 0;
+    const hasBase = hasRisk || Number(tr.buying_power_usd || 0) > 0;
+    const riskCell = hasRisk ? fmtUsd(tr.risk_usd) : `<span class="muted">—</span>`;
+    const retCell = hasBase
+      ? `<b>${tr.return_pct >= 0 ? "+" : ""}${esc(tr.return_pct)}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)})</span>`
+      : `<b>${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)}</b>`;
     return `<tr>
       <td class="mono">${esc(tr.exit_date)}</td>
       <td><b>${esc(tr.symbol)}</b> <span class="muted">(${esc(sleeveShortLabel(tr.sleeve))})</span>${srcBadge}</td>
       <td>${esc(humanInstrument(tr.instrument))} x${esc(tr.qty)}</td>
-      <td class="mono right">${fmtUsd(tr.risk_usd)}</td>
-      <td class="mono right" style="color:${col}"><b>${tr.return_pct >= 0 ? "+" : ""}${esc(tr.return_pct)}%</b> <span class="muted">(${tr.realized_pnl_usd >= 0 ? "+" : ""}${fmtUsd(tr.realized_pnl_usd)})</span></td>
+      <td class="mono right">${riskCell}</td>
+      <td class="mono right" style="color:${col}">${retCell}</td>
     </tr>`;
   }).join("") || `<tr><td colspan="5" class="muted" style="text-align:center;padding:26px;">No closed trades yet. Close an open position to build your live equity curve.</td></tr>`;
 

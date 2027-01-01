@@ -142,7 +142,7 @@ export const humanState = (st, s = null) => {
     APPROACHING: "Near Trigger",
     ARMED: "Watching",
     INVALIDATED: "Cancelled",
-    FILLED: "Open / Filled",
+    FILLED: "Filled",
     DISMISSED: "Dismissed",
     BLOCKED_HELD: "Blocked · Held",
     BLOCKED_SECTOR: "Blocked · Sector Full",
@@ -155,6 +155,7 @@ export const humanState = (st, s = null) => {
 
 export const humanInstrument = (inst) => ({
   option_spread: "EU Option Spread",
+  option_combo: "Option Combo",
   option_4leg: "Jade Lizard 4-Leg",
   option_5leg: "TimeFlies 5-Leg",
   cme_micro_future: "CME Micro",

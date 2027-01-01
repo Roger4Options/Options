@@ -97,6 +97,8 @@ class BrokerTradeDict(TypedDict):
     fx_rate_to_base: float
     inferred_sleeve: SleeveName
     instrument: str
+    entry_date: NotRequired[str]
+    entry_cost_usd: NotRequired[float]
 
 
 class BrokerSnapshotDict(TypedDict):

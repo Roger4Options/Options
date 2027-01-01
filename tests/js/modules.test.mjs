@@ -28,6 +28,7 @@ test("esc neutralizes backticks, safeDecode survives malformed %, and fmtUsd han
   const t = tip("vrp", 'down" onclick="alert(1)');
   assert.ok(!t.includes('onclick="alert'));
   assert.equal(humanInstrument("option_4leg"), "Jade Lizard 4-Leg");
+  assert.equal(humanInstrument("option_combo"), "Option Combo");
   assert.equal(humanInstrument("etf_ucits"), "EU UCITS ETF (HAA)");
   assert.ok(tip("haa").includes("Hybrid Asset Allocation"));
   assert.ok(tip("upside_risk").includes("Zero Upside Risk"));
@@ -407,7 +408,34 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
         avg_r: 2.1,
         max_drawdown_usd: 0,
         equity_curve: [],
-        closed_trades: [],
+        closed_trades: [
+          {
+            id: "JDB-2026-09-24-QQQ-IBKRC",
+            sleeve: "jdb",
+            symbol: "QQQ",
+            instrument: "option_spread",
+            qty: 1,
+            exit_date: "2026-09-24",
+            risk_usd: 800,
+            buying_power_usd: 800,
+            realized_pnl_usd: 323,
+            return_pct: 40.4,
+            source: "ibkr_flex",
+          },
+          {
+            id: "TF-2026-09-14-XSP-IBKRC",
+            sleeve: "timeflies",
+            symbol: "XSP",
+            instrument: "option_combo",
+            qty: 1,
+            exit_date: "2026-09-14",
+            risk_usd: 0,
+            buying_power_usd: 0,
+            realized_pnl_usd: 111,
+            return_pct: 0,
+            source: "ibkr_flex",
+          },
+        ],
         open_marks: {
           "HAA-2026-12-27-SPXS": {
             live_price: 512.0,
@@ -497,6 +525,13 @@ test("portfolio.js renders 6-sleeve attribution and respects active vs inactive 
     assert.ok(taxHtml.includes("380 PLN"));
     assert.ok(taxHtml.includes("IKE 0% Tax"));
     assert.ok(taxHtml.includes("year=2026&taxable_only=1"));
+    const closedHtml = elements.get("closedBody").innerHTML;
+    assert.ok(closedHtml.includes("$800"));
+    assert.ok(closedHtml.includes("+40.4%"));
+    assert.ok(closedHtml.includes("Option Combo x1"));
+    assert.ok(closedHtml.includes(">—<"));
+    assert.ok(closedHtml.includes("+$111"));
+    assert.ok(!closedHtml.includes("+0%"));
 
     // Verify IBKR Flex Sync panel, Cash Deployment bar, FX Sync checkbox, and Stale Topbar pill
     const brokerEl = makeEl();

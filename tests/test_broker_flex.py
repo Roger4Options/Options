@@ -840,6 +840,372 @@ class TestBrokerFlexSync(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_cross_expiry_timeflies_manual_link_auto_close_and_closed_combo_grouping(self) -> None:
+        # 1. Cross-expiry 5-leg RUT TimeFlies (4 legs front 2027-01-08 + 1 long put back 2027-01-15)
+        tf_open_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabTF" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U4445556" fromDate="20261201" toDate="20261231" whenGenerated="20261231;210000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="78000.00" />
+      <OpenPositions>
+        <OpenPosition levelOfDetail="SUMMARY" conid="901" symbol="RUT   270108P02585000" underlyingSymbol="RUT"
+          assetCategory="OPT" description="RUT 08JAN27 2585 P" currency="USD" position="-1"
+          positionValue="-1400.00" costBasisMoney="-1500.00" fifoPnlUnrealized="100.00" fxRateToBase="4.20" multiplier="100" expiry="20270108" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="902" symbol="RUT   270115P02580000" underlyingSymbol="RUT"
+          assetCategory="OPT" description="RUT 15JAN27 2580 P" currency="USD" position="1"
+          positionValue="1920.00" costBasisMoney="1840.00" fifoPnlUnrealized="80.00" fxRateToBase="4.20" multiplier="100" expiry="20270115" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="903" symbol="RUT   270108C02655000" underlyingSymbol="RUT"
+          assetCategory="OPT" description="RUT 08JAN27 2655 C" currency="USD" position="1"
+          positionValue="1100.00" costBasisMoney="1150.00" fifoPnlUnrealized="-50.00" fxRateToBase="4.20" multiplier="100" expiry="20270108" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="904" symbol="RUT   270108C02665000" underlyingSymbol="RUT"
+          assetCategory="OPT" description="RUT 08JAN27 2665 C" currency="USD" position="-2"
+          positionValue="-1350.00" costBasisMoney="-1400.00" fifoPnlUnrealized="50.00" fxRateToBase="4.20" multiplier="100" expiry="20270108" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="905" symbol="RUT   270108C02680000" underlyingSymbol="RUT"
+          assetCategory="OPT" description="RUT 08JAN27 2680 C" currency="USD" position="1"
+          positionValue="270.00" costBasisMoney="270.00" fifoPnlUnrealized="0.00" fxRateToBase="4.20" multiplier="100" expiry="20270108" />
+      </OpenPositions>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap_open = parse_flex_statement_xml(tf_open_xml)
+        self.assertEqual(len(snap_open["positions"]), 1)
+        tf_pos = snap_open["positions"][0]
+        self.assertEqual(tf_pos["symbol"], "RUT")
+        self.assertEqual(tf_pos["instrument"], "option_5leg")
+        self.assertEqual(tf_pos["inferred_sleeve"], "timeflies")
+        self.assertEqual(tf_pos["qty"], 1)
+        self.assertIn("2027-01-08", tf_pos["description"])
+        self.assertIn("2027-01-15", tf_pos["description"])
+        # Put Diag 5pt ($500) + Call BWB 5pt excess ($500) + net debit ($360) = $1,360 structural BP; Unrl = +$180
+        self.assertAlmostEqual(tf_pos["cost_basis_usd"], 1360.0, places=2)
+        self.assertAlmostEqual(tf_pos["unrealized_pnl_usd"], 180.0, places=2)
+
+        # 2. Manual open ^RUT links/promotes into IBKR Flex while preserving user stop/target/model fields
+        with tempfile.TemporaryDirectory() as tmp:
+            pos_path = Path(tmp) / "positions.json"
+            manual_rut = Position(
+                id="TF-2026-12-31-^RUT",
+                sleeve="timeflies",
+                status="open",
+                symbol="^RUT",
+                category="TimeFlies_Income",
+                instrument="option_5leg",
+                direction="neutral",
+                qty=1,
+                entry_date="2026-12-31",
+                buying_power_usd=1359.0,
+                risk_usd=245.0,
+                stop_price=2519.53,
+                target_price=2658.41,
+                source="manual",
+                model_entry_cost_usd=1220.0,
+            )
+            save_positions(pos_path, [manual_rut])
+            diff_link = apply_flex_reconciliation(pos_path, snap_open)
+            self.assertEqual(len(diff_link["updated_open_positions"]), 1)
+            self.assertEqual(len(diff_link["new_open_positions"]), 0)
+            linked = load_positions(pos_path)
+            self.assertEqual(len(linked), 1)
+            self.assertEqual(linked[0].source, "ibkr_flex")
+            self.assertTrue(linked[0].broker_ref.startswith("IBKR-COMBO:RUT:2027-01-08+2027-01-15:"))
+            self.assertAlmostEqual(linked[0].broker_unrealized_pnl_usd or 0.0, 180.0, places=2)
+            self.assertAlmostEqual(linked[0].risk_usd, round(1360.0 * 0.18, 2), places=2)
+            self.assertEqual(linked[0].stop_price, 2519.53)
+            self.assertEqual(linked[0].model_entry_cost_usd, 1220.0)
+
+            # 3. When all 5 legs close on 2027-01-04, closed_trades merges all 5 legs into 1 combo & auto-closes ^RUT
+            tf_closed_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabTFClosed" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U4445556" fromDate="20261201" toDate="20270104" whenGenerated="20270104;210000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="78500.00" />
+      <OpenPositions></OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="EXECUTION" tradeID="C1" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20270104" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-1300" ibCommission="-1.20" fifoPnlRealized="200.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="EXECUTION" tradeID="C2" symbol="RUT 270115P02580000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20270104" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="1800" ibCommission="-1.20" fifoPnlRealized="-40.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="EXECUTION" tradeID="C3" symbol="RUT 270108C02655000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20270104" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="1120" ibCommission="-1.20" fifoPnlRealized="-30.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="EXECUTION" tradeID="C4" symbol="RUT 270108C02665000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20270104" buySell="BUY" openCloseIndicator="C" quantity="2" proceeds="-1380" ibCommission="-2.40" fifoPnlRealized="20.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="EXECUTION" tradeID="C5" symbol="RUT 270108C02680000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20270104" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="250" ibCommission="-1.20" fifoPnlRealized="-20.0" fxRateToBase="4.20" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+            snap_closed = parse_flex_statement_xml(tf_closed_xml)
+            self.assertEqual(len(snap_closed["closed_trades"]), 1)
+            self.assertEqual(snap_closed["closed_trades"][0]["instrument"], "option_5leg")
+            self.assertAlmostEqual(snap_closed["closed_trades"][0]["realized_pnl_usd"], 130.0, places=2)
+            self.assertAlmostEqual(snap_closed["closed_trades"][0]["commission_usd"], -7.20, places=2)
+
+            apply_flex_reconciliation(pos_path, snap_closed)
+            after_close = load_positions(pos_path)
+            self.assertEqual(len(after_close), 1)
+            self.assertEqual(after_close[0].status, "closed")
+            self.assertEqual(after_close[0].exit_date, "2027-01-04")
+            self.assertAlmostEqual(after_close[0].realized_pnl_usd or 0.0, 122.8, places=2)
+            self.assertAlmostEqual(after_close[0].commission_usd or 0.0, -7.2, places=2)
+
+            # 4. Same-day manual open ^RUT auto-closes via IBKR closing trade without staying open or duplicating!
+            save_positions(pos_path, [manual_rut])
+            apply_flex_reconciliation(pos_path, snap_closed)
+            auto_closed = load_positions(pos_path)
+            self.assertEqual(len(auto_closed), 1)
+            self.assertEqual(auto_closed[0].status, "closed")
+            self.assertEqual(auto_closed[0].source, "ibkr_flex")
+            self.assertAlmostEqual(auto_closed[0].realized_pnl_usd or 0.0, 122.8, places=2)
+
+            # 5. Already manually-closed ^RUT enriches with IBKR commission/FX without creating a duplicate row!
+            manual_closed_rut = Position(
+                id="TF-2026-12-31-^RUT",
+                sleeve="timeflies",
+                status="closed",
+                symbol="^RUT",
+                category="TimeFlies_Income",
+                instrument="option_5leg",
+                direction="neutral",
+                qty=1,
+                entry_date="2026-12-31",
+                exit_date="2027-01-04",
+                buying_power_usd=1359.0,
+                risk_usd=245.0,
+                realized_pnl_usd=120.0,
+                source="manual",
+            )
+            save_positions(pos_path, [manual_closed_rut])
+            prev_enr = preview_flex_reconciliation(snap_closed, load_positions(pos_path))
+            self.assertEqual(len(prev_enr["new_closed_trades"]), 1)
+            self.assertIn("Link & enrich TF-2026-12-31-^RUT", prev_enr["new_closed_trades"][0]["detail"])
+            apply_flex_reconciliation(pos_path, snap_closed)
+            enriched = load_positions(pos_path)
+            self.assertEqual(len(enriched), 1)
+            self.assertEqual(enriched[0].source, "ibkr_flex")
+            self.assertAlmostEqual(enriched[0].realized_pnl_usd or 0.0, 122.8, places=2)
+            self.assertAlmostEqual(enriched[0].commission_usd or 0.0, -7.2, places=2)
+
+            # 6. Flat round-trip recovery when Flex omits openCloseIndicator & fifoPnlRealized (same-day 5-leg RUT!)
+            rt_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabBlankOC" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U4445556" fromDate="20261201" toDate="20261231" whenGenerated="20270101;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="78815.13" />
+      <OpenPositions></OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="ORDER" tradeID="O1" conid="901" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-1" proceeds="1500.0" ibCommission="-1.20" fxRateToBase="4.20" />
+        <Trade levelOfDetail="ORDER" tradeID="C1" conid="901" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="1" proceeds="-1485.0" ibCommission="-1.20" fxRateToBase="4.20" />
+        <Trade levelOfDetail="ORDER" tradeID="O2" conid="902" symbol="RUT 270115P02580000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="1" proceeds="-1840.0" ibCommission="-1.20" fxRateToBase="4.20" />
+        <Trade levelOfDetail="ORDER" tradeID="C2" conid="902" symbol="RUT 270115P02580000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-1" proceeds="1835.0" ibCommission="-1.20" fxRateToBase="4.20" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+            snap_rt = parse_flex_statement_xml(rt_xml)
+            self.assertEqual(len(snap_rt["closed_trades"]), 1)
+            self.assertAlmostEqual(snap_rt["closed_trades"][0]["realized_pnl_usd"], 10.0, places=2)
+            self.assertAlmostEqual(snap_rt["closed_trades"][0]["commission_usd"], -4.8, places=2)
+            self.assertTrue(any("Recovered 2 closed round-trip" in w for w in snap_rt["warnings"]))
+
+            # 7. Ticking ALL Trades LODs (EXECUTION + ORDER + CLOSED_LOT + WASH_SALE + SYMBOL_SUMMARY)
+            # must NOT double-count, AND official FIFO closes must upgrade prior round-trip rows in-place!
+            all_lods_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabAllLODs" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U4445556" fromDate="20261201" toDate="20261231" whenGenerated="20270101;140000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="78815.13" />
+      <OpenPositions></OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="EXECUTION" tradeID="1714070921" conid="901" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-1485.0" ibCommission="-2.40" fifoPnlRealized="15.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="ORDER" tradeID="1714070921" conid="901" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-1485.0" ibCommission="-2.40" fifoPnlRealized="15.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="CLOSED_LOT" tradeID="1714070921" conid="901" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-1485.0" ibCommission="0" fifoPnlRealized="15.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="WASH_SALE" tradeID="1714070921" conid="901" symbol="RUT 270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="0" ibCommission="0" fifoPnlRealized="15.0" fxRateToBase="4.20" />
+        <Trade levelOfDetail="SYMBOL_SUMMARY" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" fifoPnlRealized="15.0" fxRateToBase="4.20" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+            snap_lods = parse_flex_statement_xml(all_lods_xml)
+            self.assertEqual(len(snap_lods["closed_trades"]), 1)
+            self.assertAlmostEqual(snap_lods["closed_trades"][0]["realized_pnl_usd"], 15.0, places=2)
+            # Pre-seed old round-trip closed row sharing tradeID 1714070921 -> must upgrade in-place (ZERO duplicate!)
+            old_rt_pos = Position(
+                id="TF-2026-12-31-^RUT",
+                sleeve="timeflies",
+                status="closed",
+                symbol="^RUT",
+                category="TimeFlies_Income",
+                instrument="option_5leg",
+                direction="neutral",
+                qty=1,
+                entry_date="2026-12-31",
+                exit_date="2026-12-31",
+                buying_power_usd=1359.0,
+                risk_usd=245.0,
+                realized_pnl_usd=3.32,
+                source="ibkr_flex",
+                broker_ref="IBKR-TRD-COMBO:RUT:2026-12-31:1713908522+1714070921",
+            )
+            save_positions(pos_path, [old_rt_pos])
+            apply_flex_reconciliation(pos_path, snap_lods)
+            upgraded = load_positions(pos_path)
+            self.assertEqual(len(upgraded), 1)
+            self.assertEqual(upgraded[0].broker_ref, "IBKR-TRD:1714070921")
+            self.assertAlmostEqual(upgraded[0].realized_pnl_usd or 0.0, 12.6, places=2)
+
+    def test_closed_trade_risk_bp_no_fake_100pct_no_false_jade_lizard_and_inplace_repair(self) -> None:
+        from options_lab.app.journal import compute_portfolio_analytics
+
+        # 1. QQQ 2-leg debit spread ($800 debit -> +$323 net), XSP 4-leg combo (NOT Jade Lizard!),
+        #    SOXX 4-leg combo (NOT Jade Lizard 4-Leg!), and MES futures closed round-trip.
+        xml_mixed_closed = """<?xml version="1.0" encoding="UTF-8"?>
+<FlexQueryResponse queryName="OptionsLabClosedRisk" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U4445556" fromDate="20260701" toDate="20260930" whenGenerated="20261001;120000">
+      <AccountInformation currency="PLN" />
+      <ChangeInNAV currency="PLN" endingValue="78000.00" />
+      <OpenPositions></OpenPositions>
+      <Trades>
+        <Trade levelOfDetail="EXECUTION" tradeID="1001" conid="1101" symbol="QQQ 270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260910" buySell="BUY" quantity="1" proceeds="-1400.0" ibCommission="-0.50" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="1002" conid="1102" symbol="QQQ 270115P00500000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260910" buySell="SELL" quantity="-1" proceeds="600.0" ibCommission="-0.50" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="1003" conid="1101" symbol="QQQ 270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="SELL" quantity="-1" proceeds="1825.0" ibCommission="-0.50" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="1004" conid="1102" symbol="QQQ 270115P00500000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="BUY" quantity="1" proceeds="-700.0" ibCommission="-0.50" fxRateToBase="4.00" />
+
+        <Trade levelOfDetail="EXECUTION" tradeID="2001" conid="2101" symbol="XSP 260918P00580000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-100" ibCommission="-1.0" fifoPnlRealized="-60.0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2002" conid="2102" symbol="XSP 260925P00575000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="150" ibCommission="-1.0" fifoPnlRealized="-70.0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2003" conid="2103" symbol="XSP 260918C00610000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="80" ibCommission="-1.0" fifoPnlRealized="-80.0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2004" conid="2104" symbol="XSP 260918C00615000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-40" ibCommission="-1.0" fifoPnlRealized="-57.0" fxRateToBase="4.00" />
+
+        <Trade levelOfDetail="EXECUTION" tradeID="3001" conid="3101" symbol="SOXX 260821P00220000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-50" ibCommission="-0.5" fifoPnlRealized="40.0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="3002" conid="3102" symbol="SOXX 260821P00210000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="20" ibCommission="-0.5" fifoPnlRealized="30.0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="3003" conid="3103" symbol="SOXX 260821C00250000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="30" ibCommission="-0.5" fifoPnlRealized="20.0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="3004" conid="3104" symbol="SOXX 260821C00260000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-10" ibCommission="-0.5" fifoPnlRealized="12.0" fxRateToBase="4.00" />
+
+        <Trade levelOfDetail="EXECUTION" tradeID="4001" conid="4101" symbol="MESU6" underlyingSymbol="MES" assetCategory="FUT" description="MES 18SEP26" currency="USD" tradeDate="20260918" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="0" ibCommission="-1.24" fifoPnlRealized="181.24" fxRateToBase="4.00" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+        snap = parse_flex_statement_xml(xml_mixed_closed)
+        by_sym = {t["symbol"]: t for t in snap["closed_trades"]}
+        self.assertEqual(set(by_sym.keys()), {"QQQ", "XSP", "SOXX", "MES"})
+
+        # QQQ recovered exact opening debit ($800.00) and real entry_date (2026-09-10)
+        self.assertEqual(by_sym["QQQ"]["entry_date"], "2026-09-10")
+        self.assertAlmostEqual(by_sym["QQQ"]["entry_cost_usd"], 800.0, places=2)
+        # XSP & SOXX 4-leg closes MUST NOT be labelled Jade Lizard / option_4leg
+        self.assertEqual(by_sym["XSP"]["inferred_sleeve"], "timeflies")
+        self.assertEqual(by_sym["XSP"]["instrument"], "option_combo")
+        self.assertEqual(by_sym["SOXX"]["inferred_sleeve"], "jdb")
+        self.assertEqual(by_sym["SOXX"]["instrument"], "option_combo")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pos_path = Path(tmp) / "positions.json"
+            apply_flex_reconciliation(pos_path, snap)
+            rows = {p.symbol: p for p in load_positions(pos_path)}
+            # QQQ: real BP $800 / Risk $800 (NOT $323!), net PnL +$323 (+40.4%, +0.40R)
+            self.assertAlmostEqual(rows["QQQ"].buying_power_usd, 800.0, places=2)
+            self.assertAlmostEqual(rows["QQQ"].risk_usd, 800.0, places=2)
+            self.assertAlmostEqual(rows["QQQ"].realized_pnl_usd or 0.0, 323.0, places=2)
+            self.assertEqual(rows["QQQ"].entry_date, "2026-09-10")
+            # XSP & SOXX 4-leg combos: option_combo, risk_usd = 0 (honest "—", no fake -102%!)
+            self.assertEqual(rows["XSP"].sleeve, "timeflies")
+            self.assertEqual(rows["XSP"].instrument, "option_combo")
+            self.assertEqual(rows["XSP"].risk_usd, 0.0)
+            self.assertEqual(rows["XSP"].buying_power_usd, 0.0)
+            self.assertEqual(rows["SOXX"].sleeve, "jdb")
+            self.assertEqual(rows["SOXX"].instrument, "option_combo")
+            self.assertEqual(rows["SOXX"].risk_usd, 0.0)
+            # MES future: CME initial margin in BP, risk_usd = 0.0 (no stop stored in Flex)
+            self.assertGreater(rows["MES"].buying_power_usd, 1000.0)
+            self.assertEqual(rows["MES"].risk_usd, 0.0)
+
+            # Journal Avg R must ONLY average trades with known risk_usd > 0 (QQQ +323/800 = +0.40R), NOT dilute by 0R rows!
+            jrn = compute_portfolio_analytics(list(rows.values()), {}, initial_capital=20000.0)
+            self.assertAlmostEqual(jrn["avg_r"], 0.40, places=2)
+
+            # In-place repair of previously synced buggy rows (risk == |pnl| & false jade_lizard/option_4leg)
+            buggy_seed = [
+                Position(
+                    id="JDB-2026-09-24-QQQ-IBKRC",
+                    sleeve="jdb",
+                    status="closed",
+                    symbol="QQQ",
+                    category="IBKR_OPT",
+                    instrument="option_spread",
+                    direction="long",
+                    qty=1,
+                    entry_date="2026-09-24",
+                    exit_date="2026-09-24",
+                    buying_power_usd=325.0,
+                    risk_usd=323.0,
+                    realized_pnl_usd=323.0,
+                    notes="IBKR Flex (U***556): QQQ Option Spread Close (2 legs)",
+                    source="ibkr_flex",
+                    broker_ref=by_sym["QQQ"]["broker_ref"],
+                ),
+                Position(
+                    id="JL-2026-09-14-XSP-IBKRC",
+                    sleeve="jade_lizard",
+                    status="closed",
+                    symbol="XSP",
+                    category="IBKR_OPT",
+                    instrument="option_4leg",
+                    direction="long",
+                    qty=1,
+                    entry_date="2026-09-14",
+                    exit_date="2026-09-14",
+                    buying_power_usd=263.5,
+                    risk_usd=271.0,
+                    realized_pnl_usd=-271.0,
+                    notes="IBKR Flex (U***556): XSP 4-Leg Combo Close (4 legs) | Realized $-267.00",
+                    source="ibkr_flex",
+                    broker_ref=by_sym["XSP"]["broker_ref"],
+                ),
+                Position(
+                    id="JDB-2026-07-22-SOXX-IBKRC",
+                    sleeve="jdb",
+                    status="closed",
+                    symbol="SOXX",
+                    category="IBKR_OPT",
+                    instrument="option_4leg",
+                    direction="long",
+                    qty=1,
+                    entry_date="2026-07-22",
+                    exit_date="2026-07-22",
+                    buying_power_usd=102.0,
+                    risk_usd=100.0,
+                    realized_pnl_usd=100.0,
+                    notes="IBKR Flex (U***556): SOXX 4-Leg Combo Close (4 legs) | Realized $+102.00",
+                    source="ibkr_flex",
+                    broker_ref=by_sym["SOXX"]["broker_ref"],
+                ),
+            ]
+            save_positions(pos_path, buggy_seed)
+            prev_fix = preview_flex_reconciliation(snap, load_positions(pos_path))
+            repair_details = [x["detail"] for x in prev_fix["new_closed_trades"] if x["detail"].startswith("Repair ")]
+            self.assertEqual(len(repair_details), 3)
+
+            apply_flex_reconciliation(pos_path, snap)
+            healed = {p.symbol: p for p in load_positions(pos_path)}
+            self.assertEqual(len(healed), 4)  # 3 repaired in-place + 1 new MES, ZERO duplicates!
+            self.assertAlmostEqual(healed["QQQ"].risk_usd, 800.0, places=2)
+            self.assertEqual(healed["XSP"].sleeve, "timeflies")
+            self.assertEqual(healed["XSP"].instrument, "option_combo")
+            self.assertEqual(healed["XSP"].risk_usd, 0.0)
+            self.assertEqual(healed["SOXX"].sleeve, "jdb")
+            self.assertEqual(healed["SOXX"].instrument, "option_combo")
+            self.assertEqual(healed["SOXX"].risk_usd, 0.0)
+
+            # Second sync MUST be strictly idempotent (0 pending changes)
+            prev_again = preview_flex_reconciliation(snap, load_positions(pos_path))
+            self.assertEqual(len(prev_again["new_closed_trades"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

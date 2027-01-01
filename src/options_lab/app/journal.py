@@ -374,7 +374,8 @@ def compute_portfolio_analytics(
     for p in closed_pos:
         pnl = float(p.realized_pnl_usd or 0.0)
         r_mult = round(pnl / p.risk_usd, 2) if p.risk_usd > 0 else 0.0
-        r_vals.append(r_mult)
+        if p.risk_usd > 0:
+            r_vals.append(r_mult)
         if pnl > 0:
             wins.append(pnl)
         elif pnl < 0:

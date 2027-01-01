@@ -16,6 +16,11 @@ import math
 import re
 import xml.etree.ElementTree as ET
 
+from options_lab.broker.combo_grouper import (
+    group_closed_option_trades,
+    group_open_option_legs,
+    reconstruct_flat_roundtrip_trades,
+)
 from options_lab.broker.protocol import mask_account_id
 from options_lab.broker.types import (
     BrokerCashBalanceDict,
@@ -39,8 +44,12 @@ _HAA_UCITS_HINTS = frozenset(
         "IB01", "XEON", "CSH2", "ITPS",
     }
 )
-_MICRO_FUT_PREFIXES = ("MES", "MNQ", "M2K", "MYM", "MGC")
-_EMINI_FUT_PREFIXES = ("ES", "NQ", "RTY", "YM", "GC")
+_MICRO_FUT_PREFIXES = (
+    "MES", "MNQ", "M2K", "MYM", "MGC", "SIL", "MHG", "MCL", "MNG", "M6E", "M6B", "XC", "XW", "XK", "MBT",
+)
+_EMINI_FUT_PREFIXES = (
+    "ES", "NQ", "RTY", "YM", "GC", "SI", "HG", "CL", "NG", "6E", "6B", "ZN", "ZB", "ZC", "ZW", "ZS", "BTC",
+)
 _OCC_OPT_RE = re.compile(r"\d{6}([CP])(\d{8})$")
 _DESC_OPT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s+([CP])\b")
 
@@ -235,59 +244,24 @@ def _option_leg_direction(raw_qty: float, put_call: str) -> Direction:
     return "long" if raw_qty > 0 else "short"
 
 
-def _classify_option_combo(
-    sym: str,
-    expiry: str,
-    leg_pairs: list[tuple[float, BrokerPositionDict]],
-) -> tuple[Direction, str, SleeveName, str, float | None]:
-    """Classify a multi-leg option group into vertical spread / 4-leg / 5-leg combo and optional max width USD."""
-    legs = [bp for _, bp in leg_pairs]
-    puts = [(rq, bp) for rq, bp in leg_pairs if bp["put_call"] == "P"]
-    calls = [(rq, bp) for rq, bp in leg_pairs if bp["put_call"] == "C"]
-    qty = min(bp["qty"] for bp in legs)
-    mult = legs[0]["multiplier"]
-
-    if len(legs) == 2 and (len(puts) == 2 or len(calls) == 2):
-        pc = "P" if len(puts) == 2 else "C"
-        long_legs = [bp for rq, bp in leg_pairs if rq > 0]
-        short_legs = [bp for rq, bp in leg_pairs if rq < 0]
-        k_long = long_legs[0]["strike"] if long_legs and long_legs[0]["strike"] else 0.0
-        k_short = short_legs[0]["strike"] if short_legs and short_legs[0]["strike"] else 0.0
-        width_usd = round(abs(k_long - k_short) * mult * qty, 2) if (k_long > 0 and k_short > 0) else None
-        if pc == "P":
-            is_bear_put = k_long >= k_short
-            direction: Direction = "short" if is_bear_put else "long"
-            lbl = f"Bear Put Spread {k_long:g}P/{k_short:g}P" if is_bear_put else f"Bull Put Spread {k_short:g}P/{k_long:g}P"
-        else:
-            is_bull_call = k_long <= k_short
-            direction = "long" if is_bull_call else "short"
-            lbl = f"Bull Call Spread {k_long:g}C/{k_short:g}C" if is_bull_call else f"Bear Call Spread {k_short:g}C/{k_long:g}C"
-        sleeve: SleeveName = "vix_curl" if (sym in ("XSP", "SPX") and pc == "P" and direction == "long") else "jdb"
-        return direction, "option_spread", sleeve, lbl, width_usd
-    if len(legs) == 4 and len(puts) == 2 and len(calls) == 2:
-        sleeve = "jade_lizard" if sym in ("XSP", "SPX") else "jdb"
-        return "neutral", "option_4leg", sleeve, f"4-Leg Combo ({expiry})", None
-    inst = "option_5leg" if len(legs) >= 5 else "option_spread"
-    sleeve = "timeflies" if sym in ("XSP", "SPX", "RUT", "IWM") else "jdb"
-    return "neutral", inst, sleeve, f"{len(legs)}-Leg Option Combo ({expiry})", None
-
-
 def _select_trade_nodes(stmt: ET.Element) -> list[ET.Element]:
-    """Select trade rows without double-counting EXECUTION + ORDER; keep ORDER rows if no EXECUTION rows exist."""
+    """Select trade rows cleanly without double-counting EXECUTION + ORDER + CLOSED_LOT + WASH_SALE + SUMMARY."""
     exec_rows: list[ET.Element] = []
     order_rows: list[ET.Element] = []
-    other_rows: list[ET.Element] = []
+    blank_rows: list[ET.Element] = []
     for tr in stmt.findall(".//Trade"):
         lod = str(tr.attrib.get("levelOfDetail", "")).strip().upper()
         if lod == "EXECUTION":
             exec_rows.append(tr)
         elif lod == "ORDER":
             order_rows.append(tr)
-        elif lod not in ("SYMBOL_SUMMARY", "ASSET_SUMMARY"):
-            other_rows.append(tr)
+        elif not lod:
+            blank_rows.append(tr)
     if exec_rows:
-        return exec_rows + other_rows
-    return order_rows + other_rows
+        return exec_rows
+    if order_rows:
+        return order_rows
+    return blank_rows
 
 
 def _index_opening_trades(
@@ -411,84 +385,6 @@ def _select_open_position_nodes(stmt: ET.Element) -> tuple[list[ET.Element], dic
     if summary_ops:
         return summary_ops + other_ops, lot_meta
     return lot_ops + other_ops, lot_meta
-
-
-def _group_option_legs(raw_pairs: list[tuple[float, BrokerPositionDict]]) -> list[BrokerPositionDict]:
-    """Group multi-leg option positions on the same (underlying, expiry) into vertical spreads / combos."""
-    grouped: list[BrokerPositionDict] = []
-    opt_groups: dict[tuple[str, str], list[tuple[float, BrokerPositionDict]]] = {}
-    for rq, bp in raw_pairs:
-        if bp["asset_class"] in ("OPT", "FOP") and bp["expiry"]:
-            opt_groups.setdefault((bp["symbol"], bp["expiry"]), []).append((rq, bp))
-        else:
-            grouped.append(bp)
-
-    for (sym, expiry), leg_pairs in opt_groups.items():
-        if len(leg_pairs) == 1:
-            grouped.append(leg_pairs[0][1])
-            continue
-        legs = [bp for _, bp in leg_pairs]
-        net_val_usd = round(sum(lg["position_value_usd"] for lg in legs), 2)
-        raw_net_cost_usd = round(sum(lg["cost_basis_usd"] for lg in legs), 2)
-        has_cost = all(lg["has_cost_basis"] for lg in legs)
-        has_unrl = all(lg["has_unrealized_pnl"] for lg in legs)
-        net_unrl_usd = round(sum(lg["unrealized_pnl_usd"] for lg in legs), 2)
-        if has_cost and abs(net_val_usd) > 1e-6 and (
-            not has_unrl or (abs(net_unrl_usd) < 1e-6 and abs(net_val_usd - raw_net_cost_usd) >= 0.01)
-        ):
-            net_unrl_usd = round(net_val_usd - raw_net_cost_usd, 2)
-            has_unrl = True
-        net_val_base = round(sum(lg["position_value_base"] for lg in legs), 2)
-        net_unrl_base = round(sum(lg["unrealized_pnl_base"] for lg in legs), 2)
-        qty = min(lg["qty"] for lg in legs)
-        con_ids = sorted(lg["broker_ref"].replace("IBKR-CON:", "") for lg in legs)
-        combo_ref = f"IBKR-COMBO:{sym}:{expiry}:{'+'.join(con_ids)}"
-        open_dates = sorted(lg["open_date"] for lg in legs if lg["open_date"])
-        combo_open_date = open_dates[0] if open_dates else ""
-
-        direction, inst, sleeve, lbl, width_usd = _classify_option_combo(sym, expiry, leg_pairs)
-        first = legs[0]
-        # Credit spreads carry negative raw_net_cost_usd/net_val_usd; risk/BP = width - credit when width known
-        effective_cost_usd = raw_net_cost_usd
-        if width_usd is not None and (raw_net_cost_usd < 0 or (raw_net_cost_usd == 0 and net_val_usd < 0)):
-            credit_usd = abs(raw_net_cost_usd if raw_net_cost_usd < 0 else net_val_usd)
-            effective_cost_usd = round(max(0.0, width_usd - credit_usd), 2)
-        elif width_usd is not None and effective_cost_usd > width_usd:
-            effective_cost_usd = width_usd
-
-        denom = max(1.0, qty * first["multiplier"])
-        cost_px = round(abs(raw_net_cost_usd) / denom, 4) if abs(raw_net_cost_usd) > 0 else round(abs(net_val_usd) / denom, 4)
-        grouped.append(
-            {
-                "broker_ref": combo_ref,
-                "symbol": sym,
-                "asset_class": first["asset_class"],
-                "description": f"{sym} {expiry} {lbl}"[:120],
-                "currency": first["currency"],
-                "qty": qty,
-                "direction": direction,
-                "mark_price": round(abs(net_val_usd) / denom, 4),
-                "cost_basis_price": cost_px,
-                "cost_basis_money": effective_cost_usd,
-                "position_value": net_val_usd,
-                "position_value_base": net_val_base,
-                "position_value_usd": net_val_usd,
-                "cost_basis_usd": effective_cost_usd,
-                "unrealized_pnl_base": net_unrl_base,
-                "unrealized_pnl_usd": net_unrl_usd,
-                "fx_rate_to_base": first["fx_rate_to_base"],
-                "expiry": expiry,
-                "open_date": combo_open_date,
-                "has_cost_basis": has_cost,
-                "has_unrealized_pnl": has_unrl,
-                "strike": None,
-                "put_call": "COMBO",
-                "multiplier": first["multiplier"],
-                "inferred_sleeve": sleeve,
-                "instrument": inst,
-            }
-        )
-    return grouped
 
 
 @dataclasses.dataclass(frozen=True)
@@ -652,7 +548,7 @@ def _parse_flex_open_positions(
                 },
             )
         )
-    return _group_option_legs(raw_pairs)
+    return group_open_option_legs(raw_pairs)
 
 
 def _parse_flex_closed_trades(
@@ -660,58 +556,80 @@ def _parse_flex_closed_trades(
     base_currency: str,
     as_of: str,
     usd_to_base: float,
-) -> tuple[list[BrokerTradeDict], int]:
+    open_conids: set[str] | None = None,
+) -> tuple[list[BrokerTradeDict], int, int, int]:
     closed_trades: list[BrokerTradeDict] = []
+    raw_roundtrip_fills: list[tuple[str, float, BrokerTradeDict]] = []
+    covered_conids: set[str] = set()
     skipped_empty = 0
-    for tr in _select_trade_nodes(stmt):
+    trade_nodes = _select_trade_nodes(stmt)
+    for tr in trade_nodes:
         oc = str(tr.attrib.get("openCloseIndicator", "")).strip().upper()
         realized = _fnum(tr.attrib.get("fifoPnlRealized"))
-        if oc != "C" and abs(realized) < 1e-6:
-            continue
         sym_raw = str(tr.attrib.get("underlyingSymbol") or tr.attrib.get("symbol") or "").strip().upper()
         if not sym_raw:
             continue
+        con_id = str(tr.attrib.get("conid", "")).strip()
         trade_px = round(_fnum(tr.attrib.get("tradePrice")), 4)
         proceeds = round(_fnum(tr.attrib.get("proceeds")), 2)
         comm_raw = _fnum(tr.attrib.get("ibCommission"))
-        if abs(realized) < 1e-6 and abs(comm_raw) < 1e-6 and abs(proceeds) < 1e-6:
-            skipped_empty += 1
-            continue
         ac = str(tr.attrib.get("assetCategory", "STK")).strip().upper()
         ccy = str(tr.attrib.get("currency", base_currency)).strip().upper()
         exch = str(tr.attrib.get("listingExchange", "")).strip().upper()
         tid = str(tr.attrib.get("tradeID") or tr.attrib.get("ibExecID") or "").strip()
         tdate = _norm_ibkr_date(tr.attrib.get("tradeDate") or tr.attrib.get("dateTime")) or as_of
         fx = _fnum(tr.attrib.get("fxRateToBase"), 1.0) or 1.0
+        bs = str(tr.attrib.get("buySell", "")).strip().upper()
+        qty_raw = _fnum(tr.attrib.get("quantity"), 1.0)
+        if abs(qty_raw) < 1e-9:
+            signed_qty = -1.0 if bs == "SELL" else 1.0
+        elif bs == "SELL" and qty_raw > 0:
+            signed_qty = -qty_raw
+        elif bs == "BUY" and qty_raw < 0:
+            signed_qty = abs(qty_raw)
+        else:
+            signed_qty = qty_raw
         comm_base = round(comm_raw * fx, 2)
         realized_base = round(realized * fx, 2)
         sleeve, inst = _infer_sleeve_and_instrument(sym_raw, ac, ccy, exch)
         broker_ref = f"IBKR-TRD:{tid}" if tid else f"IBKR-TRD:{tdate}:{sym_raw}:{realized_base}"
-        closed_trades.append(
-            {
-                "broker_ref": broker_ref,
-                "trade_id": tid,
-                "symbol": sym_raw,
-                "asset_class": ac,
-                "description": str(tr.attrib.get("description") or sym_raw).strip()[:120],
-                "currency": ccy,
-                "trade_date": tdate,
-                "buy_sell": str(tr.attrib.get("buySell", "")).strip().upper(),
-                "open_close": oc or "C",
-                "qty": max(1, int(round(abs(_fnum(tr.attrib.get("quantity"), 1.0))))),
-                "trade_price": trade_px,
-                "proceeds": proceeds,
-                "proceeds_usd": _to_usd(proceeds, ccy, fx, base_currency, usd_to_base),
-                "commission_base": comm_base,
-                "commission_usd": _to_usd(comm_raw, ccy, fx, base_currency, usd_to_base),
-                "realized_pnl_base": realized_base,
-                "realized_pnl_usd": _to_usd(realized, ccy, fx, base_currency, usd_to_base),
-                "fx_rate_to_base": round(fx, 6),
-                "inferred_sleeve": sleeve,
-                "instrument": inst,
-            }
-        )
-    return closed_trades, skipped_empty
+        rec: BrokerTradeDict = {
+            "broker_ref": broker_ref,
+            "trade_id": tid,
+            "symbol": sym_raw,
+            "asset_class": ac,
+            "description": str(tr.attrib.get("description") or sym_raw).strip()[:120],
+            "currency": ccy,
+            "trade_date": tdate,
+            "buy_sell": bs,
+            "open_close": oc or "C",
+            "qty": max(1, int(round(abs(signed_qty)))),
+            "trade_price": trade_px,
+            "proceeds": proceeds,
+            "proceeds_usd": _to_usd(proceeds, ccy, fx, base_currency, usd_to_base),
+            "commission_base": comm_base,
+            "commission_usd": _to_usd(comm_raw, ccy, fx, base_currency, usd_to_base),
+            "realized_pnl_base": realized_base,
+            "realized_pnl_usd": _to_usd(realized, ccy, fx, base_currency, usd_to_base),
+            "fx_rate_to_base": round(fx, 6),
+            "inferred_sleeve": sleeve,
+            "instrument": inst,
+        }
+        is_explicit_close = ("C" in oc) or (abs(realized) >= 1e-6)
+        if not is_explicit_close:
+            if con_id and (abs(proceeds) >= 1e-6 or abs(comm_raw) >= 1e-6):
+                raw_roundtrip_fills.append((con_id, signed_qty, rec))
+            continue
+        if abs(realized) < 1e-6 and abs(comm_raw) < 1e-6 and abs(proceeds) < 1e-6:
+            skipped_empty += 1
+            continue
+        if con_id:
+            covered_conids.add(con_id)
+        closed_trades.append(rec)
+
+    recovered = reconstruct_flat_roundtrip_trades(raw_roundtrip_fills, open_conids or set(), covered_conids)
+    closed_trades.extend(recovered)
+    return group_closed_option_trades(closed_trades), skipped_empty, len(trade_nodes), len(recovered)
 
 
 def _summarize_flex_open_schema(stmt: ET.Element) -> str:
@@ -945,10 +863,34 @@ def parse_flex_statement_xml(xml_text: str, *, fallback_usd_pln: float = 4.0) ->
         diag = _summarize_flex_open_schema(stmt)
         if diag:
             warnings.append(diag)
-    closed_trades, skipped_empty = _parse_flex_closed_trades(stmt, base_currency, as_of, usd_to_base)
+    open_conids = {
+        str(op.attrib.get("conid", "")).strip()
+        for op in stmt.findall(".//OpenPosition")
+        if abs(_fnum(op.attrib.get("position"))) >= 1e-9 and str(op.attrib.get("conid", "")).strip()
+    }
+    closed_trades, skipped_empty, total_trade_nodes, recovered_rt = _parse_flex_closed_trades(
+        stmt, base_currency, as_of, usd_to_base, open_conids=open_conids
+    )
     if skipped_empty > 0:
         warnings.append(
             f"Skipped {skipped_empty} zero-value/expired Trade row(s) with $0 PnL/commission/proceeds (enable 'Fifo Pnl Realized', 'IB Commission' & 'Proceeds' in Flex Trades section)."
+        )
+    if recovered_rt > 0:
+        trs = _select_trade_nodes(stmt)
+        lods = sorted({str(t.attrib.get("levelOfDetail", "") or "NONE").upper() for t in trs})
+        ocs = sorted({str(t.attrib.get("openCloseIndicator", "") or "EMPTY").upper() for t in trs})
+        nz_fifo = sum(1 for t in trs if abs(_fnum(t.attrib.get("fifoPnlRealized"))) >= 1e-6)
+        warnings.append(
+            f"Recovered {recovered_rt} closed round-trip leg(s) from flat Buy/Sell proceeds "
+            f"(Trades schema: selected={len(trs)}, lod={','.join(lods)}, openClose={','.join(ocs)}, nonZeroFifo={nz_fifo})."
+        )
+    elif total_trade_nodes > 0 and not closed_trades:
+        warnings.append(
+            f"IBKR Flex returned {total_trade_nodes} Trade row(s) but 0 had 'Open/Close Indicator=C' or 'Fifo Pnl Realized' — tick both in IBKR Flex Query → Trades (and click Save) to sync all closed trades."
+        )
+    elif total_trade_nodes == 0:
+        warnings.append(
+            "IBKR Flex statement contained 0 <Trade> rows — enable the 'Trades' section (Executions, Open/Close Indicator, Fifo Pnl Realized, IB Commission, Proceeds, FX Rate to Base) in IBKR Flex Query to sync closed trades."
         )
 
     if net_liq <= 0.0 and (cash_balances or positions):

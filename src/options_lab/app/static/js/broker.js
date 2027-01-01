@@ -315,8 +315,9 @@ function buildSyncPreviewHtml(pendingDiff, { alignHaaChecked, syncFxChecked, bus
     : "";
 
   const warns = (pendingDiff.warnings || []).filter(Boolean);
+  const autoOpenNotes = warns.some(w => /Trade row|Open\/Close Indicator|Fifo Pnl Realized|Recovered \d+ closed/i.test(String(w)));
   const warnsHtml = warns.length
-    ? `<details class="broker-notes-disclosure">
+    ? `<details class="broker-notes-disclosure"${autoOpenNotes ? " open" : ""}>
          <summary>&#8505; ${warns.length} Flex statement ${warns.length === 1 ? "note" : "notes"} &#9662;</summary>
          <div class="broker-notes-body">${warns.map(w => `<div>${esc(w)}</div>`).join("")}</div>
        </details>`

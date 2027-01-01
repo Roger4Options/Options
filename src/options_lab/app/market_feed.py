@@ -47,10 +47,14 @@ class LiveQuote:
 
 
 def _yahoo_symbol_for_ticker(symbol: str) -> tuple[str, float]:
-    """Map synthetic EU mini-index tickers like XSP -> (^GSPC, 0.1) for live spot pricing."""
+    """Map IBKR / synthetic index tickers (XSP, RUT, SPX) to their Yahoo Finance live spot symbols."""
     s = symbol.upper()
     if s == "XSP":
         return "^GSPC", 0.1
+    if s == "RUT":
+        return "^RUT", 1.0
+    if s == "SPX":
+        return "^GSPC", 1.0
     return s, 1.0
 
 

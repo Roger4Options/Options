@@ -257,32 +257,50 @@ class TestModelSnapshotPhaseA(unittest.TestCase):
                 "closed_trades": [],
                 "warnings": [],
             }
+            # 1. Exact manual match (same symbol + instrument): Flex links manual fill into IBKR Flex
+            # while preserving its model expectation snapshot & Stop/K1/Target levels!
             diff1 = apply_flex_reconciliation(pfile, flex_snap)
             self.assertEqual(diff1["new_open_positions"], [])
-            manual_nvda = next(p for p in load_positions(pfile) if p.id == man.id)
-            self.assertEqual(manual_nvda.model_entry_cost_usd, 480.0)
+            linked_nvda = next(p for p in load_positions(pfile) if p.id == man.id)
+            self.assertEqual(linked_nvda.source, "ibkr_flex")
+            self.assertEqual(linked_nvda.broker_ref, "IBKR-CON:999001")
+            self.assertEqual(linked_nvda.model_entry_cost_usd, 480.0)
+            self.assertEqual(linked_nvda.model_commission_est_usd, 4.0)
+            self.assertEqual(linked_nvda.stop_price, 160.0)
+            self.assertEqual(linked_nvda.k1_price, 135.0)
+            self.assertEqual(linked_nvda.target_price, 90.0)
+            self.assertAlmostEqual(linked_nvda.broker_unrealized_pnl_usd or 0.0, -7.0, places=2)
 
-            # 2. New IBKR position (e.g. different instrument/contract) inherits model snapshot & levels non-destructively
-            flex_snap_new: BrokerSnapshotDict = {
+            # 2. Separate unlinked manual XSP Jade Lizard: a new IBKR position on different contract inherits snapshot
+            flex_snap_xsp: BrokerSnapshotDict = {
                 **flex_snap,
                 "positions": [
+                    *flex_snap["positions"],
                     {
-                        **flex_snap["positions"][0],
                         "broker_ref": "IBKR-CON:999002",
-                        "instrument": "option_4leg",
+                        "symbol": "XSP",
+                        "asset_class": "STK",
+                        "inferred_sleeve": "jade_lizard",
+                        "instrument": "linear_shares",
+                        "direction": "neutral",
                         "qty": 2,
-                    }
+                        "open_date": jl_pos.entry_date,
+                        "expiry": "",
+                        "description": "XSP Separate Contract",
+                        "position_value_usd": 820.0,
+                        "cost_basis_usd": 810.0,
+                        "unrealized_pnl_usd": 10.0,
+                        "has_unrealized_pnl": True,
+                        "fx_rate_to_base": 1.0,
+                    },
                 ],
             }
-            apply_flex_reconciliation(pfile, flex_snap_new)
+            apply_flex_reconciliation(pfile, flex_snap_xsp)
             after = load_positions(pfile)
-            ibkr_nvda = next(p for p in after if p.source == "ibkr_flex" and p.symbol == "NVDA")
-            self.assertEqual(ibkr_nvda.model_entry_cost_usd, 480.0)
-            self.assertEqual(ibkr_nvda.model_commission_est_usd, 4.0)
-            self.assertEqual(ibkr_nvda.stop_price, 160.0)
-            self.assertEqual(ibkr_nvda.k1_price, 135.0)
-            self.assertEqual(ibkr_nvda.target_price, 90.0)
-            self.assertTrue(any(p.id == man.id and p.source == "manual" for p in after))
+            ibkr_xsp = next(p for p in after if p.source == "ibkr_flex" and p.symbol == "XSP")
+            self.assertEqual(ibkr_xsp.model_entry_cost_usd, 795.0)
+            self.assertEqual(ibkr_xsp.model_entry_vrp_pts, 1.8)
+            self.assertTrue(any(p.id == jl_pos.id and p.source == "manual" for p in after))
 
 
 if __name__ == "__main__":

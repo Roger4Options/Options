@@ -141,6 +141,7 @@ def _finite_float(val: Any, name: str, min_val: float | None = None, max_val: fl
 
 _VALID_POSITION_INSTRUMENTS = frozenset({
     "option_spread",
+    "option_combo",
     "option_4leg",
     "option_5leg",
     "cme_micro_future",
