@@ -556,6 +556,32 @@ def _build_timeflies_card(
     strategy_mode: str | None = None,
     tf_open_count: int | None = None,
 ) -> StrategyCardDict:
+    has_open_tf_pos = bool(tf_open_count and tf_open_count > 0)
+    if strategy_mode in ("jdb_only", "mean_reversion_only") and not has_open_tf_pos:
+        is_large = account_usd > BARBELL_MAX_ACCOUNT_USD
+        headline = (
+            "Pure JDB tier (TimeFlies disabled > $35k)"
+            if is_large
+            else f"Disabled in {strategy_mode.replace('_', ' ')} profile"
+        )
+        subline = (
+            "Weekly butterflies are a small-account (<= $35k) theta bridge; large accounts use JDB + HAA + SPX Jade Lizard"
+            if is_large
+            else "Focused on JDB + HAA + event sleeves (re-enable via Settings → Active Sleeves)"
+        )
+        return {
+            "id": "timeflies",
+            "name": "TimeFlies Income",
+            "cadence": "Weekly (Thu→Wed)",
+            "status": "INACTIVE",
+            "tone": "muted",
+            "badge": "OFF IN PROFILE",
+            "headline": headline,
+            "subline": subline,
+            "action_needed": False,
+            "detail_kind": "filter",
+            "details": {"sleeve": "timeflies", "count": 0},
+        }
     tf_sigs = [s for s in signals if s.get("sleeve") == "timeflies" and s.get("state") not in ("DISMISSED",)]
     if not tf_sigs:
         if account_usd < MIN_TIMEFLIES_ACCOUNT_USD:
@@ -716,7 +742,9 @@ def build_todays_playbook(
         )
 
     wd = today.weekday()
-    if wd == 3:
+    tf_card = by_id.get("timeflies")
+    tf_active = bool(tf_card and tf_card["status"] not in ("INACTIVE", "UNDERFUNDED"))
+    if wd == 3 and tf_active:
         steps.append(
             {
                 "kind": "timeflies",

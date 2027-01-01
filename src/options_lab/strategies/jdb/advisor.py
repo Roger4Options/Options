@@ -427,6 +427,8 @@ def _build_tier2_armed_c2(
     if hist_avg_r is not None and hist_trades >= 3:
         score += 5 if hist_avg_r >= 0.3 else (-5 if hist_avg_r < -0.3 else 0)
     score = max(1, min(100, score))
+    entry_pct_lbl = f"{scfg.retracement_entry_fib * 100.0:.2f}".rstrip("0").rstrip(".") + "%"
+    stop_pct_lbl = f"{scfg.retracement_stop_fib * 100.0:.2f}".rstrip("0").rstrip(".") + "%"
     return {
         "ticker": sym,
         "category": cat,
@@ -439,6 +441,10 @@ def _build_tier2_armed_c2(
         "last_close": round_market_price(last_close),
         "limit_entry_50": round_market_price(entry_50),
         "limit_entry_618": round_market_price(entry_618),
+        "swing_high": round_market_price(c2.peak_high),
+        "post_break_low": round_market_price(c2.trough_low),
+        "entry_fib": round(scfg.retracement_entry_fib, 4),
+        "stop_fib": round(scfg.retracement_stop_fib, 4),
         "in_golden_pocket": in_golden_pocket,
         "bounce_needed_pct": round(bounce_needed_pct, 1),
         "stop_70": round_market_price(stop_70),
@@ -451,12 +457,12 @@ def _build_tier2_armed_c2(
         ),
         **_build_execution_proposals(sym, "short", ref_entry, stop_70, ma200, rvol, acfg, orig_entry=entry_50),
         "execution_guidance": (
-            f"CME Futures ({sym}): place resting limit SELL at 50% Golden Pocket ({round_market_price(entry_50)}) with hard stop at 69.44% ({round_market_price(stop_70)})"
+            f"CME Futures ({sym}): place resting limit SELL at {entry_pct_lbl} Golden Pocket ({round_market_price(entry_50)}) with hard stop at {stop_pct_lbl} ({round_market_price(stop_70)})"
             if is_direct_future_symbol(sym)
             else (
-                "Original JDB Cake+Cherry: When price bounces to 50% Entry (low IV), short 2/3 Cake shares (SL @ 69.44%, close @ K1) + buy 1/3 Cherry 3-strike OTM Put Ladder K1/K2/K3 (verify live Ask via `python run.py options-check`)"
+                f"Original JDB Cake+Cherry: When price bounces to {entry_pct_lbl} Entry (low IV), short 2/3 Cake shares (SL @ {stop_pct_lbl}, close @ K1) + buy 1/3 Cherry 3-strike OTM Put Ladder K1/K2/K3 (verify live Ask via `python run.py options-check`)"
                 if acfg.instrument_mode == "jdb_original"
-                else "EU Mode: When price bounces to 50% Entry (low IV), enter Bear Put Debit Spread or CME Micro Future (verify live Bid/Ask via `python run.py options-check --mode spread`)"
+                else f"EU Mode: When price bounces to {entry_pct_lbl} Entry (low IV), enter Bear Put Debit Spread or CME Micro Future (SL @ {stop_pct_lbl}; verify live Bid/Ask via `python run.py options-check --mode spread`)"
             )
         ),
     }

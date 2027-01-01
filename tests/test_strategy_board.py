@@ -138,9 +138,32 @@ class TestUnifiedStrategyBoard(unittest.TestCase):
         spy_bars, vix_bars = _make_vix_series(45, peak=16.5, end_val=15.0)
 
         # Hydrating without prior sync still returns all 6 cards cleanly
-        cold = hydrate_board_with_live_signals(None, [], {}, None, 20_000.0, today=dt.date(2026, 6, 11))
+        cold = hydrate_board_with_live_signals(
+            None,
+            [{"sleeve": "timeflies", "symbol": "XSP", "state": "ARMED", "payload": {"atm_iv_pct": 18.0, "vrp_pts": 2.0}}],
+            {},
+            None,
+            20_000.0,
+            today=dt.date(2026, 6, 11),
+            capital={"strategy_mode": "barbell"},
+        )
         self.assertEqual(len(cold["cards"]), 6)
-        self.assertTrue(any(st["kind"] == "timeflies" for st in cold["playbook_steps"]))  # Thursday
+        self.assertTrue(any(st["kind"] == "timeflies" for st in cold["playbook_steps"]))  # Thursday when Barbell active
+
+        # When TimeFlies is disabled (jdb_only on $20k), Thursday playbook omits TimeFlies and card reads OFF IN PROFILE
+        cold_jdb = hydrate_board_with_live_signals(
+            None,
+            [{"sleeve": "timeflies", "symbol": "XSP", "state": "ARMED", "payload": {"atm_iv_pct": 18.0, "vrp_pts": 2.0}}],
+            {},
+            None,
+            20_000.0,
+            today=dt.date(2026, 6, 11),
+            capital={"strategy_mode": "jdb_only", "enable_mean_reversion": True},
+        )
+        tf_off = next(c for c in cold_jdb["cards"] if c["id"] == "timeflies")
+        self.assertEqual(tf_off["status"], "INACTIVE")
+        self.assertEqual(tf_off["badge"], "OFF IN PROFILE")
+        self.assertFalse(any(st["kind"] == "timeflies" for st in cold_jdb["playbook_steps"]))
 
         def _fake_yahoo(sym: str, **_kwargs: object) -> list[Bar]:
             return vix_bars if sym == "^VIX" else spy_bars

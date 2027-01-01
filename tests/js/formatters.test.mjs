@@ -53,7 +53,7 @@ test("humanState and isBlockedSignal handle BLOCKED_IV_CAP and negative VRP", ()
 
 test("cleanCopy, tip, and formatTicketHtml escape text and expand plain-English labels", () => {
   assert.equal(cleanCopy("APPROACHING_C1_LONG: 1x contracts ((max loss $500))"), "Approaching Trend Breakout: 1 contract (max loss $500)");
-  assert.equal(humanSetup("C2_FIB50_SHORT"), "50% Fib Bounce Short");
+  assert.equal(humanSetup("C2_FIB50_SHORT"), "55% Fib Bounce Short");
   assert.ok(GLOSSARY_TIPS.vrp.length > 20);
   const t = tip("vrp", "left");
   assert.ok(t.includes("tip-left") && t.includes("data-tip="));

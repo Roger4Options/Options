@@ -12,7 +12,7 @@ export const GLOSSARY_TIPS = {
   corr: "Correlated Equity Cap (6%): max combined same-direction risk across stocks/ETFs with >= 0.35 rolling 252-day SPY correlation (or >= 0.45 pairwise). Low-correlation positions (e.g. MCD, XLE) are tracked separately as Uncorrelated.",
   pf: "Profit Factor = gross winning dollars divided by gross losing dollars. Above 1.5 is strong; above 2.0 is excellent.",
   secular: "Secular = multi-year structural trend (3–10+ years), like Rolls-Royce or Rheinmetall, rather than a short bounce.",
-  golden_pocket: "50%–61.8% Fibonacci bounce zone after a trend breakdown. Hard stop sits just above at 69.44%.",
+  golden_pocket: "50%–61.8% Fibonacci bounce zone after a trend breakdown. Entry limit sits at 55% inside the pocket; hard stop sits above at 78% (hysteresis buffer).",
   quick_tp: "Quick 50% TP Rule: if unrealized profit reaches +50% of Buying Power with more than half of DTE remaining, consider taking profits early.",
   live_rr: "Reward-to-Risk ratio recalculated from the current live price. JDB requires at least 5.0x at entry.",
   breadth: "Percentage of watchlist stocks currently trading above their Weekly 20-EMA trend line.",
@@ -86,7 +86,7 @@ export const cleanCopy = (txt) => String(txt || "")
   .replace(/\bAPPROACHING_C1_SHORT:\s*/g, "Approaching Trend Breakdown: ")
   .replace(/\bNEAR_FLAT_UPPER_BB_SHORT:\s*/g, "Near Upper Band Rejection: ")
   .replace(/\bNEAR_FLAT_LOWER_BB_LONG:\s*/g, "Near Lower Band Pullback: ")
-  .replace(/\bNEAR_RR_ARMED_C2:\s*/g, "Near 50% Fib Retracement: ")
+  .replace(/\bNEAR_RR_ARMED_C2:\s*/g, "Near 55% Fib Retracement: ")
   .replace(/\bpointed_roof_blowoff\b/g, "blow-off peak")
   .replace(/\bSTAND_DOWN_NEG_VRP\b/g, "Stand Down (Negative VRP)");
 
@@ -105,7 +105,7 @@ export const humanTf = (tf) => {
 
 export const humanTier = (t) => ({
   TIER1: "Confirmed (Tier 1)",
-  TIER2: "50% Fib Trap",
+  TIER2: "55% Fib Trap",
   POSSIBLE: "Developing",
   TIMEFLIES: "Weekly Income",
   MR_DAILY: "2-Day Dip",
@@ -114,7 +114,7 @@ export const humanTier = (t) => ({
 export const humanSetup = (code) => ({
   C1_MA_BREAK_LONG: "Trend MA Breakout",
   C1_MA_BREAK_SHORT: "Trend MA Breakdown",
-  C2_FIB50_SHORT: "50% Fib Bounce Short",
+  C2_FIB50_SHORT: "55% Fib Bounce Short",
   C3_BB_BULL_LONG: "Lower Band Pullback",
   C3_BB_BEAR_SHORT: "Upper Band Rejection",
   C3_C4_TOP_SHORT: "Upper Band + RSI Divergence",

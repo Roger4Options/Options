@@ -84,11 +84,11 @@ class TestAuditFindings(unittest.TestCase):
             elif i == 229:
                 px *= 0.90  # trough low
             elif i == 230:
-                # Wide weekly bounce bar that touches 50% Fib AND blows past 69.44% stop on the same bar!
+                # Wide weekly bounce bar that touches C2 entry AND blows past C2 stop on the same bar!
                 pk = max(b.high for b in bars[-26:])
                 tr = bars[-1].low
-                s70 = tr + 0.6944 * (pk - tr)
-                bars.append(Bar(d, tr * 1.02, s70 * 1.05, tr * 1.01, s70 * 1.02))
+                s_stop = tr + StrategyConfig().retracement_stop_fib * (pk - tr)
+                bars.append(Bar(d, tr * 1.02, s_stop * 1.05, tr * 1.01, s_stop * 1.02))
                 continue
             else:
                 px *= 0.99

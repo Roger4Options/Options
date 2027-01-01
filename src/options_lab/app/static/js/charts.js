@@ -359,7 +359,7 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     document.getElementById("vizMetrics").innerHTML = `
       <div class="viz-stat"><span>Live Price</span><b class="mono">${esc(lv.live)}</b></div>
       <div class="viz-stat"><span>Golden Pocket (50–61.8%)</span><b class="mono" style="color:var(--amber)">${esc(fib.golden_pocket_low)} – ${esc(fib.golden_pocket_high)}</b></div>
-      <div class="viz-stat"><span>Fib Hard Stop (69.44%)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
+      <div class="viz-stat"><span>Fib Hard Stop (${esc(fib.stop_fib_pct ?? 78)}%)</span><b class="mono" style="color:var(--red)">${fmtStop(lv.stop, mt.stop_dist_pct)}</b></div>
       <div class="viz-stat"><span>Fib Anchor (0% / 100%)</span><b class="mono">${esc(fib.anchor_low)} / ${esc(fib.anchor_high)}</b></div>
       <div class="viz-stat"><span>Primary Target (MA200)</span><b class="mono" style="color:var(--green)">${fmtPx(lv.target)}</b></div>
       ${hasBrokerMark ? brokerMarkCard : `<div class="viz-stat"><span>Live / Trigger R/R</span><b class="mono">${fmtRrPair(mt.live_rr, mt.trigger_rr)}</b></div>`}
@@ -438,7 +438,7 @@ export function renderJdbChart(c, { onContext = null, onApplyPreset = null } = {
     svg += `<rect x="${padL}" y="${Math.min(gpY1, gpY2)}" width="${plotW}" height="${Math.max(2, Math.abs(gpY2 - gpY1))}" fill="rgba(184,153,100,0.13)"/>`;
     svg += `<text x="${padL + 6}" y="${Math.min(gpY1, gpY2) + 11}" fill="#b89964" font-size="9.5" font-weight="700" font-family="monospace">GOLDEN POCKET 50%–61.8%</text>`;
     (fib.levels || []).forEach(fl => {
-      if (fl.ratio === "50.0%" || fl.ratio === "69.44%") return;
+      if (fl.role === "entry" || fl.role === "stop" || fl.ratio === "69.44%") return;
       const fy = yOf(fl.price);
       const col = fl.role === "golden" ? "#b89964" : (fl.role === "anchor" ? "#7d766d" : "#5e5850");
       const dash = fl.role === "golden" ? "4,3" : "2,4";

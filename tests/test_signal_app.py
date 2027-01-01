@@ -998,18 +998,31 @@ class TestSignalApp(unittest.TestCase):
     def test_visualizer_fib_retracement_and_strategy_aware_overlays(self) -> None:
         from options_lab.app.visualizer import _compute_c2_fib_overlay, _strategy_overlay_profile
 
-        # 1. Exact algebraic Fib recovery from C2 50% entry (150.0) & 69.44% stop (169.44) -> Low=100, High=200
+        # 1. Exact algebraic Fib recovery from C2 55% entry (155.0) & 78% stop (178.0) -> Low=100, High=200
         fib = _compute_c2_fib_overlay(
             {"setup_type": "C2_FIB50_SHORT", "payload": {}},
-            trig=150.0,
-            stop=169.44,
+            trig=155.0,
+            stop=178.0,
         )
         self.assertIsNotNone(fib)
         self.assertAlmostEqual(fib["anchor_low"], 100.0, places=1)
         self.assertAlmostEqual(fib["anchor_high"], 200.0, places=1)
         self.assertAlmostEqual(fib["golden_pocket_low"], 150.0, places=1)
         self.assertAlmostEqual(fib["golden_pocket_high"], 161.8, places=1)
-        self.assertEqual(len(fib["levels"]), 6)
+        self.assertAlmostEqual(fib["entry_fib_pct"], 55.0, places=1)
+        self.assertAlmostEqual(fib["stop_fib_pct"], 78.0, places=1)
+        self.assertEqual(len(fib["levels"]), 7)
+
+        # Explicit legacy payload ratios (50% / 69.44%) also recover exact Low=100, High=200
+        fib_legacy = _compute_c2_fib_overlay(
+            {"setup_type": "C2_FIB50_SHORT", "payload": {"entry_fib": 0.50, "stop_fib": 0.6944}},
+            trig=150.0,
+            stop=169.44,
+        )
+        self.assertIsNotNone(fib_legacy)
+        self.assertAlmostEqual(fib_legacy["anchor_low"], 100.0, places=1)
+        self.assertAlmostEqual(fib_legacy["anchor_high"], 200.0, places=1)
+        self.assertEqual(len(fib_legacy["levels"]), 6)
 
         # 2. Non-C2 setups should not emit Fibonacci retracement
         self.assertIsNone(_compute_c2_fib_overlay({"setup_type": "C3_BB_BULL_LONG", "payload": {}}, 100.0, 95.0))

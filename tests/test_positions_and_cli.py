@@ -86,9 +86,17 @@ class TestPositionsAndCLI(unittest.TestCase):
     def test_barbell_integrates_open_positions_and_profiles_load(self) -> None:
         name, prof = run_cli.load_profile("small_20k")
         self.assertEqual(name, "small_20k")
-        self.assertEqual(prof["strategy_mode"], "barbell")
+        self.assertEqual(prof["strategy_mode"], "jdb_only")
         self.assertEqual(prof["account"], 20000.0)
-        self.assertEqual(prof["timeflies_bp"], 1000.0)
+        self.assertEqual(prof["timeflies_capital"], 0.0)
+        self.assertEqual(prof["timeflies_bp"], 0.0)
+        self.assertTrue(prof["enable_mean_reversion"])
+
+        # Opt-in small-account Barbell profile remains available on small_20k_rut
+        n_rut, p_rut = run_cli.load_profile("small_20k_rut")
+        self.assertEqual(n_rut, "small_20k_rut")
+        self.assertEqual(p_rut["strategy_mode"], "barbell")
+        self.assertEqual(p_rut["timeflies_bp"], 1700.0)
 
         # Larger profiles are strictly JDB-only (no Barbell) and default to jdb_original
         n_orig, p_orig = run_cli.load_profile("jdb_original_100k")

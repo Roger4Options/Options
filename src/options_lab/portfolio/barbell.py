@@ -563,13 +563,13 @@ def _render_jdb_sleeve_section(
                 f"`{p['last_close']}` (`{p['pct_from_entry']:+.1f}%`) | `{p['stop']}` | `{p['target']}` | **`{p['live_rr_at_close']}x`** | {col_inst} | {col_sz} |"
             )
 
-    lines.extend(["", "### 5B. Tier 2 — Top Armed C2 50% Limit Shorts (Trigger on Bounce)", ""])
+    lines.extend(["", "### 5B. Tier 2 — Top Armed C2 55% Limit Shorts (Trigger on Bounce)", ""])
     t2 = s2["tier2_armed_limit_picks"]
     if not t2:
         lines.append("_No armed C2 setups pass >=5x R/R right now._")
     else:
         lines.extend([
-            f"| Score | Ticker | Category | Close → 50% Limit (Bounce) | SL @ 69.44% | Target MA200 | Exp R/R | {inst_col_name} | Est R/R & Sizing (`1R`) |",
+            f"| Score | Ticker | Category | Close → 55% Limit (Bounce) | SL @ 78% | Target MA200 | Exp R/R | {inst_col_name} | Est R/R & Sizing (`1R`) |",
             "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |",
         ])
         for p in t2:
@@ -604,8 +604,8 @@ def _render_barbell_cadence_section(cap: Mapping[str, Any], inst_mode: str) -> l
         "## 6. Unified Weekly Execution Cadence (EU Trader)",
         "",
         f"1. **Thursday Late Session (`20:00–21:45 CET`) — Sleeve 1 (TimeFlies):** Check `RVX <= 30%`, verify the 5-leg curve in OptionStrat/IBKR, and enter Combo A + Combo B as mid-price limit orders (`~${cap['tf_deployed_bp_usd']:,.0f}` BP inside `${cap['timeflies_sleeve_usd']:,.0f}` cash sleeve). Set `+10%` TP, `-18%` SL alert, and Wednesday `2 DTE` exit alarm.",
-        f"2. **Friday Close / Monday Open — Sleeve 2 (JDB `{inst_mode.upper()}` mode):** Refresh via `python run.py barbell --refresh-cache`, execute any clean Tier 1 setups fitting `1R = ${cap['jdb_1r_usd']:,.0f}` (use CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` only when `1x` micro stop `<= 1R` and margin `<= 30%` sleeve; otherwise use EU Vertical Option Spreads), and place resting alerts/limits at Tier 2 `50% Limit` levels.",
-        "3. **Before Every JDB Order:** For options, verify live broker Bid/Ask with `python run.py options-check --mode spread --fill ask` (never pay >5% half-spread). For CME Micro/E-Mini futures (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MGC`), always attach a hard GTC stop-loss order at the `69.44%` invalidation level.",
+        f"2. **Friday Close / Monday Open — Sleeve 2 (JDB `{inst_mode.upper()}` mode):** Refresh via `python run.py barbell --refresh-cache`, execute any clean Tier 1 setups fitting `1R = ${cap['jdb_1r_usd']:,.0f}` (use CME Micro Futures `MES`/`MNQ`/`M2K`/`MGC` only when `1x` micro stop `<= 1R` and margin `<= 30%` sleeve; otherwise use EU Vertical Option Spreads), and place resting alerts/limits at Tier 2 `55% Limit` levels.",
+        "3. **Before Every JDB Order:** For options, verify live broker Bid/Ask with `python run.py options-check --mode spread --fill ask` (never pay >5% half-spread). For CME Micro/E-Mini futures (`MES`/`ES`, `MNQ`/`NQ`, `M2K`/`RTY`, `MGC`), always attach a hard GTC stop-loss order at the `78%` invalidation level.",
         f"4. **Portfolio Risk Guardrails:** Never exceed `Max 2/Category` on JDB, keep JDB open risk `<= ${cap['jdb_max_open_risk_usd']:,.0f}` (`10%` of JDB sleeve), and keep TimeFlies cash sleeve strictly capped at `${cap['timeflies_sleeve_usd']:,.0f}`.",
     ]
 

@@ -415,6 +415,7 @@ def _sync_jdb_signals(
                     "default_risk_usd": jdb_1r_usd,
                     "instrument_mode": inst_mode,
                     "requires_candle_close": False,
+                    **{k: p[k] for k in ("swing_high", "post_break_low", "entry_fib", "stop_fib") if p.get(k) is not None},
                     **fill_def,
                 },
             }
@@ -465,6 +466,7 @@ def _sync_jdb_signals(
                     "instrument_mode": inst_mode,
                     "requires_candle_close": p["status"]
                     in ("APPROACHING_C1_LONG", "NEAR_LOWER_BB_LONG", "NEAR_FLAT_UPPER_BB_SHORT"),
+                    **{k: p[k] for k in ("swing_high", "post_break_low", "entry_fib", "stop_fib") if p.get(k) is not None},
                     **fill_def,
                 },
             }
@@ -778,9 +780,14 @@ def _sync_mode_jdb_or_barbell(
     )
     jdb_rep = run_advisor(jdb_w, jdb_m, cat_map, acfg, include_backtest=False)
     m = jdb_rep["macro_regime"]
+    is_large_acct = account > 35_000.0
     macro_summary = {
         "jdb_macro_verdict": m["regime_verdict"],
-        "timeflies_vol_verdict": "DISABLED (Pure JDB Profile > $35k — No Barbell)",
+        "timeflies_vol_verdict": (
+            "DISABLED (Pure JDB Profile > $35k — No Barbell)"
+            if is_large_acct
+            else "DISABLED (JDB Only + HAA Collateral — TimeFlies Off)"
+        ),
         "breadth_above_ema20_pct": m["pct_above_weekly_ema20"],
         "breadth_above_ma200_pct": m["pct_above_weekly_ma200"],
         "semis_below_ema20": m["semis_below_weekly_ema20"],
@@ -788,7 +795,11 @@ def _sync_mode_jdb_or_barbell(
     cap_summary = {
         "strategy_mode": "jdb_only",
         "total_account_usd": account,
-        "account_tier": "PURE JDB (> $35k: No Barbell — 100% allocated to JDB)",
+        "account_tier": (
+            "PURE JDB (> $35k: No Barbell — 100% allocated to JDB)"
+            if is_large_acct
+            else "JDB ONLY (100% JDB + HAA Collateral — TimeFlies Off)"
+        ),
         "jdb_instrument_mode": inst_mode,
         "timeflies_sleeve_usd": 0.0,
         "timeflies_target_bp_usd": 0.0,

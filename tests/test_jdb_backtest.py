@@ -41,11 +41,16 @@ class TestJDBBacktest(unittest.TestCase):
         streak3, _ = measure_ma_streak(closes2, ma, 74, "above", max_bad_candles=1, max_bad_breach_pct=0.03)
         self.assertEqual(streak3, 14)
 
-    def test_retracement_stop_formula_matches_jdb_spec(self) -> None:
+    def test_retracement_and_stop_hysteresis_defaults_match_spec(self) -> None:
         cfg = StrategyConfig()
-        # JDB: 61.8% + 1/5 * (100% - 61.8%) = 69.44% (~70%)
-        self.assertAlmostEqual(cfg.retracement_stop_fib, 0.6944, places=4)
-        self.assertAlmostEqual(cfg.retracement_entry_fib, 0.50, places=4)
+        # Pre-sized hysteresis defaults: 55% deeper Golden Pocket entry, 78% stop above 61.8-70% sweep zone, 2.5% structural stop buffer
+        self.assertAlmostEqual(cfg.retracement_entry_fib, 0.55, places=4)
+        self.assertAlmostEqual(cfg.retracement_stop_fib, 0.78, places=4)
+        self.assertAlmostEqual(cfg.stop_buffer_pct, 0.025, places=4)
+        # Explicit overrides for classic strict parameters still work cleanly
+        strict = StrategyConfig(retracement_entry_fib=0.50, retracement_stop_fib=0.6944, stop_buffer_pct=0.005)
+        self.assertAlmostEqual(strict.retracement_entry_fib, 0.50, places=4)
+        self.assertAlmostEqual(strict.retracement_stop_fib, 0.6944, places=4)
 
     def test_indicators_are_strictly_causal(self) -> None:
         vals = [100.0 + i * 0.5 for i in range(60)]

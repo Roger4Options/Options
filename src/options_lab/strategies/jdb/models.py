@@ -39,10 +39,10 @@ class StrategyConfig:
     min_bear_candles: int = 40            # JDB: >=40 candles below dominant MA
     max_bad_candles: int = 1              # JDB "1 Bad Candle Rule"
     max_bad_breach_pct: float = 0.03      # Max 3% minor breach for tolerated bad candle
-    stop_buffer_pct: float = 0.005        # 0.5% logical buffer beyond candle/MA/band
+    stop_buffer_pct: float = 0.025        # 2.5% pre-sized hysteresis buffer beyond candle/MA/band (absorbs wick stop-hunts while preserving 1R)
     trail_activation_r: float = 1.0       # Activate trailing MA stop after +1R
 
-    # Component 2: 50%-61.8% Retracement Short
+    # Component 2: Golden Pocket Retracement Short (55% entry / 78% stop hysteresis)
     enable_comp1: bool = True
     enable_comp2: bool = True
     enable_comp3: bool = True
@@ -50,8 +50,8 @@ class StrategyConfig:
     blowoff_rise_bars: int = 26           # ~6 months on weekly bars
     blowoff_min_gain: float = 0.80        # >= +80% parabolic surge
     blowoff_min_drop: float = 0.20        # >= 20% sharp drop within <= rise_bars
-    retracement_entry_fib: float = 0.50   # Exact 50% retracement
-    retracement_stop_fib: float = 0.618 + 0.20 * (1.0 - 0.618)  # 0.6944 (~70%)
+    retracement_entry_fib: float = 0.55   # Deeper Golden Pocket entry (avoids premature 50% fills; improves C2 WR & AvgR)
+    retracement_stop_fib: float = 0.78    # Hysteresis stop above 61.8%-70% liquidity-sweep wicks (sized pre-entry to 1R)
     max_arm_bars: int = 40
 
     # Component 3 & 4: Bollinger + RSI Divergence

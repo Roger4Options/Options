@@ -73,6 +73,10 @@ def _possible_near_rr_c2(
         "as_of": ctx.last_bar.date.isoformat(), "last_close": round_market_price(close),
         "trigger_level": round_market_price(entry_50), "distance_pct": round(bounce_pct, 1),
         "stop": round_market_price(stop_70), "target": round_market_price(ctx.ma200), "est_rr": round(rr, 2),
+        "swing_high": round_market_price(c2.peak_high),
+        "post_break_low": round_market_price(c2.trough_low),
+        "entry_fib": round(ctx.scfg_relaxed.retracement_entry_fib, 4),
+        "stop_fib": round(ctx.scfg_relaxed.retracement_stop_fib, 4),
         "why_possible": f"Armed C2 ({c2.reason}) with {rr:.2f}x linear R/R (just below {ctx.acfg.min_rr:.1f}x gate)",
         "what_to_wait_for": (
             f"Bounce to {e_fmt} (+{bounce_pct:.1f}%) -> Short CME Future"

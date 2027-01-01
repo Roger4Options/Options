@@ -3,18 +3,18 @@
   "barbell_max_account_usd": 35000.0,
   "profiles": {
     "small_20k": {
-      "strategy_mode": "barbell",
-      "description": "Small Account Barbell ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (EU Spreads & CME Micros)",
+      "strategy_mode": "jdb_only",
+      "description": "Small Account Core ($20k): 100% JDB (EU Spreads & CME Micros) + HAA Collateral + Event Sleeves (Connors RSI2+IBS & VIX Curl; TimeFlies off)",
       "account": 20000.0,
-      "timeflies_capital": 3000.0,
-      "timeflies_bp": 1000.0,
+      "timeflies_capital": 0.0,
+      "timeflies_bp": 0.0,
       "jdb_risk": 0.03,
       "jdb_instrument": "both",
       "enable_mean_reversion": true,
       "jdb_watchlist": "config/watchlists/jdb_50.json",
       "positions_file": "data/positions.json",
-      "md_out": "reports/barbell_live_action_plan.md",
-      "json_out": "out/barbell_live_action_plan.json"
+      "md_out": "reports/jdb_20k_live_action_plan.md",
+      "json_out": "out/jdb_20k_live_action_plan.json"
     },
     "small_20k_rut": {
       "strategy_mode": "barbell",

@@ -34,6 +34,7 @@ def _make_sig(
     direction: str = "short",
     tier: str = "TIER2",
     setup_type: str = "C2_FIB50_SHORT",
+    state: str = "ARMED",
 ) -> SignalRecordDict:
     return cast(
         SignalRecordDict,
@@ -56,7 +57,7 @@ def _make_sig(
             "day_high": 100.0,
             "day_low": 98.0,
             "distance_pct": 1.0,
-            "state": "ARMED",
+            "state": state,
             "notified_state": "",
             "execution_summary": "Bear Put Spread",
             "wait_note": "",
@@ -207,6 +208,47 @@ class TestWatcherAndValuationMatrix(unittest.TestCase):
                 "BLOCKED_RISK",
                 0.0,
             ),
+            # Entry-state hysteresis deadband (1.0%): active ENTRY_SIGNAL holds through minor pullback noise
+            (
+                "hysteresis_holds_entry_signal_on_minor_pullback_within_1pct",
+                {"direction": "short", "tier": "TIER2", "setup_type": "C2_FIB50_SHORT", "state": "ENTRY_SIGNAL"},
+                {"min_rr": 5.0},
+                _SignalTickQuote(px=99.4, hi=99.6, lo=98.8, trig=100.0, stop=110.0, target=40.0, dist_pct=0.6),
+                base_ctx,
+                0.0,
+                "ENTRY_SIGNAL",
+                0.0,
+            ),
+            (
+                "hysteresis_releases_entry_signal_when_drift_exceeds_1pct",
+                {"direction": "short", "tier": "TIER2", "setup_type": "C2_FIB50_SHORT", "state": "ENTRY_SIGNAL"},
+                {"min_rr": 5.0},
+                _SignalTickQuote(px=98.6, hi=99.0, lo=98.0, trig=100.0, stop=110.0, target=40.0, dist_pct=1.4),
+                base_ctx,
+                0.0,
+                "APPROACHING",
+                0.0,
+            ),
+            (
+                "hysteresis_does_not_hold_when_rr_drops_below_min_rr",
+                {"direction": "short", "tier": "TIER2", "setup_type": "C2_FIB50_SHORT", "state": "ENTRY_SIGNAL"},
+                {"min_rr": 5.0},
+                _SignalTickQuote(px=99.5, hi=99.7, lo=99.0, trig=100.0, stop=110.0, target=60.0, dist_pct=0.5),
+                base_ctx,
+                0.0,
+                "APPROACHING",
+                0.0,
+            ),
+            (
+                "hysteresis_never_overrides_stop_invalidation",
+                {"direction": "short", "tier": "TIER2", "setup_type": "C2_FIB50_SHORT", "state": "ENTRY_SIGNAL"},
+                {"min_rr": 5.0},
+                _SignalTickQuote(px=109.5, hi=110.2, lo=108.0, trig=100.0, stop=110.0, target=40.0, dist_pct=-8.7),
+                base_ctx,
+                0.0,
+                "INVALIDATED",
+                0.0,
+            ),
         ]
 
         for label, sig_kw, payload, tq, ctx, pend_in, exp_state, exp_delta in cases:
@@ -220,10 +262,10 @@ class TestWatcherAndValuationMatrix(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = SignalDB(Path(tmp) / "m.db")
             now_utc = dt.datetime(2026, 12, 23, 16, 0, tzinfo=dt.UTC)  # 11:00 ET
-            emitted: list[tuple[str, str, str]] = []
+            emitted: list[tuple[str, str, str, str]] = []
 
-            def _emit(sev: str, key: str, sym: str, ev_type: str, _title: str, _msg: str) -> bool:
-                emitted.append((sev, key, ev_type))
+            def _emit(sev: str, key: str, sym: str, ev_type: str, _title: str, msg: str) -> bool:
+                emitted.append((sev, key, ev_type, msg))
                 return True
 
             positions = [
@@ -250,7 +292,7 @@ class TestWatcherAndValuationMatrix(unittest.TestCase):
             }
 
             _evaluate_open_positions(db, positions, quotes, now_utc, _emit)
-            ev_pairs = {(k, et) for _, k, et in emitted}
+            ev_pairs = {(k, et) for _, k, et, _ in emitted}
             self.assertIn(("TF-1", "EXIT_2DTE"), ev_pairs)
             self.assertIn(("MR-SL", "EXIT_SL"), ev_pairs)
             self.assertIn(("MR-TP", "TARGET_HIT"), ev_pairs)
@@ -258,7 +300,10 @@ class TestWatcherAndValuationMatrix(unittest.TestCase):
             self.assertIn(("JDB-WIN", "HANDOFF_K1"), ev_pairs)
             self.assertIn(("JDB-WIN", "TARGET_HIT"), ev_pairs)
             self.assertIn(("JDB-WIN", "QUICK_TP_50"), ev_pairs)
-            self.assertFalse(any(k == "JDB-CL" for _, k, _ in emitted))
+            self.assertFalse(any(k == "JDB-CL" for _, k, _, _ in emitted))
+            # EU Debit Option Spread stop alerts note weekly-close confirmation since max loss is capped
+            jdb_sl_msg = next(msg for _, k, et, msg in emitted if k == "JDB-SL" and et == "EXIT_SL")
+            self.assertIn("weekly close", jdb_sl_msg)
 
             # Second pass on same day must deduplicate every alert (zero new emissions)
             count_first = len(emitted)

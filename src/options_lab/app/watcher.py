@@ -161,10 +161,30 @@ class _JdbTickContext:
     rem_jdb_risk: float
 
 
+ENTRY_HYSTERESIS_EXIT_PCT = 1.0
+
+
 def _is_jdb_stop_invalidated(direction: str, hi: float, lo: float, stop: float) -> bool:
     if stop <= 0:
         return False
     return (direction == "short" and hi >= stop) or (direction == "long" and lo <= stop)
+
+
+def _should_hold_entry_hysteresis(
+    prev_state: str,
+    tier: str,
+    direction: str,
+    tq: _SignalTickQuote,
+    cur_rr: float,
+    min_rr: float,
+) -> bool:
+    """Schmitt-trigger deadband: hold ENTRY_SIGNAL across <=1% pullback noise while stop & R/R remain valid."""
+    if prev_state != "ENTRY_SIGNAL" or cur_rr < min_rr:
+        return False
+    if tq.stop > 0 and ((direction == "short" and tq.px >= tq.stop) or (direction == "long" and tq.px <= tq.stop)):
+        return False
+    max_drift = (3.0 + ENTRY_HYSTERESIS_EXIT_PCT) if tier == "TIER1" else ENTRY_HYSTERESIS_EXIT_PCT
+    return abs(tq.dist_pct) <= max_drift
 
 
 def _classify_jdb_tier_state(
@@ -182,32 +202,32 @@ def _classify_jdb_tier_state(
     if tier == "TIER2" and s["setup_type"] == "C2_FIB50_SHORT":
         if tq.hi >= tq.trig and tq.px < tq.stop and cur_rr >= min_rr:
             return "ENTRY_SIGNAL"
-        return "APPROACHING" if (0.0 <= tq.dist_pct <= approach_thr and cur_rr >= appr_rr) else "ARMED"
-
-    if tier == "TIER1":
+        raw_state = "APPROACHING" if (0.0 <= tq.dist_pct <= approach_thr and cur_rr >= appr_rr) else "ARMED"
+    elif tier == "TIER1":
         fav = (direction == "short" and tq.trig <= tq.px < tq.stop) or (direction == "long" and tq.stop < tq.px <= tq.trig)
         if (fav or abs(tq.dist_pct) <= 3.0) and cur_rr >= min_rr:
             return "ENTRY_SIGNAL"
-        return "APPROACHING" if (abs(tq.dist_pct) <= 5.0 and cur_rr >= appr_rr) else "ARMED"
-
-    if status_tag == "NEAR_LOWER_BB_LONG":
+        raw_state = "APPROACHING" if (abs(tq.dist_pct) <= 5.0 and cur_rr >= appr_rr) else "ARMED"
+    elif status_tag == "NEAR_LOWER_BB_LONG":
         if tq.lo <= tq.trig <= tq.px and cur_rr >= min_rr:
             return "ENTRY_SIGNAL"
-        return "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
-
-    if status_tag == "NEAR_FLAT_UPPER_BB_SHORT":
+        raw_state = "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+    elif status_tag == "NEAR_FLAT_UPPER_BB_SHORT":
         if tq.hi >= tq.trig > tq.px and cur_rr >= min_rr:
             return "ENTRY_SIGNAL"
-        return "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
-
-    if status_tag == "APPROACHING_C1_LONG":
+        raw_state = "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+    elif status_tag == "APPROACHING_C1_LONG":
         if tq.px >= tq.trig and cur_rr >= min_rr:
             return "ENTRY_SIGNAL"
-        return "APPROACHING" if (0.0 <= tq.dist_pct <= approach_thr and cur_rr >= appr_rr) else "ARMED"
-
-    if direction == "short" and tq.hi >= tq.trig and tq.px < tq.stop and cur_rr >= min_rr:
+        raw_state = "APPROACHING" if (0.0 <= tq.dist_pct <= approach_thr and cur_rr >= appr_rr) else "ARMED"
+    elif direction == "short" and tq.hi >= tq.trig and tq.px < tq.stop and cur_rr >= min_rr:
         return "ENTRY_SIGNAL"
-    return "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+    else:
+        raw_state = "APPROACHING" if abs(tq.dist_pct) <= approach_thr else "ARMED"
+
+    if _should_hold_entry_hysteresis(str(s.get("state", "")), tier, direction, tq, cur_rr, min_rr):
+        return "ENTRY_SIGNAL"
+    return raw_state
 
 
 def _apply_jdb_risk_guards(
@@ -372,9 +392,16 @@ def _check_jdb_open_position(
 ) -> None:
     is_long = pos.direction == "long"
     if pos.stop_price is not None and ((is_long and q.day_low <= pos.stop_price) or (not is_long and q.day_high >= pos.stop_price)):
+        inst_l = str(getattr(pos, "instrument", "") or "").lower()
+        sl_msg = (
+            f"Live {q.price:.2f} breached stop {pos.stop_price:.2f}. "
+            "EU Debit Spread: max loss is capped at debit paid — confirm on weekly close before selling an intra-week wick."
+            if inst_l == "option_spread"
+            else f"Live {q.price:.2f} breached hard stop {pos.stop_price:.2f}. Confirm exit immediately."
+        )
         _emit_pos_alert_once(
             db, pos, "EXIT_SL", f"STOP-LOSS HIT: {pos.symbol} ({pos.id})",
-            f"Live {q.price:.2f} breached hard stop {pos.stop_price:.2f}. Confirm exit immediately.",
+            sl_msg,
             today_iso, emit_fn,
         )
     if pos.k1_price is not None and pos.k1_price > 0 and ((is_long and q.day_high >= pos.k1_price) or (not is_long and q.day_low <= pos.k1_price)):

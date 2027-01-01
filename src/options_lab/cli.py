@@ -215,7 +215,7 @@ def _cmd_timeflies(argv: list[str]) -> int:
         if tf_cap <= 0:
             print(
                 f"[Notice] Profile '{prof_name}' has no TimeFlies allocation (JDB-only profile). "
-                "Use a small-account profile (e.g. `small_20k`, `small_20k_rut`) or pass `--account` directly.",
+                "Use an opt-in Barbell profile (e.g. `small_20k_rut`, `small_20k_original`) or pass `--account` directly.",
                 file=sys.stderr,
             )
             return 2

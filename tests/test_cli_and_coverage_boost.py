@@ -65,23 +65,28 @@ class TestCLIRoutingAndCoverage(unittest.TestCase):
         self.assertEqual(cli.main(["profiles"]), 0)
         self.assertEqual(cli.main(["unknown_cmd_xyz"]), 2)
 
-        # Barbell guardrail rejects >$35k pure-JDB profile without --force-barbell
+        # Barbell guardrail rejects pure-JDB profile without --force-barbell
         self.assertEqual(cli.main(["barbell", "--profile", "jdb_original_100k"]), 2)
-        # TimeFlies guardrail rejects JDB-only profile
+        self.assertEqual(cli.main(["barbell", "--profile", "small_20k"]), 2)
+        # TimeFlies guardrail rejects JDB-only profiles (including small_20k)
         self.assertEqual(cli.main(["timeflies", "--profile", "jdb_original_100k"]), 2)
+        self.assertEqual(cli.main(["timeflies", "--profile", "small_20k"]), 2)
 
         # Smart plan router dispatches barbell vs jdb
         with mock.patch.object(cli.barbell_mod, "main", return_value=0) as m_bar:
-            self.assertEqual(cli.main(["plan", "--profile", "small_20k"]), 0)
+            self.assertEqual(cli.main(["plan", "--profile", "small_20k_rut"]), 0)
             m_bar.assert_called_once()
         with mock.patch.object(cli.jdb_advisor_mod, "main", return_value=0) as m_jdb:
-            self.assertEqual(cli.main(["plan", "--profile", "jdb_original_100k"]), 0)
+            self.assertEqual(cli.main(["plan", "--profile", "small_20k"]), 0)
             m_jdb.assert_called_once()
+        with mock.patch.object(cli.jdb_advisor_mod, "main", return_value=0) as m_jdb_lg:
+            self.assertEqual(cli.main(["plan", "--profile", "jdb_original_100k"]), 0)
+            m_jdb_lg.assert_called_once()
         with mock.patch.object(cli.jdb_advisor_mod, "main", return_value=0) as m_jdb2:
             self.assertEqual(cli.main(["jdb"]), 0)
             m_jdb2.assert_called_once()
         with mock.patch.object(cli.tf_advisor_mod, "main", return_value=0) as m_tf:
-            self.assertEqual(cli.main(["timeflies", "--profile", "small_20k"]), 0)
+            self.assertEqual(cli.main(["timeflies", "--profile", "small_20k_rut"]), 0)
             m_tf.assert_called_once()
         with mock.patch.object(cli.mr_mod, "main", return_value=0) as m_mr:
             self.assertEqual(cli.main(["mr", "--account", "20000"]), 0)

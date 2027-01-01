@@ -132,37 +132,64 @@ def build_position_chart_payload(
 
 
 def _compute_c2_fib_overlay(sig: Mapping[str, Any], trig: float, stop: float) -> dict[str, object] | None:
-    """Compute exact JDB C2 Fibonacci retracement anchor (0% Low .. 50-61.8% Golden Pocket .. 69.44% SL .. 100% High)."""
+    """Compute exact JDB C2 Fibonacci retracement anchor (0% Low .. 50-61.8% Golden Pocket .. 78% SL .. 100% High)."""
     setup = str(sig.get("setup_type", "")).upper()
     if "FIB50" not in setup and not setup.startswith("C2_"):
         return None
     pl = sig.get("payload", {})
+    entry_fib = float(pl.get("entry_fib") or 0.55)
+    stop_fib = float(pl.get("stop_fib") or 0.78)
     anchor_h = float(pl.get("swing_high") or 0.0)
     anchor_l = float(pl.get("post_break_low") or 0.0)
     if anchor_h > anchor_l > 0:
         span = anchor_h - anchor_l
-    elif stop > trig > 0:
-        # Exact algebraic recovery from JDB's 50.0% entry and 69.44% stop formulas
-        span = (stop - trig) / 0.1944
-        anchor_l = trig - 0.50 * span
+    elif stop > trig > 0 and stop_fib > entry_fib:
+        # Exact algebraic recovery from configured C2 entry and stop Fibonacci ratios
+        span = (stop - trig) / (stop_fib - entry_fib)
+        anchor_l = trig - entry_fib * span
         anchor_h = anchor_l + span
     else:
         return None
     if span <= 0 or anchor_l <= 0:
         return None
+    entry_pct = round(entry_fib * 100.0, 2)
+    stop_pct = round(stop_fib * 100.0, 2)
+    entry_ratio = f"{entry_pct:g}%"
+    stop_ratio = f"{stop_pct:g}%"
+    levels: list[dict[str, object]] = [
+        {"ratio": "0.0%", "label": "0% Low", "price": round_market_price(anchor_l), "role": "anchor"},
+        {"ratio": "38.2%", "label": "38.2%", "price": round_market_price(anchor_l + 0.382 * span), "role": "minor"},
+        {
+            "ratio": "50.0%",
+            "label": "50.0% Entry" if abs(entry_fib - 0.50) <= 1e-4 else "50.0% Pocket",
+            "price": round_market_price(anchor_l + 0.50 * span),
+            "role": "entry" if abs(entry_fib - 0.50) <= 1e-4 else "golden",
+        },
+    ]
+    if abs(entry_fib - 0.50) > 1e-4:
+        levels.append(
+            {
+                "ratio": entry_ratio,
+                "label": f"{entry_ratio} Entry",
+                "price": round_market_price(anchor_l + entry_fib * span),
+                "role": "entry",
+            }
+        )
+    levels.extend(
+        [
+            {"ratio": "61.8%", "label": "61.8% Pocket", "price": round_market_price(anchor_l + 0.618 * span), "role": "golden"},
+            {"ratio": stop_ratio, "label": f"{stop_ratio} SL", "price": round_market_price(anchor_l + stop_fib * span), "role": "stop"},
+            {"ratio": "100%", "label": "100% High", "price": round_market_price(anchor_h), "role": "anchor"},
+        ]
+    )
     return {
         "anchor_high": round_market_price(anchor_h),
         "anchor_low": round_market_price(anchor_l),
         "golden_pocket_low": round_market_price(anchor_l + 0.50 * span),
         "golden_pocket_high": round_market_price(anchor_l + 0.618 * span),
-        "levels": [
-            {"ratio": "0.0%", "label": "0% Low", "price": round_market_price(anchor_l), "role": "anchor"},
-            {"ratio": "38.2%", "label": "38.2%", "price": round_market_price(anchor_l + 0.382 * span), "role": "minor"},
-            {"ratio": "50.0%", "label": "50.0% Entry", "price": round_market_price(anchor_l + 0.50 * span), "role": "golden"},
-            {"ratio": "61.8%", "label": "61.8% Pocket", "price": round_market_price(anchor_l + 0.618 * span), "role": "golden"},
-            {"ratio": "69.44%", "label": "69.44% SL", "price": round_market_price(anchor_l + 0.6944 * span), "role": "stop"},
-            {"ratio": "100%", "label": "100% High", "price": round_market_price(anchor_h), "role": "anchor"},
-        ],
+        "entry_fib_pct": entry_pct,
+        "stop_fib_pct": stop_pct,
+        "levels": levels,
     }
 
 
