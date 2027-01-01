@@ -49,14 +49,88 @@ export function shortSimPct(sim) {
   return `${sim.sim_pnl_usd >= 0 ? "+" : ""}${fmtUsd(sim.sim_pnl_usd)}`;
 }
 
-export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSelected = false, restoreFocus = false }) {
+export function compactOrderChip(part) {
+  const txt = String(part || "").trim();
+  if (!txt) return "—";
+  const optM = txt.match(/Opts?:\s*(?:Buy|Sell)?\s*([0-9.]+[CP])\s*\/\s*(?:Buy|Sell)?\s*([0-9.]+[CP])/i);
+  if (optM) {
+    const rrM = txt.match(/R\/R\s*([0-9.]+x)/i);
+    const costM = txt.match(/(?:costs|max loss)\s*(\$[0-9]+(?:,[0-9]{3})*)/i);
+    const bits = [`Opts ${optM[1]}/${optM[2]}`];
+    if (rrM) bits.push(rrM[1]);
+    if (costM) bits.push(costM[1]);
+    return bits.join(" · ");
+  }
+  const futM = txt.match(/Fut:\s*(BUY|SELL)\s+(\d+x\s+[A-Z0-9]+)/i);
+  if (futM) {
+    const riskM = txt.match(/risk\s*(\$[0-9]+(?:,[0-9]{3})*)/i);
+    const rrM = txt.match(/\(([0-9.]+x)\)/i);
+    const bits = [`Fut ${futM[1].toUpperCase()} ${futM[2]}`];
+    if (riskM) bits.push(`Risk ${riskM[1]}`);
+    if (rrM) bits.push(rrM[1]);
+    return bits.join(" · ");
+  }
+  return txt.length > 52 ? `${txt.slice(0, 49)}…` : txt;
+}
+
+export function buildPortfolioGuardBannerHtml({ riskBudgetRemaining, directionalExposure, blockedCount = 0 }) {
+  const atBudgetCap = riskBudgetRemaining != null && Number(riskBudgetRemaining) <= 0;
+  const exp = directionalExposure || {};
+  const corrBreached = Boolean(exp.cap_breached);
+  if (!atBudgetCap && !corrBreached) return "";
+  const parts = [];
+  if (atBudgetCap) parts.push("Risk Budget $0 (At Cap)");
+  if (corrBreached) {
+    const side = esc(exp.equity_dominant_side || "EQUITY");
+    const pct = exp.equity_dominant_pct != null ? `${esc(exp.equity_dominant_pct)}%` : "";
+    const capPct = exp.cap_pct != null ? `${esc(exp.cap_pct)}%` : "6%";
+    const capUsd = exp.cap_usd != null ? ` (${fmtUsd(exp.cap_usd)})` : "";
+    parts.push(`Correlated Equity ${side} ${pct} &gt; ${capPct} cap${capUsd}`);
+  }
+  const note = blockedCount > 0
+    ? `${blockedCount} affected setup${blockedCount === 1 ? "" : "s"} dimmed — wait for an open position to close before adding correlated risk.`
+    : "Watch-only mode for correlated equity entries until open risk drops below cap.";
+  return `
+    <div class="desk-guard-banner ${atBudgetCap ? "is-hard" : ""}" role="status">
+      <div>
+        <span class="guard-title">&#9888; Watch-Only &middot; ${parts.join(" &middot; ")}</span>
+        <div class="guard-note">${esc(note)}</div>
+      </div>
+      <button type="button" class="ghost sm" data-action="switch-tab" data-tab="portfolio">Review Open Risk &rarr;</button>
+    </div>`;
+}
+
+export function renderActionDeskView({
+  queue,
+  armedCount,
+  selectedKey,
+  scrollSelected = false,
+  restoreFocus = false,
+  riskBudgetRemaining = null,
+  directionalExposure = null,
+}) {
   const items = queue || [];
   const armed = armedCount || 0;
 
+  const guardHost = document.getElementById("actionGuardBannerHost");
   const emptyHost = document.getElementById("actionEmptyHost");
   const splitDesk = document.getElementById("actionSplitDesk");
   const listEl = document.getElementById("actionQueueList");
   const inspEl = document.getElementById("actionInspector");
+
+  const atBudgetCap = riskBudgetRemaining != null && Number(riskBudgetRemaining) <= 0;
+  const corrBreached = Boolean(directionalExposure && directionalExposure.cap_breached);
+  const bannerActive = Boolean(guardHost && (atBudgetCap || corrBreached));
+  const blockedCnt = items.filter(s =>
+    (s.sleeve === "jdb" && atBudgetCap) || Boolean(s.correlation_risk && s.correlation_risk.would_breach)
+  ).length;
+  if (guardHost) {
+    guardHost.innerHTML = buildPortfolioGuardBannerHtml({
+      riskBudgetRemaining,
+      directionalExposure,
+      blockedCount: blockedCnt,
+    });
+  }
 
   if (!items.length) {
     splitDesk.style.display = "none";
@@ -105,9 +179,11 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
     if (s.event_risk && s.event_risk.has_warning) {
       flags.push(`<span class="q-flag warn" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>`);
     }
-    if (s.correlation_risk && s.correlation_risk.would_breach) {
+    const corrHit = Boolean(s.correlation_risk && s.correlation_risk.would_breach);
+    if (corrHit && !bannerActive) {
       flags.push(`<span class="q-flag risk" title="${esc(s.correlation_risk.warning)}">&#9888; Cap</span>`);
     }
+    const isRowCapBlocked = (s.sleeve === "jdb" && atBudgetCap) || corrHit;
     const liveFutOver = Boolean(mr.live_fut_exceeds_1r && s.tier !== "TIER2");
     if (liveFutOver) {
       flags.push(`<span class="q-flag risk" title="Live 1x ${esc(mr.live_fut_micro || "Future")} stop risk ${fmtUsd(mr.live_fut_risk_1x_usd)} (${esc(mr.live_fut_risk_in_1r)}R) exceeds 1R (${fmtUsd(mr.account_1r_usd)})">&#9888; ${esc(mr.live_fut_risk_in_1r)}R</span>`);
@@ -129,7 +205,7 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
       : (isEntry ? "READY" : "NEAR");
 
     return `
-      <div class="q-row ${isEntry ? "entry" : "approaching"} ${isSel ? "selected" : ""}"
+      <div class="q-row ${isEntry ? "entry" : "approaching"} ${isSel ? "selected" : ""} ${isRowCapBlocked ? "is-cap-blocked" : ""}"
            role="option" tabindex="${isSel ? "0" : "-1"}" aria-selected="${isSel ? "true" : "false"}"
            data-action="select-signal" data-key="${encKey}">
         <div class="q-left">
@@ -287,7 +363,13 @@ export function renderActionDeskView({ queue, armedCount, selectedKey, scrollSel
   return activeKey;
 }
 
-export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
+export function renderRadarTableView({
+  signals,
+  activeFilter,
+  radarQuery,
+  riskBudgetRemaining = null,
+  directionalExposure = null,
+}) {
   const sigs = signals || [];
   const q = String(radarQuery || "").trim().toLowerCase();
   const filtered = sigs.filter(s => {
@@ -308,6 +390,19 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
     }
     return true;
   });
+
+  const radarGuardHost = document.getElementById("radarGuardBannerHost");
+  const radarBlockedCnt = filtered.filter(s => Boolean(s.correlation_risk && s.correlation_risk.would_breach)).length;
+  const radarBannerActive = Boolean(
+    radarGuardHost && ((riskBudgetRemaining != null && Number(riskBudgetRemaining) <= 0) || (directionalExposure && directionalExposure.cap_breached))
+  );
+  if (radarGuardHost) {
+    radarGuardHost.innerHTML = buildPortfolioGuardBannerHtml({
+      riskBudgetRemaining,
+      directionalExposure,
+      blockedCount: radarBlockedCnt,
+    });
+  }
 
   document.getElementById("radarBody").innerHTML = filtered.map(s => {
     const isTf = s.sleeve === "timeflies";
@@ -344,17 +439,27 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
         : `<button type="button" class="success sm" data-action="open-fill" data-key="${encodeURIComponent(s.signal_key)}">Fill</button>`)
       : "";
     const summaryParts = cleanCopy(s.execution_summary).split(/\s*\|\|\s*/).filter(Boolean);
+    const chipsHtml = summaryParts.length
+      ? `<div class="radar-order-chips">${summaryParts.map(part => `<span class="radar-order-chip" title="${esc(part)}">${esc(compactOrderChip(part))}</span>`).join("")}</div>`
+      : `<div class="radar-order-leg muted">—</div>`;
     const orderLegsHtml = summaryParts.length
       ? summaryParts.map(part => `<div class="radar-order-leg">${esc(part)}</div>`).join("")
       : `<div class="radar-order-leg muted">—</div>`;
     const waitTxt = cleanCopy(s.wait_note);
+    const hasDetails = summaryParts.some(p => p.length > 32) || Boolean(waitTxt);
+    const orderCellHtml = hasDetails
+      ? `${chipsHtml}<details class="radar-order-details"><summary>Full ticket &amp; notes</summary><div class="radar-order-drawer">${orderLegsHtml}${waitTxt ? `<div class="radar-wait-note">${esc(waitTxt)}</div>` : ""}</div></details>`
+      : `${chipsHtml}${waitTxt ? `<div class="radar-wait-note">${esc(waitTxt)}</div>` : ""}`;
+    const corrBadge = (s.correlation_risk && s.correlation_risk.would_breach)
+      ? (radarBannerActive
+        ? `<span class="badge b-neutral" title="${esc(s.correlation_risk.warning)}">Cap</span>`
+        : `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>`)
+      : "";
     const flagBadges = [
       (s.event_risk && s.event_risk.has_warning)
         ? `<span class="badge b-approach" title="${esc(s.event_risk.note)}">&#9888; ${esc(s.event_risk.badge)}</span>`
         : "",
-      (s.correlation_risk && s.correlation_risk.would_breach)
-        ? `<span class="badge b-invalid" title="${esc(s.correlation_risk.warning)}">&#9888; ${esc(s.correlation_risk.badge)}</span>`
-        : "",
+      corrBadge,
     ].filter(Boolean).join(" ");
     return `
     <tr>
@@ -374,10 +479,7 @@ export function renderRadarTableView({ signals, activeFilter, radarQuery }) {
       <td class="mono right">${trigCell}</td>
       <td class="mono right">${levelsCell}</td>
       <td class="mono right">${mrCell}</td>
-      <td class="mono">
-        ${orderLegsHtml}
-        ${waitTxt ? `<div class="radar-wait-note">${esc(waitTxt)}</div>` : ""}
-      </td>
+      <td class="mono">${orderCellHtml}</td>
       <td class="right">
         <div class="radar-actions">
           <button type="button" class="primary sm" data-action="open-viz" data-key="${encodeURIComponent(s.signal_key)}">Chart</button>

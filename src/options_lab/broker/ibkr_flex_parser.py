@@ -31,25 +31,13 @@ from options_lab.broker.types import (
     BrokerTradeDict,
 )
 from options_lab.core.types import Direction, SleeveName
+from options_lab.strategies.classifier import classify_single_asset
 
 MAX_FLEX_XML_BYTES = 5 * 1024 * 1024  # 5 MB hard cap
 MAX_XML_DEPTH = 24
 MAX_XML_ELEMENTS = 100_000
 _DANGEROUS_XML_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY|ELEMENT|ATTLIST)\b", re.IGNORECASE)
 
-_HAA_UCITS_HINTS = frozenset(
-    {
-        "SPXS", "SPYL", "XNAS", "SXRV", "ZPRR", "EXUS", "IS3N", "EIMI",
-        "IUSP", "TRET", "CMOD", "SGLD", "EGLN", "SXRM", "CBU7", "DTLA",
-        "IB01", "XEON", "CSH2", "ITPS",
-    }
-)
-_MICRO_FUT_PREFIXES = (
-    "MES", "MNQ", "M2K", "MYM", "MGC", "SIL", "MHG", "MCL", "MNG", "M6E", "M6B", "XC", "XW", "XK", "MBT",
-)
-_EMINI_FUT_PREFIXES = (
-    "ES", "NQ", "RTY", "YM", "GC", "SI", "HG", "CL", "NG", "6E", "6B", "ZN", "ZB", "ZC", "ZW", "ZS", "BTC",
-)
 _OCC_OPT_RE = re.compile(r"\d{6}([CP])(\d{8})$")
 _DESC_OPT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s+([CP])\b")
 
@@ -119,22 +107,7 @@ def _infer_sleeve_and_instrument(
     currency: str,
     exchange: str = "",
 ) -> tuple[SleeveName, str]:
-    sym = symbol.upper().split()[0] if symbol else ""
-    ac = asset_class.upper()
-    exch = exchange.upper()
-    if ac in ("OPT", "FOP"):
-        if sym in ("XSP", "SPX", "RUT"):
-            return "timeflies", "option_spread"
-        return "jdb", "option_spread"
-    if ac == "FUT":
-        if any(sym.startswith(p) for p in _MICRO_FUT_PREFIXES):
-            return "jdb", "cme_micro_future"
-        if any(sym.startswith(p) for p in _EMINI_FUT_PREFIXES):
-            return "jdb", "cme_emini_future"
-        return "jdb", "cme_micro_future"
-    if sym in _HAA_UCITS_HINTS or (currency.upper() in ("EUR", "GBP") and exch in ("IBIS", "IBIS2", "AEB", "LSE", "LSEETF", "BVME")):
-        return "haa", "etf_ucits"
-    return "jdb", "linear_shares"
+    return classify_single_asset(symbol, asset_class, currency, exchange)
 
 
 def _check_statement_pending_error(root: ET.Element) -> tuple[bool, str]:
@@ -683,6 +656,76 @@ def _parse_flex_cash_deposits(
     return by_date
 
 
+def _build_flex_nav_summary(
+    stmt: ET.Element,
+    nav_node: ET.Element | None,
+    history: list[BrokerNavPointDict],
+    deposits_by_date: dict[str, tuple[float, float]],
+    *,
+    base_currency: str,
+    fx: float,
+    as_of: str,
+    latest_nlv_base: float,
+) -> BrokerNavSummaryDict:
+    def _to_usd_base(val_base: float, ccy: str) -> float:
+        return round(val_base / fx, 2) if ccy.upper() != "USD" else round(val_base, 2)
+
+    from_d = history[0]["date"] if history else (_norm_ibkr_date(stmt.attrib.get("fromDate")) or as_of)
+    to_d = history[-1]["date"] if history else as_of
+    start_base = history[0]["nlv_base"] if history else 0.0
+    end_base = history[-1]["nlv_base"] if history else latest_nlv_base
+    mtm_base: float | None = None
+    fx_trans_base: float | None = None
+    nav_dep_base: float | None = None
+    if nav_node is not None:
+        sv, ev = _fnum(nav_node.attrib.get("startingValue")), _fnum(nav_node.attrib.get("endingValue"))
+        if sv > 0.0:
+            start_base = round(sv, 2)
+        if ev > 0.0:
+            end_base = round(ev, 2)
+        if "depositsWithdrawals" in nav_node.attrib:
+            nav_dep_base = round(_fnum(nav_node.attrib.get("depositsWithdrawals")) + _fnum(nav_node.attrib.get("assetTransfers")), 2)
+        if "mtm" in nav_node.attrib:
+            mtm_base = round(_fnum(nav_node.attrib.get("mtm")), 2)
+        if "fxTranslation" in nav_node.attrib:
+            fx_trans_base = round(_fnum(nav_node.attrib.get("fxTranslation")), 2)
+
+    cash_dep_base = round(sum(v[0] for v in deposits_by_date.values()), 2)
+    cash_dep_usd = round(sum(v[1] for v in deposits_by_date.values()), 2)
+    has_dep_data, net_dep_base, net_dep_usd = False, 0.0, 0.0
+    if nav_dep_base is not None and abs(nav_dep_base) > 1e-6:
+        has_dep_data, net_dep_base, net_dep_usd = True, nav_dep_base, _to_usd_base(nav_dep_base, base_currency)
+    elif deposits_by_date and abs(cash_dep_base) > 1e-6:
+        has_dep_data, net_dep_base, net_dep_usd = True, cash_dep_base, cash_dep_usd
+    elif nav_dep_base is not None:
+        has_dep_data = True
+
+    val_chg_base = round((end_base - start_base) - net_dep_base, 2) if has_dep_data else 0.0
+    avg_cap_base = start_base + 0.5 * net_dep_base
+    val_chg_pct = round((val_chg_base / avg_cap_base) * 100.0, 1) if (has_dep_data and avg_cap_base > 1e-6) else None
+    summary: BrokerNavSummaryDict = {
+        "from_date": from_d,
+        "to_date": to_d,
+        "base_currency": base_currency,
+        "starting_base": round(start_base, 2),
+        "starting_usd": _to_usd_base(start_base, base_currency),
+        "ending_base": round(end_base, 2),
+        "ending_usd": _to_usd_base(end_base, base_currency),
+        "net_deposits_base": net_dep_base,
+        "net_deposits_usd": net_dep_usd,
+        "value_change_base": val_chg_base,
+        "value_change_usd": _to_usd_base(val_chg_base, base_currency),
+        "value_change_pct": val_chg_pct,
+        "has_deposit_data": has_dep_data,
+        "has_daily_deposits": bool(deposits_by_date),
+    }
+    if mtm_base is not None:
+        summary["mtm_base"] = mtm_base
+    if fx_trans_base is not None:
+        summary["fx_translation_base"] = fx_trans_base
+    return summary
+
+
 def _parse_flex_nav_history(
     stmt: ET.Element,
     *,
@@ -697,20 +740,13 @@ def _parse_flex_nav_history(
     fx = max(usd_to_base, 1e-6)
     deposits_by_date = _parse_flex_cash_deposits(stmt, base_currency=base_currency, usd_to_base=fx)
 
-    def _to_usd_base(val_base: float, ccy: str) -> float:
-        return round(val_base / fx, 2) if ccy.upper() != "USD" else round(val_base, 2)
-
     def _add(date_s: str, total_base: float, ccy: str) -> None:
         d = _norm_ibkr_date(date_s)
         if not d or total_base <= 0.0:
             return
         c_u = (ccy or base_currency).strip().upper()
-        pt: BrokerNavPointDict = {
-            "date": d,
-            "nlv_base": round(total_base, 2),
-            "nlv_usd": _to_usd_base(total_base, c_u),
-            "base_currency": c_u,
-        }
+        nlv_u = round(total_base / fx, 2) if c_u != "USD" else round(total_base, 2)
+        pt: BrokerNavPointDict = {"date": d, "nlv_base": round(total_base, 2), "nlv_usd": nlv_u, "base_currency": c_u}
         if d in deposits_by_date:
             pt["net_deposit_base"], pt["net_deposit_usd"] = deposits_by_date[d]
         by_date[d] = pt
@@ -738,74 +774,42 @@ def _parse_flex_nav_history(
     history = [by_date[k] for k in sorted(by_date.keys())]
     if not history and nav_node is None:
         return history, None
-
-    # Build authoritative Deposits vs. Value Change breakdown from ChangeInNAV and/or CashTransactions
-    from_d = history[0]["date"] if history else (_norm_ibkr_date(stmt.attrib.get("fromDate")) or as_of)
-    to_d = history[-1]["date"] if history else as_of
-    start_base = history[0]["nlv_base"] if history else 0.0
-    end_base = history[-1]["nlv_base"] if history else latest_nlv_base
-    has_dep_data = False
-    net_dep_base = 0.0
-    mtm_base: float | None = None
-    fx_trans_base: float | None = None
-
-    nav_dep_base: float | None = None
-    if nav_node is not None:
-        sv = _fnum(nav_node.attrib.get("startingValue"))
-        ev = _fnum(nav_node.attrib.get("endingValue"))
-        if sv > 0.0:
-            start_base = round(sv, 2)
-        if ev > 0.0:
-            end_base = round(ev, 2)
-        if "depositsWithdrawals" in nav_node.attrib:
-            nav_dep_base = round(_fnum(nav_node.attrib.get("depositsWithdrawals")) + _fnum(nav_node.attrib.get("assetTransfers")), 2)
-        if "mtm" in nav_node.attrib:
-            mtm_base = round(_fnum(nav_node.attrib.get("mtm")), 2)
-        if "fxTranslation" in nav_node.attrib:
-            fx_trans_base = round(_fnum(nav_node.attrib.get("fxTranslation")), 2)
-
-    cash_dep_base = round(sum(v[0] for v in deposits_by_date.values()), 2)
-    cash_dep_usd = round(sum(v[1] for v in deposits_by_date.values()), 2)
-    net_dep_usd: float
-    if nav_dep_base is not None and abs(nav_dep_base) > 1e-6:
-        net_dep_base = nav_dep_base
-        net_dep_usd = _to_usd_base(net_dep_base, base_currency)
-        has_dep_data = True
-    elif deposits_by_date and abs(cash_dep_base) > 1e-6:
-        net_dep_base = cash_dep_base
-        net_dep_usd = cash_dep_usd
-        has_dep_data = True
-    elif nav_dep_base is not None:
-        net_dep_base = 0.0
-        net_dep_usd = 0.0
-        has_dep_data = True
-    else:
-        net_dep_usd = 0.0
-
-    val_chg_base = round((end_base - start_base) - net_dep_base, 2) if has_dep_data else 0.0
-    avg_cap_base = start_base + 0.5 * net_dep_base
-    val_chg_pct = round((val_chg_base / avg_cap_base) * 100.0, 1) if (has_dep_data and avg_cap_base > 1e-6) else None
-    summary: BrokerNavSummaryDict = {
-        "from_date": from_d,
-        "to_date": to_d,
-        "base_currency": base_currency,
-        "starting_base": round(start_base, 2),
-        "starting_usd": _to_usd_base(start_base, base_currency),
-        "ending_base": round(end_base, 2),
-        "ending_usd": _to_usd_base(end_base, base_currency),
-        "net_deposits_base": net_dep_base,
-        "net_deposits_usd": net_dep_usd,
-        "value_change_base": val_chg_base,
-        "value_change_usd": _to_usd_base(val_chg_base, base_currency),
-        "value_change_pct": val_chg_pct,
-        "has_deposit_data": has_dep_data,
-        "has_daily_deposits": bool(deposits_by_date),
-    }
-    if mtm_base is not None:
-        summary["mtm_base"] = mtm_base
-    if fx_trans_base is not None:
-        summary["fx_translation_base"] = fx_trans_base
+    summary = _build_flex_nav_summary(
+        stmt, nav_node, history, deposits_by_date, base_currency=base_currency, fx=fx, as_of=as_of, latest_nlv_base=latest_nlv_base
+    )
     return history, summary
+
+
+def _collect_flex_trade_warnings(
+    stmt: ET.Element,
+    closed_trades: list[BrokerTradeDict],
+    skipped_empty: int,
+    total_trade_nodes: int,
+    recovered_rt: int,
+) -> list[str]:
+    warns: list[str] = []
+    if skipped_empty > 0:
+        warns.append(
+            f"Skipped {skipped_empty} zero-value/expired Trade row(s) with $0 PnL/commission/proceeds (enable 'Fifo Pnl Realized', 'IB Commission' & 'Proceeds' in Flex Trades section)."
+        )
+    if recovered_rt > 0:
+        trs = _select_trade_nodes(stmt)
+        lods = sorted({str(t.attrib.get("levelOfDetail", "") or "NONE").upper() for t in trs})
+        ocs = sorted({str(t.attrib.get("openCloseIndicator", "") or "EMPTY").upper() for t in trs})
+        nz_fifo = sum(1 for t in trs if abs(_fnum(t.attrib.get("fifoPnlRealized"))) >= 1e-6)
+        warns.append(
+            f"Recovered {recovered_rt} closed round-trip leg(s) from flat Buy/Sell proceeds "
+            f"(Trades schema: selected={len(trs)}, lod={','.join(lods)}, openClose={','.join(ocs)}, nonZeroFifo={nz_fifo})."
+        )
+    elif total_trade_nodes > 0 and not closed_trades:
+        warns.append(
+            f"IBKR Flex returned {total_trade_nodes} Trade row(s) but 0 had 'Open/Close Indicator=C' or 'Fifo Pnl Realized' — tick both in IBKR Flex Query → Trades (and click Save) to sync all closed trades."
+        )
+    elif total_trade_nodes == 0:
+        warns.append(
+            "IBKR Flex statement contained 0 <Trade> rows — enable the 'Trades' section (Executions, Open/Close Indicator, Fifo Pnl Realized, IB Commission, Proceeds, FX Rate to Base) in IBKR Flex Query to sync closed trades."
+        )
+    return warns
 
 
 def parse_flex_statement_xml(xml_text: str, *, fallback_usd_pln: float = 4.0) -> BrokerSnapshotDict:
@@ -871,27 +875,7 @@ def parse_flex_statement_xml(xml_text: str, *, fallback_usd_pln: float = 4.0) ->
     closed_trades, skipped_empty, total_trade_nodes, recovered_rt = _parse_flex_closed_trades(
         stmt, base_currency, as_of, usd_to_base, open_conids=open_conids
     )
-    if skipped_empty > 0:
-        warnings.append(
-            f"Skipped {skipped_empty} zero-value/expired Trade row(s) with $0 PnL/commission/proceeds (enable 'Fifo Pnl Realized', 'IB Commission' & 'Proceeds' in Flex Trades section)."
-        )
-    if recovered_rt > 0:
-        trs = _select_trade_nodes(stmt)
-        lods = sorted({str(t.attrib.get("levelOfDetail", "") or "NONE").upper() for t in trs})
-        ocs = sorted({str(t.attrib.get("openCloseIndicator", "") or "EMPTY").upper() for t in trs})
-        nz_fifo = sum(1 for t in trs if abs(_fnum(t.attrib.get("fifoPnlRealized"))) >= 1e-6)
-        warnings.append(
-            f"Recovered {recovered_rt} closed round-trip leg(s) from flat Buy/Sell proceeds "
-            f"(Trades schema: selected={len(trs)}, lod={','.join(lods)}, openClose={','.join(ocs)}, nonZeroFifo={nz_fifo})."
-        )
-    elif total_trade_nodes > 0 and not closed_trades:
-        warnings.append(
-            f"IBKR Flex returned {total_trade_nodes} Trade row(s) but 0 had 'Open/Close Indicator=C' or 'Fifo Pnl Realized' — tick both in IBKR Flex Query → Trades (and click Save) to sync all closed trades."
-        )
-    elif total_trade_nodes == 0:
-        warnings.append(
-            "IBKR Flex statement contained 0 <Trade> rows — enable the 'Trades' section (Executions, Open/Close Indicator, Fifo Pnl Realized, IB Commission, Proceeds, FX Rate to Base) in IBKR Flex Query to sync closed trades."
-        )
+    warnings.extend(_collect_flex_trade_warnings(stmt, closed_trades, skipped_empty, total_trade_nodes, recovered_rt))
 
     if net_liq <= 0.0 and (cash_balances or positions):
         net_liq = round(sum(c["value_in_base"] for c in cash_balances) + sum(p["position_value_base"] for p in positions), 2)

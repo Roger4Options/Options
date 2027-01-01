@@ -295,7 +295,7 @@ class TestMoneyMathCoverage(unittest.TestCase):
                 self.assertEqual(ctx_404.exception.code, 404)
 
                 # Discovery search mocked cleanly
-                with mock.patch("options_lab.app.web.search_yahoo_tickers", return_value=[{"symbol": "RR.L"}]):
+                with mock.patch("options_lab.app.signal_service.search_yahoo_tickers", return_value=[{"symbol": "RR.L"}]):
                     with urllib.request.urlopen(f"{base}/api/discovery/search?q=RR", timeout=5) as r:
                         data = json.loads(r.read().decode("utf-8"))
                         self.assertEqual(data["results"][0]["symbol"], "RR.L")

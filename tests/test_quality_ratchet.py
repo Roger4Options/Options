@@ -3,11 +3,11 @@ AST Code-Quality Ratchet Tests (zero third-party dependencies).
 
 Prevents silent architectural regressions in CI by enforcing strict upper bounds on:
   - Maximum function length (< 200 lines)
-  - Maximum module length (< 1,000 lines)
-  - Maximum cyclomatic branching per function (<= 45)
+  - Maximum module length (< 960 lines)
+  - Maximum cyclomatic branching per function (<= 40)
   - Functions with 10+ parameters (<= 2)
-  - Broad `except Exception` handlers (<= 8, top-level boundaries only)
-  - Loose `dict[str, Any]` annotations (<= 250)
+  - Broad `except Exception` handlers (<= 6, top-level boundaries only)
+  - Loose `dict[str, Any]` annotations (<= 200)
   - `# type: ignore` directives (<= 1) and `TODO`/`FIXME` markers (0)
 """
 
@@ -104,11 +104,11 @@ class TestQualityRatchet(unittest.TestCase):
     def test_ast_quality_thresholds(self) -> None:
         m = _scan_source_metrics()
         self.assertEqual(m["fn_over_200"], 0, f"Found functions > 200 lines: {m}")
-        self.assertLess(m["max_module_lines"], 1000, f"Module exceeds 1,000 lines: {m}")
-        self.assertLessEqual(m["max_branches"], 45, f"Function branching exceeds ratchet (45): {m}")
+        self.assertLess(m["max_module_lines"], 960, f"Module exceeds 960 lines: {m}")
+        self.assertLessEqual(m["max_branches"], 40, f"Function branching exceeds ratchet (40): {m}")
         self.assertLessEqual(m["fn_10plus_params"], 2, f"Too many 10+ param functions: {m}")
-        self.assertLessEqual(m["broad_except"], 8, f"Too many broad `except Exception` blocks: {m}")
-        self.assertLessEqual(m["dict_str_any"], 250, f"Too many loose `dict[str, Any]` annotations: {m}")
+        self.assertLessEqual(m["broad_except"], 6, f"Too many broad `except Exception` blocks: {m}")
+        self.assertLessEqual(m["dict_str_any"], 200, f"Too many loose `dict[str, Any]` annotations: {m}")
         self.assertLessEqual(m["type_ignore"], 1, f"New `# type: ignore` introduced: {m}")
         self.assertEqual(m["todo_fixme"], 0, f"Unresolved TODO/FIXME markers found: {m}")
 

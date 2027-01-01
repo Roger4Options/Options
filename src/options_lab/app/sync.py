@@ -19,7 +19,7 @@ from options_lab.app.db import SignalDB
 from options_lab.app.discovery import load_custom_tickers
 from options_lab.app.events import get_cached_earnings_date
 from options_lab.app.strategy_board import build_strategy_board
-from options_lab.core.data import load_or_fetch_yahoo_bars
+from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
 from options_lab.core.instruments import round_market_price, select_most_efficient_instrument
 from options_lab.core.profiles import load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
@@ -34,7 +34,7 @@ from options_lab.strategies.timeflies.backtest import SYMBOL_PROFILES, load_symb
 logger = logging.getLogger(__name__)
 
 
-def _format_exec_summary(item: dict[str, Any], inst_mode: str, default_1r_usd: float = 500.0) -> str:
+def _format_exec_summary(item: Mapping[str, Any], inst_mode: str, default_1r_usd: float = 500.0) -> str:
     if inst_mode == "auto":
         best = select_most_efficient_instrument(item, default_1r_usd=default_1r_usd)
         return f"BEST: {best['best_label']} — {best['summary']} | {best['reason']}"
@@ -68,13 +68,54 @@ def _format_exec_summary(item: dict[str, Any], inst_mode: str, default_1r_usd: f
     return f"Opts: {sp_str}"
 
 
-def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd: float) -> dict[str, Any]:
+def _emini_fill_defaults(fp: Mapping[str, Any], default_1r_usd: float, best_meta: dict[str, object]) -> dict[str, object]:
+    e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
+    e_rr = float(fp.get("rr", 0.0) or 0.0)
+    return {
+        "recommended_instrument": "cme_emini_future",
+        "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
+        "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
+        "recommended_risk_usd": e_risk,
+        "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
+        **best_meta,
+    }
+
+
+def _jdb_orig_fill_defaults(orig: Mapping[str, Any], best_meta: dict[str, object]) -> dict[str, object]:
+    if orig.get("passes_5x_staged") and int(orig.get("ladder_sets_for_cherry", 0)) >= 1:
+        tot_risk = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
+        staged_rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
+        return {
+            "recommended_instrument": "jdb_original",
+            "recommended_qty": max(0, int(orig.get("cake_shares", 0))),
+            "recommended_bp_usd": round(
+                float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2
+            ),
+            "recommended_risk_usd": tot_risk,
+            "staged_rr": staged_rr,
+            "recommended_max_profit_usd": round(tot_risk * staged_rr, 2) if staged_rr > 0 else 0.0,
+            **best_meta,
+        }
+    lin_shares = max(0, int(orig.get("full_linear_shares", 0)))
+    lin_risk = round(float(orig.get("full_linear_risk_usd", 0.0)), 2) if lin_shares > 0 else 0.0
+    lin_rr = float(orig.get("linear_rr", 0.0) or 0.0)
+    return {
+        "recommended_instrument": "linear_shares",
+        "recommended_qty": lin_shares,
+        "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", 0.0)), 2) if lin_shares > 0 else 0.0,
+        "recommended_risk_usd": lin_risk,
+        "recommended_max_profit_usd": round(lin_risk * lin_rr, 2) if lin_rr > 0 and lin_risk > 0 else 0.0,
+        **best_meta,
+    }
+
+
+def _extract_fill_defaults(item: Mapping[str, Any], inst_mode: str, default_1r_usd: float) -> dict[str, object]:
     """Compute exact pre-fill instrument, qty, buying power, risk, and auto-efficiency suggestion."""
     sp = item.get("option_spread", {})
     fp = item.get("futures_proposal", {})
     orig = item.get("jdb_original_proposal", {})
     best = select_most_efficient_instrument(item, default_1r_usd=default_1r_usd)
-    best_meta = {
+    best_meta: dict[str, object] = {
         "best_instrument": best["best_instrument"],
         "best_label": best["best_label"],
         "best_reason": best["reason"],
@@ -93,16 +134,7 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
 
     if fp.get("supported") and not sp:
         if fp.get("fits_full_emini") and int(fp.get("rem_micros", 0)) == 0:
-            e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
-            e_rr = float(fp.get("rr", 0.0) or 0.0)
-            return {
-                "recommended_instrument": "cme_emini_future",
-                "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
-                "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
-                "recommended_risk_usd": e_risk,
-                "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
-                **best_meta,
-            }
+            return _emini_fill_defaults(fp, default_1r_usd, best_meta)
         fits = bool(fp.get("fits_1r"))
         qty_m = max(0, int(fp.get("micro_contracts", 0))) if fits else 0
         fut_risk = round(float(fp.get("actual_risk_usd") if fits else (fp.get("risk_per_micro_usd") or default_1r_usd)), 2)
@@ -118,56 +150,14 @@ def _extract_fill_defaults(item: dict[str, Any], inst_mode: str, default_1r_usd:
         }
 
     if inst_mode == "jdb_original" and orig:
-        if orig.get("passes_5x_staged") and int(orig.get("ladder_sets_for_cherry", 0)) >= 1:
-            tot_risk = round(float(orig.get("cake_risk_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2)
-            staged_rr = float(orig.get("staged_rr_at_target", 0.0) or 0.0)
-            return {
-                "recommended_instrument": "jdb_original",
-                "recommended_qty": max(0, int(orig.get("cake_shares", 0))),
-                "recommended_bp_usd": round(
-                    float(orig.get("cake_notional_usd", 0.0)) + float(orig.get("actual_cherry_cost_usd", 0.0)), 2
-                ),
-                "recommended_risk_usd": tot_risk,
-                "staged_rr": staged_rr,
-                "recommended_max_profit_usd": round(tot_risk * staged_rr, 2) if staged_rr > 0 else 0.0,
-                **best_meta,
-            }
-        lin_shares = max(0, int(orig.get("full_linear_shares", 0)))
-        lin_risk = round(float(orig.get("full_linear_risk_usd", 0.0)), 2) if lin_shares > 0 else 0.0
-        lin_rr = float(orig.get("linear_rr", 0.0) or 0.0)
-        return {
-            "recommended_instrument": "linear_shares",
-            "recommended_qty": lin_shares,
-            "recommended_bp_usd": round(float(orig.get("full_linear_notional_usd", 0.0)), 2) if lin_shares > 0 else 0.0,
-            "recommended_risk_usd": lin_risk,
-            "recommended_max_profit_usd": round(lin_risk * lin_rr, 2) if lin_rr > 0 and lin_risk > 0 else 0.0,
-            **best_meta,
-        }
+        return _jdb_orig_fill_defaults(orig, best_meta)
 
     if inst_mode == "emini" and fp.get("supported") and fp.get("fits_full_emini"):
-        e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
-        e_rr = float(fp.get("rr", 0.0) or 0.0)
-        return {
-            "recommended_instrument": "cme_emini_future",
-            "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
-            "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
-            "recommended_risk_usd": e_risk,
-            "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
-            **best_meta,
-        }
+        return _emini_fill_defaults(fp, default_1r_usd, best_meta)
 
     if inst_mode in ("mes", "emini", "both") and fp.get("supported") and fp.get("fits_1r"):
         if fp.get("fits_full_emini") and int(fp.get("rem_micros", 0)) == 0:
-            e_risk = round(float(fp.get("emini_risk_usd", default_1r_usd)), 2)
-            e_rr = float(fp.get("rr", 0.0) or 0.0)
-            return {
-                "recommended_instrument": "cme_emini_future",
-                "recommended_qty": max(1, int(fp.get("full_contracts", 1))),
-                "recommended_bp_usd": round(float(fp.get("emini_margin_usd", 10000.0)), 2),
-                "recommended_risk_usd": e_risk,
-                "recommended_max_profit_usd": round(e_risk * e_rr, 2) if e_rr > 0 else 0.0,
-                **best_meta,
-            }
+            return _emini_fill_defaults(fp, default_1r_usd, best_meta)
         fut_risk = round(float(fp.get("actual_risk_usd", default_1r_usd)), 2)
         fut_rr = float(fp.get("rr", 0.0) or 0.0)
         return {
@@ -230,7 +220,7 @@ def _normalize_strategy_mode(raw_mode: str) -> str:
     return _STRATEGY_MODE_MAP.get(str(raw_mode or "barbell").lower(), "barbell")
 
 
-def _resolve_directional_risk_budget(cap: dict[str, Any]) -> float:
+def _resolve_directional_risk_budget(cap: Mapping[str, Any]) -> float:
     """Resolve effective directional (JDB + MR shared) max open risk budget across all 4 strategy modes."""
     eff = float(cap.get("jdb_max_open_risk_usd", 0.0) or 0.0)
     if eff <= 0.0:
@@ -245,7 +235,7 @@ def _resolve_directional_risk_budget(cap: dict[str, Any]) -> float:
 def _upsert_timeflies_signal(
     db: SignalDB,
     prof_name: str,
-    cand: dict[str, Any],
+    cand: Mapping[str, Any],
     valid_keys: set[str],
     *,
     include_verdict_tag: bool = False,
@@ -311,7 +301,7 @@ def _upsert_timeflies_signal(
 def _sync_jdb_signals(
     db: SignalDB,
     prof_name: str,
-    jdb_section: dict[str, Any],
+    jdb_section: Mapping[str, Any],
     inst_mode: str,
     jdb_1r_usd: float,
     valid_keys: set[str],
@@ -507,7 +497,7 @@ def _sync_mr_sleeve(
         "mr_max_open_risk_usd",
         float(cap_summary.get("jdb_max_open_risk_usd") or round(account * 0.10, 2)),
     )
-    mr_bars_map: dict[str, Any] = {}
+    mr_bars_map: dict[str, list[Bar]] = {}
     for msym in DEFAULT_MR_SYMBOLS:
         try:
             mb = load_or_fetch_yahoo_bars(
@@ -598,8 +588,8 @@ def _sync_mr_sleeve(
 
 def _load_timeflies_series(
     cache_dir: Path, refresh_cache: bool, max_cache_age_hours: float | None
-) -> dict[str, Any]:
-    tf_map: dict[str, Any] = {}
+) -> dict[str, tuple[list[Bar], dict[dt.date, float], Mapping[str, Any]]]:
+    tf_map: dict[str, tuple[list[Bar], dict[dt.date, float], Mapping[str, Any]]] = {}
     for sym in DEFAULT_CANDIDATES:
         try:
             tb, tiv, tprof = load_symbol_and_vol_series(
@@ -818,8 +808,8 @@ def sync_armed_setups(
     positions_path: Path,
     refresh_cache: bool = False,
     max_cache_age_hours: float | None = 20.0,
-    profile_override: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    profile_override: Mapping[str, Any] | None = None,
+) -> dict[str, object]:
     """Slow Clock: run Weekly/Monthly + TimeFlies + optional MR scan and populate armed_signals."""
     prof_name = (
         str(profile_override.get("name") or profile_name or "custom")
@@ -840,7 +830,7 @@ def sync_armed_setups(
     positions = load_positions(positions_path)
     prev_profile = db.get_meta("active_profile") or ""
     valid_keys: set[str] = set()
-    jdb_section: dict[str, Any] = {}
+    jdb_section: Mapping[str, Any] = {}
 
     sync_ctx = _SyncModeCtx(
         prof_name=prof_name,

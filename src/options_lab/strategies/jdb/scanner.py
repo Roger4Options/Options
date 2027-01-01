@@ -8,7 +8,7 @@ Monthly-over-Weekly deduplication cleanly decoupled from the top-level advisor o
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 
 from options_lab.core.data import Bar
@@ -44,8 +44,8 @@ class PossibleScanRequest:
     acfg: Any
     tier1_tickers: set[tuple[str, str]]
     tier2_tickers: set[str]
-    tier1_deferred: list[dict[str, Any]]
-    tier2_deferred: list[dict[str, Any]]
+    tier1_deferred: Sequence[Mapping[str, Any]]
+    tier2_deferred: Sequence[Mapping[str, Any]]
     build_proposals_fn: Callable[..., dict[str, Any]]
 
 

@@ -26,6 +26,7 @@ import dataclasses
 import datetime as dt
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -156,9 +157,9 @@ def _build_timeflies_2dte_curve(
     total_debit_lot_usd: float,
     rt_cost_lot: float,
     roc_denom: float,
-) -> tuple[list[dict[str, Any]], float | None, float | None]:
+) -> tuple[list[dict[str, object]], float | None, float | None]:
     """Compute the -4%..+4% 2-DTE payoff curve and approximate downside/upside breakevens."""
-    curve_rows: list[dict[str, Any]] = []
+    curve_rows: list[dict[str, object]] = []
     for move_pct in (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0):
         m = move_pct / 100.0
         s_test = spot * (1.0 + m)
@@ -196,7 +197,7 @@ def build_live_friday_ticket(
     as_of: dt.date,
     spot: float,
     atm_iv_30d: float,
-    profile: dict[str, Any],
+    profile: Mapping[str, Any],
     acfg: TimeFliesAdvisorConfig,
 ) -> dict[str, Any]:
     """Build an EU/IBKR-ready 5-leg TimeFlies ticket snapped to real upcoming Friday expirations."""
@@ -342,7 +343,7 @@ def evaluate_candidate(
     symbol: str,
     bars: list[Bar],
     iv_map: dict[dt.date, float],
-    profile: dict[str, Any],
+    profile: Mapping[str, Any],
     acfg: TimeFliesAdvisorConfig,
     include_backtest: bool = True,
 ) -> dict[str, Any]:
@@ -494,7 +495,7 @@ def evaluate_candidate(
 
 
 def run_timeflies_advisor(
-    data_map: dict[str, tuple[list[Bar], dict[dt.date, float], dict[str, Any]]],
+    data_map: Mapping[str, tuple[list[Bar], dict[dt.date, float], Mapping[str, Any]]],
     acfg: TimeFliesAdvisorConfig | None = None,
     include_backtest: bool = True,
 ) -> dict[str, Any]:
@@ -516,7 +517,7 @@ def run_timeflies_advisor(
     }
 
 
-def render_markdown_report(report: dict[str, Any]) -> str:
+def render_markdown_report(report: Mapping[str, Any]) -> str:
     cfg = report["config"]
     rec = report["recommended_pick"] or "NONE (Stand Down)"
     cands = report["candidates"]
@@ -606,7 +607,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def print_terminal_report(report: dict[str, Any]) -> None:
+def print_terminal_report(report: Mapping[str, Any]) -> None:
     print(f"\n================ TIMEFLIES WEEKLY ADVISOR ({report['as_of']}) ================")
     print(f"Top Recommended Pick: {report['recommended_pick'] or 'NONE (Stand Down)'}\n")
     for c in report["candidates"]:
@@ -651,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
         years_backtest=args.years,
     )
 
-    data_map: dict[str, tuple[list[Bar], dict[dt.date, float], dict[str, Any]]] = {}
+    data_map: dict[str, tuple[list[Bar], dict[dt.date, float], Mapping[str, Any]]] = {}
     if args.demo:
         bars, ivs = generate_synthetic_rut_daily_bars()
         data_map["^RUT"] = (bars, ivs, SYMBOL_PROFILES["^RUT"])

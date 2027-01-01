@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Anonymised IBKR EU (PLN base) Golden-File Flex Fixture.
+  Synthetic account ID U0000411 (masked as U***411 on ingest). Zero real credentials or PII.
+  Exercises real IBKR EU quirks observed in live production statements:
+    1. Multi-currency CashReportCurrency (PLN + EUR + USD + BASE_SUMMARY).
+    2. ChangeInNAV + EquitySummaryByReportDateInBase + CashTransaction deposits (PLN/EUR).
+    3. OpenPositions with mixed SUMMARY + LOT rows, placeholder fifoPnlUnrealized="0",
+       2-leg Bear Put Spreads (MCD, QQQ), EU UCITS ETFs (XEON on IBIS2, IB01 on LSEETF),
+       and a cross-expiry 5-leg RUT TimeFlies (4 front-expiry legs + 1 back-expiry long put).
+    4. Trades with ALL LODs enabled (EXECUTION, ORDER, CLOSED_LOT, WASH_SALE, SYMBOL_SUMMARY),
+       blank openCloseIndicator & fifoPnlRealized="0" flat round-trips (QQQ debit spread,
+       XSP 4-leg index combo, SOXX 4-leg combo, RUT 5-leg same-day TimeFlies, MES future).
+-->
+<FlexQueryResponse queryName="OptionsLab_Golden_EU_PLN" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U0000411" fromDate="20260101" toDate="20261231" whenGenerated="20270101;120000">
+      <AccountInformation accountId="U0000411" currency="PLN" />
+      <ChangeInNAV currency="PLN" fromDate="20260101" toDate="20261231"
+        startingValue="21000.00" endingValue="78000.00" depositsWithdrawals="37000.00"
+        mtm="19500.00" fxTranslation="500.00" />
+      <EquitySummaryInBase>
+        <EquitySummaryByReportDateInBase reportDate="20260102" total="21000.00" currency="PLN" />
+        <EquitySummaryByReportDateInBase reportDate="20260615" total="48000.00" currency="PLN" />
+        <EquitySummaryByReportDateInBase reportDate="20261231" total="78000.00" currency="PLN" />
+      </EquitySummaryInBase>
+      <CashTransactions>
+        <CashTransaction type="Deposits/Withdrawals" currency="PLN" amount="25000.00" fxRateToBase="1.0" dateTime="20260301;100000" />
+        <CashTransaction type="Deposits/Withdrawals" currency="PLN" amount="12000.00" fxRateToBase="1.0" dateTime="20260901;100000" />
+      </CashTransactions>
+      <CashReport>
+        <CashReportCurrency currency="BASE_SUMMARY" endingCash="52000.00" endingSettledCash="52000.00" fxRateToBase="1.0" />
+        <CashReportCurrency currency="PLN" endingCash="12000.00" endingSettledCash="12000.00" fxRateToBase="1.0" />
+        <CashReportCurrency currency="EUR" endingCash="2000.00" endingSettledCash="2000.00" fxRateToBase="4.30" />
+        <CashReportCurrency currency="USD" endingCash="7850.00" endingSettledCash="7850.00" fxRateToBase="4.00" />
+      </CashReport>
+      <OpenPositions>
+        <!-- MCD 2-leg Bear Put Spread with SUMMARY + LOT rows & placeholder fifoPnlUnrealized="0" -->
+        <OpenPosition levelOfDetail="SUMMARY" conid="501001" symbol="MCD   270617P00260000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 260 P" currency="USD" listingExchange="CBOE"
+          position="1" positionValue="620.00" costBasisMoney="700.00" fifoPnlUnrealized="0" fxRateToBase="4.00" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="501002" symbol="MCD   270617P00240000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 240 P" currency="USD" listingExchange="CBOE"
+          position="-1" positionValue="-270.00" costBasisMoney="-278.00" fifoPnlUnrealized="0" fxRateToBase="4.00" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="LOT" conid="501001" symbol="MCD   270617P00260000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 260 P" currency="USD" listingExchange="CBOE"
+          position="1" openDateTime="20261209;154512" costBasisMoney="700.00" fifoPnlUnrealized="0" fxRateToBase="4.00" multiplier="100" expiry="20270617" />
+        <OpenPosition levelOfDetail="LOT" conid="501002" symbol="MCD   270617P00240000" underlyingSymbol="MCD"
+          assetCategory="OPT" description="MCD 17JUN27 240 P" currency="USD" listingExchange="CBOE"
+          position="-1" openDateTime="20261209;154512" costBasisMoney="-278.00" fifoPnlUnrealized="0" fxRateToBase="4.00" multiplier="100" expiry="20270617" />
+
+        <!-- EU UCITS HAA Collateral ETFs (EUR on IBIS2 + USD on LSEETF) -->
+        <OpenPosition levelOfDetail="SUMMARY" conid="601001" symbol="XEON" underlyingSymbol="XEON"
+          assetCategory="STK" description="XTRACKERS II EUR OVERNIGHT" currency="EUR" listingExchange="IBIS2"
+          position="30" markPrice="145.00" positionValue="4350.00" costBasisMoney="4320.00" fifoPnlUnrealized="30.00" fxRateToBase="4.30" openDateTime="20261230;101500" />
+        <OpenPosition levelOfDetail="SUMMARY" conid="601002" symbol="IB01" underlyingSymbol="IB01"
+          assetCategory="STK" description="ISHARES USD TREASURY 0-1YR" currency="USD" listingExchange="LSEETF"
+          position="25" markPrice="116.00" positionValue="2900.00" costBasisMoney="2895.00" fifoPnlUnrealized="5.00" fxRateToBase="4.00" openDateTime="20261230;102000" />
+      </OpenPositions>
+      <Trades>
+        <!-- QQQ 2-leg debit spread flat round-trip ($800 debit -> +$323 net, +40.4%, NOT +99.4%!) -->
+        <Trade levelOfDetail="EXECUTION" tradeID="1001001" conid="701001" symbol="QQQ   270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260910" buySell="BUY" quantity="1" proceeds="-1400.00" ibCommission="-0.50" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="1001002" conid="701002" symbol="QQQ   270115P00500000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260910" buySell="SELL" quantity="-1" proceeds="600.00" ibCommission="-0.50" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="1001003" conid="701001" symbol="QQQ   270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="SELL" quantity="-1" proceeds="1825.00" ibCommission="-0.50" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="1001004" conid="701002" symbol="QQQ   270115P00500000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="BUY" quantity="1" proceeds="-700.00" ibCommission="-0.50" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <!-- Duplicate ORDER + CLOSED_LOT + WASH_SALE + SYMBOL_SUMMARY rows that MUST be deduplicated! -->
+        <Trade levelOfDetail="ORDER" tradeID="1001003" conid="701001" symbol="QQQ   270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="SELL" quantity="-1" proceeds="1825.00" ibCommission="-0.50" fifoPnlRealized="425.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="CLOSED_LOT" tradeID="1001003" conid="701001" symbol="QQQ   270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="SELL" quantity="-1" proceeds="1825.00" ibCommission="0" fifoPnlRealized="425.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="WASH_SALE" tradeID="1001003" conid="701001" symbol="QQQ   270115P00550000" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" buySell="SELL" quantity="-1" proceeds="0" ibCommission="0" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="SYMBOL_SUMMARY" underlyingSymbol="QQQ" assetCategory="OPT" currency="USD" tradeDate="20260924" fifoPnlRealized="325.00" fxRateToBase="4.00" />
+
+        <!-- XSP 4-leg partial TimeFlies combo close (MUST be timeflies / option_combo, NEVER jade_lizard!) -->
+        <Trade levelOfDetail="EXECUTION" tradeID="2001001" conid="702001" symbol="XSP   260918P00580000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-100.00" ibCommission="-1.00" fifoPnlRealized="-60.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2001002" conid="702002" symbol="XSP   260925P00575000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="150.00" ibCommission="-1.00" fifoPnlRealized="-70.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2001003" conid="702003" symbol="XSP   260918C00610000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="80.00" ibCommission="-1.00" fifoPnlRealized="-80.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="2001004" conid="702004" symbol="XSP   260918C00615000" underlyingSymbol="XSP" assetCategory="OPT" currency="USD" tradeDate="20260914" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-40.00" ibCommission="-1.00" fifoPnlRealized="-57.00" fxRateToBase="4.00" />
+
+        <!-- SOXX 4-leg combo close (MUST be jdb / option_combo, NEVER option_4leg / Jade Lizard!) -->
+        <Trade levelOfDetail="EXECUTION" tradeID="3001001" conid="703001" symbol="SOXX  260821P00220000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-50.00" ibCommission="-0.50" fifoPnlRealized="40.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="3001002" conid="703002" symbol="SOXX  260821P00210000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="20.00" ibCommission="-0.50" fifoPnlRealized="30.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="3001003" conid="703003" symbol="SOXX  260821C00250000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="30.00" ibCommission="-0.50" fifoPnlRealized="20.00" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="3001004" conid="703004" symbol="SOXX  260821C00260000" underlyingSymbol="SOXX" assetCategory="OPT" currency="USD" tradeDate="20260722" buySell="BUY" openCloseIndicator="C" quantity="1" proceeds="-10.00" ibCommission="-0.50" fifoPnlRealized="12.00" fxRateToBase="4.00" />
+
+        <!-- Same-day 5-leg RUT TimeFlies round-trip close on 2026-12-31 (+$3.32 net after commissions) -->
+        <Trade levelOfDetail="EXECUTION" tradeID="4001001" conid="704001" symbol="RUT   270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-1" proceeds="1500.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001002" conid="704002" symbol="RUT   270115P02580000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="1" proceeds="-1840.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001003" conid="704003" symbol="RUT   270108C02655000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="1" proceeds="-1150.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001004" conid="704004" symbol="RUT   270108C02665000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-2" proceeds="1400.00" ibCommission="-2.32" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001005" conid="704005" symbol="RUT   270108C02680000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="1" proceeds="-270.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001006" conid="704001" symbol="RUT   270108P02585000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="1" proceeds="-1490.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001007" conid="704002" symbol="RUT   270115P02580000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-1" proceeds="1855.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001008" conid="704003" symbol="RUT   270108C02655000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-1" proceeds="1145.00" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001009" conid="704004" symbol="RUT   270108C02665000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="BUY" quantity="2" proceeds="-1398.00" ibCommission="-2.32" fifoPnlRealized="0" fxRateToBase="4.00" />
+        <Trade levelOfDetail="EXECUTION" tradeID="4001010" conid="704005" symbol="RUT   270108C02680000" underlyingSymbol="RUT" assetCategory="OPT" currency="USD" tradeDate="20261231" buySell="SELL" quantity="-1" proceeds="265.24" ibCommission="-1.16" fifoPnlRealized="0" fxRateToBase="4.00" />
+
+        <!-- CME Micro E-mini S&P 500 future close (CME margin BP, risk_usd = 0) -->
+        <Trade levelOfDetail="EXECUTION" tradeID="5001001" conid="705001" symbol="MESU6" underlyingSymbol="MES" assetCategory="FUT" description="MES 18SEP26" currency="USD" tradeDate="20260918" buySell="SELL" openCloseIndicator="C" quantity="-1" proceeds="0" ibCommission="-1.24" fifoPnlRealized="181.24" fxRateToBase="4.00" />
+      </Trades>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

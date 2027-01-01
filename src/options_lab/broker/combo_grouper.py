@@ -15,18 +15,20 @@ import datetime as dt
 
 from options_lab.broker.types import BrokerPositionDict, BrokerTradeDict
 from options_lab.core.types import Direction, SleeveName
-
-_TIMEFLIES_INDEX_SYMS = frozenset({"RUT", "XSP", "SPX", "IWM"})
+from options_lab.strategies.classifier import (
+    TIMEFLIES_INDEX_SYMBOLS as _TIMEFLIES_INDEX_SYMS,
+)
+from options_lab.strategies.classifier import (
+    OptionLegSpec,
+    canonical_underlying_symbol,
+    classify_closed_option_combo,
+    classify_same_expiry_option_combo,
+)
 
 
 def canonical_broker_symbol(symbol: str) -> str:
     """Normalize Yahoo vs. IBKR index symbols (`^RUT` == `RUT`, `^GSPC` == `SPX`)."""
-    s = str(symbol or "").strip().upper()
-    if s.startswith("^"):
-        s = s[1:]
-    if s == "GSPC":
-        return "SPX"
-    return s
+    return canonical_underlying_symbol(symbol)
 
 
 def _classify_same_expiry_combo(
@@ -34,36 +36,18 @@ def _classify_same_expiry_combo(
     expiry: str,
     leg_pairs: list[tuple[float, BrokerPositionDict]],
 ) -> tuple[Direction, str, SleeveName, str, float | None]:
-    """Classify a same-expiry multi-leg option group into vertical spread / 4-leg / 5-leg combo."""
-    legs = [bp for _, bp in leg_pairs]
-    puts = [(rq, bp) for rq, bp in leg_pairs if bp["put_call"] == "P"]
-    calls = [(rq, bp) for rq, bp in leg_pairs if bp["put_call"] == "C"]
-    qty = min(bp["qty"] for bp in legs)
-    mult = legs[0]["multiplier"]
-
-    if len(legs) == 2 and (len(puts) == 2 or len(calls) == 2):
-        pc = "P" if len(puts) == 2 else "C"
-        long_legs = [bp for rq, bp in leg_pairs if rq > 0]
-        short_legs = [bp for rq, bp in leg_pairs if rq < 0]
-        k_long = long_legs[0]["strike"] if long_legs and long_legs[0]["strike"] else 0.0
-        k_short = short_legs[0]["strike"] if short_legs and short_legs[0]["strike"] else 0.0
-        width_usd = round(abs(k_long - k_short) * mult * qty, 2) if (k_long > 0 and k_short > 0) else None
-        if pc == "P":
-            is_bear_put = k_long >= k_short
-            direction: Direction = "short" if is_bear_put else "long"
-            lbl = f"Bear Put Spread {k_long:g}P/{k_short:g}P" if is_bear_put else f"Bull Put Spread {k_short:g}P/{k_long:g}P"
-        else:
-            is_bull_call = k_long <= k_short
-            direction = "long" if is_bull_call else "short"
-            lbl = f"Bull Call Spread {k_long:g}C/{k_short:g}C" if is_bull_call else f"Bear Call Spread {k_short:g}C/{k_long:g}C"
-        sleeve: SleeveName = "vix_curl" if (sym in ("XSP", "SPX") and pc == "P" and direction == "long") else "jdb"
-        return direction, "option_spread", sleeve, lbl, width_usd
-    if len(legs) == 4 and len(puts) == 2 and len(calls) == 2:
-        sleeve = "jade_lizard" if sym in ("XSP", "SPX") else "jdb"
-        return "neutral", "option_4leg", sleeve, f"4-Leg Combo ({expiry})", None
-    inst = "option_5leg" if len(legs) >= 5 else "option_spread"
-    sleeve = "timeflies" if sym in _TIMEFLIES_INDEX_SYMS else "jdb"
-    return "neutral", inst, sleeve, f"{len(legs)}-Leg Option Combo ({expiry})", None
+    """Delegate same-expiry option combo classification to `strategies.classifier`."""
+    specs = [
+        OptionLegSpec(
+            signed_qty=rq,
+            qty=bp["qty"],
+            put_call=bp["put_call"],
+            strike=bp["strike"],
+            multiplier=bp["multiplier"],
+        )
+        for rq, bp in leg_pairs
+    ]
+    return classify_same_expiry_option_combo(sym, expiry, specs)
 
 
 def _compute_timeflies_bp_and_label(
@@ -377,19 +361,7 @@ def group_closed_option_trades(raw_trades: list[BrokerTradeDict]) -> list[Broker
         first = legs[0]
         tids = sorted(lg["trade_id"] or lg["broker_ref"] for lg in legs)
         combo_ref = f"IBKR-TRD-COMBO:{sym}:{tdate}:{'+'.join(tids)}"
-        n_legs = len(legs)
-        if n_legs >= 5:
-            inst = "option_5leg"
-            sleeve: SleeveName = "timeflies" if sym in _TIMEFLIES_INDEX_SYMS else first["inferred_sleeve"]
-            lbl = f"{sym} TimeFlies 5-Leg Close ({n_legs} legs)"
-        elif n_legs >= 3:
-            inst = "option_combo"
-            sleeve = "timeflies" if sym in _TIMEFLIES_INDEX_SYMS else first["inferred_sleeve"]
-            lbl = f"{sym} {n_legs}-Leg Option Combo Close ({n_legs} legs)"
-        else:
-            inst = "option_spread"
-            sleeve = first["inferred_sleeve"]
-            lbl = f"{sym} Option Spread Close ({n_legs} legs)"
+        inst, sleeve, lbl = classify_closed_option_combo(sym, len(legs), first["inferred_sleeve"])
         has_entry_cost = all("entry_cost_usd" in lg for lg in legs)
         combo_entry_cost = round(sum(float(lg.get("entry_cost_usd") or 0.0) for lg in legs), 2) if has_entry_cost else 0.0
         combo_entry_date = min(str(lg.get("entry_date") or lg["trade_date"]) for lg in legs)

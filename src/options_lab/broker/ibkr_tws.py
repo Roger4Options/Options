@@ -175,6 +175,26 @@ def _extract_open_interest(ticker: Any, right: Literal["C", "P"]) -> int | None:
     return None
 
 
+def _evaluate_ticker_liquidity(
+    leg: OptionLegRequestDict,
+    bid: float | None,
+    ask: float | None,
+    half_spread_pct: float | None,
+    oi: int | None,
+) -> tuple[bool, bool, list[str]]:
+    warnings: list[str] = []
+    tag = f"{leg['symbol']} {leg['strike']:g}{leg['right']}"
+    if bid is None or ask is None or bid <= 0.0 or ask <= 0.0:
+        warnings.append(f"{tag}: missing live Bid/Ask quote")
+    liquidity_ok = half_spread_pct is not None and half_spread_pct <= MAX_HALF_SPREAD_PCT
+    if half_spread_pct is not None and half_spread_pct > MAX_HALF_SPREAD_PCT:
+        warnings.append(f"{tag}: wide half-spread {half_spread_pct:.1f}% (> {MAX_HALF_SPREAD_PCT:.0f}%)")
+    oi_ok = oi is None or oi >= MIN_OPEN_INTEREST
+    if oi is not None and oi < MIN_OPEN_INTEREST:
+        warnings.append(f"{tag}: low open interest {oi} (< {MIN_OPEN_INTEREST})")
+    return liquidity_ok, oi_ok, warnings
+
+
 def parse_tws_option_ticker(
     leg: OptionLegRequestDict,
     ticker: Any,
@@ -188,7 +208,7 @@ def parse_tws_option_ticker(
     close_px = _clean_positive_float(getattr(ticker, "close", None))
 
     mid: float | None = None
-    if bid is not None and ask is not None and bid > 0.0 and ask > 0.0 and ask >= bid:
+    if bid is not None and ask is not None and bid > 0.0 and ask >= bid:
         mid = round(0.5 * (bid + ask), 4)
     elif last is not None and last > 0.0:
         mid = round(last, 4)
@@ -211,20 +231,7 @@ def parse_tws_option_ticker(
     vol = _clean_nonneg_int(getattr(ticker, "volume", None))
     contract = getattr(ticker, "contract", None)
     con_id = int(getattr(contract, "conId", 0) or 0)
-
-    warnings: list[str] = []
-    if bid is None or ask is None or bid <= 0.0 or ask <= 0.0:
-        warnings.append(f"{leg['symbol']} {leg['strike']:g}{leg['right']}: missing live Bid/Ask quote")
-    liquidity_ok = half_spread_pct is not None and half_spread_pct <= MAX_HALF_SPREAD_PCT
-    if half_spread_pct is not None and half_spread_pct > MAX_HALF_SPREAD_PCT:
-        warnings.append(
-            f"{leg['symbol']} {leg['strike']:g}{leg['right']}: wide half-spread {half_spread_pct:.1f}% (> {MAX_HALF_SPREAD_PCT:.0f}%)"
-        )
-    oi_ok = oi is None or oi >= MIN_OPEN_INTEREST
-    if oi is not None and oi < MIN_OPEN_INTEREST:
-        warnings.append(
-            f"{leg['symbol']} {leg['strike']:g}{leg['right']}: low open interest {oi} (< {MIN_OPEN_INTEREST})"
-        )
+    liquidity_ok, oi_ok, warnings = _evaluate_ticker_liquidity(leg, bid, ask, half_spread_pct, oi)
 
     lbl = str(leg.get("label") or f"{leg['action']} {leg['qty']}x {leg['strike']:g}{leg['right']}")
     return {

@@ -26,6 +26,7 @@ import dataclasses
 import datetime as dt
 import json
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -529,7 +530,7 @@ def _scan_timeframe(
     bars_map: dict[str, list[Bar]],
     timeframe: Literal["W", "M"],
     cat_map: dict[str, str],
-    hist_by_ticker: dict[str, dict[str, Any]],
+    hist_by_ticker: Mapping[str, Mapping[str, Any]],
     shorts_allowed: bool,
     acfg: AdvisorConfig,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -595,13 +596,13 @@ def _scan_timeframe(
 
 
 def apply_sector_cap_selection(
-    candidates: list[dict[str, Any]], max_per_category: int
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    candidates: Sequence[Mapping[str, Any]], max_per_category: int
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     """Select top-ranked candidates respecting the validated max_per_category cap."""
     if max_per_category <= 0:
         return list(candidates), []
-    selected: list[dict[str, Any]] = []
-    deferred: list[dict[str, Any]] = []
+    selected: list[Mapping[str, Any]] = []
+    deferred: list[Mapping[str, Any]] = []
     counts: dict[str, int] = {}
     for item in candidates:
         cat = item["category"]
@@ -624,9 +625,9 @@ def run_advisor(
     macro = analyze_macro_regime(bars_weekly, cat_map, acfg)
 
     # Run validated baseline portfolio backtest (MaxCat=2 + ShortRegime) to attach historical context
-    bt_linear: dict[str, Any] | None = None
-    bt_stressed_cc: dict[str, Any] | None = None
-    hist_by_ticker: dict[str, dict[str, Any]] = {}
+    bt_linear: Mapping[str, Any] | None = None
+    bt_stressed_cc: Mapping[str, Any] | None = None
+    hist_by_ticker: dict[str, Mapping[str, Any]] = {}
 
     if include_backtest:
         pcfg_lin = PortfolioConfig(

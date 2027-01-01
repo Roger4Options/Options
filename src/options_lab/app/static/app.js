@@ -184,20 +184,19 @@ function renderActionDesk(queue, armedCount, scrollSelected = false, restoreFocu
   currentActionQueue = queue || [];
   lastArmedCount = armedCount || 0;
   selectedActionKey = renderActionDeskView({
-    queue: currentActionQueue,
-    armedCount: lastArmedCount,
-    selectedKey: selectedActionKey,
-    scrollSelected,
-    restoreFocus,
+    queue: currentActionQueue, armedCount: lastArmedCount, selectedKey: selectedActionKey,
+    scrollSelected, restoreFocus,
+    riskBudgetRemaining: appState?.positions_summary?.jdb_remaining_risk_usd ?? null,
+    directionalExposure: appState?.directional_exposure || null,
   });
 }
 
 function renderRadarTable() {
   if (!appState) return;
   renderRadarTableView({
-    signals: appState.signals || [],
-    activeFilter,
-    radarQuery,
+    signals: appState.signals || [], activeFilter, radarQuery,
+    riskBudgetRemaining: appState.positions_summary?.jdb_remaining_risk_usd ?? null,
+    directionalExposure: appState.directional_exposure || null,
   });
 }
 

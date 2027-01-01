@@ -11,7 +11,13 @@ import {
   renderVixCurlSvg,
 } from "../../src/options_lab/app/static/js/strategy_board.js";
 import { renderPortfolioAndRisk } from "../../src/options_lab/app/static/js/portfolio.js";
-import { isFuturesSignal, renderRadarTableView, shortVehicleFlag } from "../../src/options_lab/app/static/js/action_desk.js";
+import {
+  compactOrderChip,
+  isFuturesSignal,
+  renderActionDeskView,
+  renderRadarTableView,
+  shortVehicleFlag,
+} from "../../src/options_lab/app/static/js/action_desk.js";
 import { createVizModalModule } from "../../src/options_lab/app/static/js/viz_modal.js";
 import { createBrokerModule, renderBrokerSyncPanel, renderBrokerTopbarPill } from "../../src/options_lab/app/static/js/broker.js";
 import { pricingSourceBadge, renderLiveChainCard, renderTwsStatusCard } from "../../src/options_lab/app/static/js/tws_quotes.js";
@@ -905,6 +911,10 @@ test("renderRadarTableView renders compact 7-column layout and splits multi-leg 
     assert.ok(html.includes("IWM"));
     assert.ok(html.includes("267.21 &rarr;"));
     assert.ok(html.includes("279.22"));
+    assert.ok(html.includes("radar-order-chip"));
+    assert.ok(html.includes("Opts 270P/235P"));
+    assert.ok(html.includes("Fut SELL 1x M2K"));
+    assert.ok(html.includes("radar-order-details"));
     assert.ok(html.includes("radar-order-leg"));
     assert.ok(html.includes("Opts: Buy 270P / Sell 235P"));
     assert.ok(html.includes("Fut: SELL 1x M2K"));
@@ -912,6 +922,94 @@ test("renderRadarTableView renders compact 7-column layout and splits multi-leg 
     assert.ok(html.includes(">Fill<"));
     assert.ok(html.includes("Corr Cap (18.9%&gt;6%)"));
     assert.equal((html.match(/<td\b/g) || []).length, 7);
+
+    // Compact chip parser + one-time portfolio guard banner hoisting (no repeated row cap spam!)
+    assert.equal(
+      compactOrderChip("Opts: Buy 270P / Sell 235P (~180d) (R/R 3.37x, 1x min contract costs $801)"),
+      "Opts 270P/235P · 3.37x · $801",
+    );
+    assert.equal(
+      compactOrderChip("Fut: SELL 1x M2K (risk $465, margin $900) · (6.4x)"),
+      "Fut SELL 1x M2K · Risk $465 · 6.4x",
+    );
+    const guardEl = { innerHTML: "" };
+    globalThis.document = {
+      getElementById: (id) => (id === "radarBody" ? radarEl : (id === "radarGuardBannerHost" ? guardEl : null)),
+    };
+    renderRadarTableView({
+      activeFilter: "ALL",
+      radarQuery: "",
+      riskBudgetRemaining: 0,
+      directionalExposure: { cap_breached: true, equity_dominant_side: "SHORT", equity_dominant_pct: 18.9, cap_pct: 6, cap_usd: 1020 },
+      signals: [
+        {
+          signal_key: "IWM:C2:SHORT",
+          symbol: "IWM",
+          category: "US_Indices",
+          state: "ARMED",
+          tier: "TIER2",
+          setup_type: "C2_FIB_BOUNCE_SHORT",
+          timeframe: "W",
+          direction: "short",
+          last_price: 267.21,
+          trigger_price: 279.22,
+          distance_pct: 4.49,
+          stop_price: 288.53,
+          k1_price: 259.46,
+          target_price: 219.94,
+          max_return: { return_on_bp_pct: 329.1, max_return_usd: 2962, max_r: 6.4 },
+          execution_summary: "Opts: Buy 270P / Sell 235P",
+          wait_note: "Waiting",
+          correlation_risk: { would_breach: true, badge: "Corr Cap (18.9%>6%)", warning: "Cap breached" },
+        },
+      ],
+    });
+    assert.ok(guardEl.innerHTML.includes("Watch-Only"));
+    assert.ok(guardEl.innerHTML.includes("Risk Budget $0 (At Cap)"));
+    assert.ok(guardEl.innerHTML.includes("Correlated Equity SHORT 18.9%"));
+    assert.ok(!radarEl.innerHTML.includes("Corr Cap (18.9%&gt;6%)"));
+
+    // Action desk renders watch-only banner and dims cap-blocked JDB rows
+    const deskEls = new Map([
+      ["actionGuardBannerHost", { innerHTML: "" }],
+      ["actionEmptyHost", { innerHTML: "" }],
+      ["actionSplitDesk", { style: {} }],
+      ["actionQueueList", { innerHTML: "", querySelector: () => null }],
+      ["actionInspector", { innerHTML: "", className: "" }],
+    ]);
+    globalThis.document = { getElementById: (id) => deskEls.get(id) || null };
+    renderActionDeskView({
+      queue: [
+        {
+          signal_key: "XLI:SHORT",
+          sleeve: "jdb",
+          symbol: "XLI",
+          timeframe: "W",
+          tier: "TIER1",
+          setup_type: "C2_FIB_BOUNCE_SHORT",
+          direction: "short",
+          state: "APPROACHING",
+          last_price: 169.66,
+          trigger_price: 171.13,
+          distance_pct: 0.87,
+          stop_price: 177.33,
+          k1_price: 157.63,
+          target_price: 133.58,
+          execution_summary: "Opts: Buy 165P / Sell 142.5P",
+          correlation_risk: { would_breach: true, badge: "Corr Cap", warning: "Cap breached" },
+        },
+      ],
+      armedCount: 5,
+      selectedKey: "XLI:SHORT",
+      riskBudgetRemaining: 0,
+      directionalExposure: { cap_breached: true, equity_dominant_side: "SHORT", equity_dominant_pct: 13.4, cap_pct: 6, cap_usd: 1020 },
+    });
+    assert.ok(deskEls.get("actionGuardBannerHost").innerHTML.includes("Watch-Only"));
+    assert.ok(deskEls.get("actionQueueList").innerHTML.includes("is-cap-blocked"));
+    assert.ok(!deskEls.get("actionQueueList").innerHTML.includes("&#9888; Cap"));
+
+    // Restore radarEl mock for subsequent CME futures assertions
+    globalThis.document = { getElementById: (id) => (id === "radarBody" ? radarEl : null) };
 
     // CME Futures filter isolates direct =F futures and CME Micro/E-Mini signals cleanly
     assert.equal(humanCategory("Futures_Energy"), "CME Futures · Energy");

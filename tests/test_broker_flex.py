@@ -1264,7 +1264,10 @@ class TestBrokerFlexSync(unittest.TestCase):
             db.set_signal_status(tf_key, "FILLED")
             db.set_signal_status(jdb_key, "FILLED")
 
-            # 1. With only a CLOSED TimeFlies position in positions.json, snapshot MUST clear stale FILLED -> ARMED
+            # 1. With a CLOSED TimeFlies for this exact 2027-01-08 cycle (even if signal was ARMED),
+            #    snapshot MUST mark/keep it FILLED (so the same setup is NOT re-shown in Needs Attention)
+            #    and display CYCLE DONE (NOT OPEN TRADE!) on the Strategy Board card!
+            db.set_signal_status(tf_key, "ARMED")
             save_positions(
                 pos_path,
                 [
@@ -1278,7 +1281,7 @@ class TestBrokerFlexSync(unittest.TestCase):
                         direction="neutral",
                         qty=1,
                         entry_date="2026-12-31",
-                        exit_date="2026-12-31",
+                        exit_date="2027-01-06",
                         buying_power_usd=1359.0,
                         risk_usd=245.0,
                         realized_pnl_usd=3.32,
@@ -1288,11 +1291,42 @@ class TestBrokerFlexSync(unittest.TestCase):
             )
             snap_closed = build_dashboard_snapshot(db, ROOT / "config" / "profiles.json", pos_path, cache_dir=tdir)
             tf_sig = next(s for s in snap_closed["signals"] if s["signal_key"] == tf_key)
-            self.assertEqual(tf_sig["state"], "ARMED")
+            self.assertEqual(tf_sig["state"], "FILLED")
             tf_card = next(c for c in snap_closed["strategy_board"]["cards"] if c["id"] == "timeflies")
-            self.assertNotEqual(tf_card["badge"], "OPEN TRADE")
+            self.assertEqual(tf_card["badge"], "CYCLE DONE")
+            self.assertEqual(tf_card["status"], "CYCLE_DONE")
+            self.assertFalse(tf_card["action_needed"])
 
-            # 2. With an OPEN IBKR-synced TimeFlies position, card MUST show OPEN TRADE even when signal is ARMED!
+            # 2. Next week's fresh 2027-01-15 cycle MUST stay ARMED (NOT falsely matched by prior Dec 31 entry!)
+            tf_next_key = "small_20k:timeflies:^RUT:2027-01-15:TIMEFLIES_5LEG"
+            db.upsert_armed_signal(
+                {
+                    "signal_key": tf_next_key,
+                    "profile": "small_20k",
+                    "sleeve": "timeflies",
+                    "symbol": "^RUT",
+                    "category": "TimeFlies_Income",
+                    "timeframe": "W",
+                    "setup_type": "TIMEFLIES_5LEG",
+                    "direction": "neutral",
+                    "tier": "TIMEFLIES",
+                    "score": 90,
+                    "trigger_price": 2620.0,
+                    "stop_price": 2520.0,
+                    "target_price": 2660.0,
+                    "k1_price": 0.0,
+                    "last_price": 2621.44,
+                    "payload": {"atm_iv_pct": 22.11, "vrp_pts": 4.0, "front_expiry": "2027-01-15"},
+                }
+            )
+            db.prune_stale_profile_signals("small_20k", {tf_next_key, jdb_key})
+            snap_next = build_dashboard_snapshot(db, ROOT / "config" / "profiles.json", pos_path, cache_dir=tdir)
+            tf_next_sig = next(s for s in snap_next["signals"] if s["signal_key"] == tf_next_key)
+            self.assertEqual(tf_next_sig["state"], "ARMED")
+            tf_next_card = next(c for c in snap_next["strategy_board"]["cards"] if c["id"] == "timeflies")
+            self.assertNotIn(tf_next_card["badge"], ("OPEN TRADE", "CYCLE DONE"))
+
+            # 3. With an OPEN IBKR-synced TimeFlies position, card MUST show OPEN TRADE even when signal is ARMED!
             save_positions(
                 pos_path,
                 [
@@ -1316,7 +1350,7 @@ class TestBrokerFlexSync(unittest.TestCase):
             tf_card_open = next(c for c in snap_open["strategy_board"]["cards"] if c["id"] == "timeflies")
             self.assertEqual(tf_card_open["badge"], "OPEN TRADE")
 
-            # 3. Voiding a mistyped JDB fill resets its FILLED signal back to ARMED
+            # 4. Voiding a mistyped JDB fill resets its FILLED signal back to ARMED
             reset = reconcile_filled_signals_with_positions(
                 db, "small_20k", load_positions(pos_path), voided_symbol="QQQ", voided_sleeve="jdb"
             )

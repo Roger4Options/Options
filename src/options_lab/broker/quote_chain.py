@@ -309,6 +309,49 @@ def _compute_net_prices(
     return round(net_mid, 4), round(net_worst, 4)
 
 
+def _build_jade_lizard_checks(
+    legs: Sequence[LiveOptionQuoteDict],
+    net_mid: float,
+    net_worst: float,
+    liquidity_ok: bool,
+    oi_ok: bool,
+    meta: Mapping[str, Any],
+) -> tuple[dict[str, object], list[str]]:
+    calls = sorted([x for x in legs if x["right"] == "C"], key=lambda x: x["strike"])
+    puts = sorted([x for x in legs if x["right"] == "P"], key=lambda x: x["strike"])
+    lots = max(1, int(meta.get("lots") or legs[0]["qty"]))
+    call_width = round(calls[-1]["strike"] - calls[0]["strike"], 2) if len(calls) == 2 else 0.0
+    put_width = round(puts[-1]["strike"] - puts[0]["strike"], 2) if len(puts) == 2 else 0.0
+    credit_per_lot = round(net_mid / lots, 4)
+    worst_per_lot = round(net_worst / lots, 4)
+    no_upside_risk = call_width > 0 and credit_per_lot >= call_width
+    total_credit_usd = round(net_mid * 100.0, 2)
+    bpr_usd = round(max(0.0, put_width * 100.0 * lots - total_credit_usd), 2)
+    verdict = (
+        "PASS_ZERO_UPSIDE_RISK"
+        if (no_upside_risk and liquidity_ok and oi_ok)
+        else ("WARN_LIQUIDITY" if no_upside_risk else "FAIL_UPSIDE_RISK")
+    )
+    warns: list[str] = []
+    if not no_upside_risk and call_width > 0:
+        warns.append(
+            f"Jade Lizard upside risk check FAILED: live Mid Credit ({credit_per_lot:.2f}) < Call Width ({call_width:.2f})"
+        )
+    return (
+        {
+            "call_width_pts": call_width,
+            "put_width_pts": put_width,
+            "mid_credit_per_lot": credit_per_lot,
+            "worst_credit_per_lot": worst_per_lot,
+            "total_credit_usd": total_credit_usd,
+            "est_bpr_usd": bpr_usd,
+            "no_upside_risk": no_upside_risk,
+            "verdict": verdict,
+        },
+        warns,
+    )
+
+
 def _build_strategy_checks(
     strategy: str,
     legs: Sequence[LiveOptionQuoteDict],
@@ -335,7 +378,7 @@ def _build_strategy_checks(
             and long_leg["ask"] > 0
         ):
             try:
-                audit = evaluate_custom_broker_spread(
+                checks["spread_audit"] = evaluate_custom_broker_spread(
                     direction=direction,
                     long_strike=long_leg["strike"],
                     short_strike=short_leg["strike"],
@@ -345,43 +388,14 @@ def _build_strategy_checks(
                     short_ask=short_leg["ask"],
                     risk_usd=risk_usd,
                 )
-                checks["spread_audit"] = audit
             except ValueError as exc:
                 checks["spread_audit_error"] = str(exc)
                 extra_warnings.append(str(exc))
 
     elif strategy == "jade_lizard" and len(legs) == 4:
-        calls = sorted([x for x in legs if x["right"] == "C"], key=lambda x: x["strike"])
-        puts = sorted([x for x in legs if x["right"] == "P"], key=lambda x: x["strike"])
-        lots = max(1, int(meta.get("lots") or legs[0]["qty"]))
-        call_width = round(calls[-1]["strike"] - calls[0]["strike"], 2) if len(calls) == 2 else 0.0
-        put_width = round(puts[-1]["strike"] - puts[0]["strike"], 2) if len(puts) == 2 else 0.0
-        credit_per_lot = round(net_mid / lots, 4)
-        worst_per_lot = round(net_worst / lots, 4)
-        no_upside_risk = call_width > 0 and credit_per_lot >= call_width
-        total_credit_usd = round(net_mid * 100.0, 2)
-        bpr_usd = round(max(0.0, put_width * 100.0 * lots - total_credit_usd), 2)
-        verdict = (
-            "PASS_ZERO_UPSIDE_RISK"
-            if (no_upside_risk and liquidity_ok and oi_ok)
-            else ("WARN_LIQUIDITY" if no_upside_risk else "FAIL_UPSIDE_RISK")
-        )
-        if not no_upside_risk and call_width > 0:
-            extra_warnings.append(
-                f"Jade Lizard upside risk check FAILED: live Mid Credit ({credit_per_lot:.2f}) < Call Width ({call_width:.2f})"
-            )
-        checks.update(
-            {
-                "call_width_pts": call_width,
-                "put_width_pts": put_width,
-                "mid_credit_per_lot": credit_per_lot,
-                "worst_credit_per_lot": worst_per_lot,
-                "total_credit_usd": total_credit_usd,
-                "est_bpr_usd": bpr_usd,
-                "no_upside_risk": no_upside_risk,
-                "verdict": verdict,
-            }
-        )
+        jl_checks, jl_warns = _build_jade_lizard_checks(legs, net_mid, net_worst, liquidity_ok, oi_ok, meta)
+        checks.update(jl_checks)
+        extra_warnings.extend(jl_warns)
 
     elif strategy == "timeflies":
         combo_a_legs = [x for x in legs if x["label"].startswith("Combo A")]

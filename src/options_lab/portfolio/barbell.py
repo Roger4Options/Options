@@ -28,6 +28,7 @@ import json
 import math
 import statistics
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -98,7 +99,7 @@ def run_combined_barbell_backtest(
     cat_map: dict[str, str],
     tf_bars: list[Bar],
     tf_ivs: dict[dt.date, float],
-    tf_profile: dict[str, Any],
+    tf_profile: Mapping[str, Any],
     tf_symbol: str,
     bcfg: BarbellConfig,
 ) -> dict[str, Any]:
@@ -173,7 +174,7 @@ def run_combined_barbell_backtest(
     eq = bcfg.total_account
     peak = eq
     max_yr_dd = 0.0
-    yearly_table: list[dict[str, Any]] = []
+    yearly_table: list[dict[str, object]] = []
     green_years = 0
     for y, j_pnl, t_pnl, c_pnl in zip(common_years, jdb_vec, tf_vec, comb_vec, strict=False):
         eq += c_pnl
@@ -240,7 +241,7 @@ def run_barbell_advisor(
     jdb_bars_w: dict[str, list[Bar]],
     jdb_bars_m: dict[str, list[Bar]],
     cat_map: dict[str, str],
-    tf_data_map: dict[str, tuple[list[Bar], dict[dt.date, float], dict[str, Any]]],
+    tf_data_map: Mapping[str, tuple[list[Bar], dict[dt.date, float], Mapping[str, Any]]],
     bcfg: BarbellConfig | None = None,
     include_backtest: bool = True,
     positions: list[Position] | None = None,
@@ -393,7 +394,7 @@ def run_barbell_advisor(
 
 
 def _render_allocation_and_posture_section(
-    report: dict[str, Any],
+    report: Mapping[str, Any],
     inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"],
 ) -> list[str]:
     cap = report["capital_allocation"]
@@ -469,7 +470,7 @@ def _render_allocation_and_posture_section(
     return lines
 
 
-def _render_timeflies_sleeve_section(cap: dict[str, Any], s1: dict[str, Any]) -> list[str]:
+def _render_timeflies_sleeve_section(cap: Mapping[str, Any], s1: Mapping[str, Any]) -> list[str]:
     lines: list[str] = [
         "",
         f"## 4. Sleeve 1 (`${cap['timeflies_sleeve_usd']:,.0f}` Cash Sleeve → `~${cap['timeflies_target_bp_usd']:,.0f}` Target Buying Power) — Simon Black TimeFlies",
@@ -526,8 +527,8 @@ def _render_timeflies_sleeve_section(cap: dict[str, Any], s1: dict[str, Any]) ->
 
 
 def _render_jdb_sleeve_section(
-    cap: dict[str, Any],
-    s2: dict[str, Any],
+    cap: Mapping[str, Any],
+    s2: Mapping[str, Any],
     inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"],
 ) -> list[str]:
     inst_col_name = {
@@ -597,7 +598,7 @@ def _render_jdb_sleeve_section(
     return lines
 
 
-def _render_barbell_cadence_section(cap: dict[str, Any], inst_mode: str) -> list[str]:
+def _render_barbell_cadence_section(cap: Mapping[str, Any], inst_mode: str) -> list[str]:
     return [
         "",
         "## 6. Unified Weekly Execution Cadence (EU Trader)",
@@ -609,7 +610,7 @@ def _render_barbell_cadence_section(cap: dict[str, Any], inst_mode: str) -> list
     ]
 
 
-def render_markdown_report(report: dict[str, Any]) -> str:
+def render_markdown_report(report: Mapping[str, Any]) -> str:
     cap = report["capital_allocation"]
     inst_mode: Literal["auto", "options", "mes", "emini", "both", "jdb_original"] = cap.get("jdb_instrument_mode", "both")
     lines: list[str] = []
@@ -620,7 +621,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def print_terminal_summary(report: dict[str, Any]) -> None:
+def print_terminal_summary(report: Mapping[str, Any]) -> None:
     cap = report["capital_allocation"]
     pos = report["combined_posture"]
     bt = report["barbell_backtest"]
@@ -658,7 +659,7 @@ def print_terminal_summary(report: dict[str, Any]) -> None:
     inst_mode = cap.get("jdb_instrument_mode", "both")
     print(f"\n[SLEEVE 2 — JDB ${cap['jdb_sleeve_usd']:,.0f}, 1R=${cap['jdb_1r_usd']:,.0f}, Mode={inst_mode.upper()}]")
     print(f"  Account Tier: {cap['account_tier']}")
-    def _fmt_term_exec(p: dict[str, Any]) -> str:
+    def _fmt_term_exec(p: Mapping[str, Any]) -> str:
         if inst_mode == "jdb_original":
             return p.get("jdb_original_proposal", {}).get("summary", "N/A")
         sp = p.get("option_spread", {})

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from options_lab.core.pricing import black_scholes_price, round_exchange_strike
@@ -737,7 +738,7 @@ def _score_jdb_original_candidate(orig: dict[str, Any], default_1r_usd: float) -
     return None
 
 
-def select_most_efficient_instrument(item: dict[str, Any], default_1r_usd: float) -> dict[str, Any]:
+def select_most_efficient_instrument(item: Mapping[str, Any], default_1r_usd: float) -> dict[str, Any]:
     """
     Evaluate all available JDB execution instruments for a setup
     (CME Full E-Mini, CME Micro, EU Vertical Option Spread, Original JDB Cake+Cherry, Linear Shares)

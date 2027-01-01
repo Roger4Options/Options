@@ -45,7 +45,11 @@ from options_lab.core.instruments import CME_FUTURES_SPECS
 from options_lab.core.profiles import list_profiles
 from options_lab.core.types import AlertEventDict, DashboardSnapshotDict, FastTickResultDict, SignalRecordDict
 from options_lab.portfolio.calibration import compute_model_calibration, compute_portfolio_stress
-from options_lab.portfolio.positions import load_positions, summarize_open_positions
+from options_lab.portfolio.lifecycle import (
+    closed_timeflies_matches_cycle,
+    project_signals_with_positions,
+)
+from options_lab.portfolio.positions import Position, load_positions, summarize_open_positions
 
 logger = logging.getLogger(__name__)
 _EmitFn = Callable[[str, str, str, str, str, str], bool]
@@ -398,34 +402,29 @@ def _check_jdb_open_position(
 def reconcile_filled_signals_with_positions(
     db: SignalDB,
     profile_name: str,
-    positions: Sequence[Any],
+    positions: Sequence[Position],
     *,
     voided_symbol: str | None = None,
     voided_sleeve: str | None = None,
 ) -> int:
-    """Reset stale `FILLED` signals when their live position is no longer open.
-
-    - TimeFlies: if no open `timeflies` position exists in `positions.json` (e.g. auto-closed
-      via IBKR Flex sync or manual close), reset any `FILLED` TimeFlies signal back to `ARMED`
-      so the Today card never stays stuck on `OPEN TRADE`.
-    - Voided fill (any sleeve): if `voided_symbol` was voided/deleted, reset matching `FILLED` signal(s).
-    """
+    """Sync explicit void resets and closed TimeFlies cycles against `positions.json`."""
     tf_open = any(p.status == "open" and p.sleeve == "timeflies" for p in positions)
     v_sym = (voided_symbol or "").strip().upper()
     v_slv = (voided_sleeve or "").strip().lower()
-    reset_count = 0
+    changed = 0
     for s in db.list_signals(profile_name):
-        if str(s.get("state") or "") != "FILLED":
-            continue
+        st = str(s.get("state") or "")
         slv = str(s.get("sleeve") or "").lower()
         sym = str(s.get("symbol") or "").upper()
-        if slv == "timeflies" and not tf_open:
-            db.set_signal_status(s["signal_key"], "ARMED")
-            reset_count += 1
-        elif v_sym and sym == v_sym and (not v_slv or slv == v_slv):
-            db.set_signal_status(s["signal_key"], "ARMED")
-            reset_count += 1
-    return reset_count
+        if st == "FILLED":
+            if v_sym and sym == v_sym and (not v_slv or slv == v_slv):
+                db.set_signal_status(s["signal_key"], "ARMED")
+                changed += 1
+        elif slv == "timeflies" and not tf_open and st not in ("DISMISSED",):
+            if any(closed_timeflies_matches_cycle(p, s) for p in positions):
+                db.set_signal_status(s["signal_key"], "FILLED")
+                changed += 1
+    return changed
 
 
 def _evaluate_open_positions(
@@ -624,8 +623,7 @@ def build_dashboard_snapshot(
         )
     macro = _safe_json_dict(meta.get("macro_summary_json"), "macro_summary_json")
     positions = load_positions(positions_path)
-    reconcile_filled_signals_with_positions(db, active_profile, positions)
-    signals = db.list_signals(active_profile)
+    signals = project_signals_with_positions(db.list_signals(active_profile), positions)
 
     macro_path = macro_events_path or (profiles_path.parent / "macro_events.json")
     upcoming_macro = get_upcoming_macro_events(window_days=8, macro_path=macro_path)

@@ -31,6 +31,46 @@ def build_signal_chart_payload(sig: Mapping[str, Any], cache_dir: Path, max_bars
     return _build_jdb_chart(sig, cache_dir, max_bars=max_bars)
 
 
+def _build_position_mark_meta(pos: Any) -> dict[str, object]:
+    bp_u = float(pos.buying_power_usd or 0.0)
+    risk_u = float(pos.risk_usd or 0.0)
+    raw_unrl = getattr(pos, "broker_unrealized_pnl_usd", None)
+    b_unrl = float(raw_unrl) if raw_unrl is not None else None
+    return {
+        "source": str(getattr(pos, "source", "manual") or "manual"),
+        "pricing_source": "ibkr_flex" if b_unrl is not None else "bs_estimate",
+        "buying_power_usd": round(bp_u, 2),
+        "risk_usd": round(risk_u, 2),
+        "broker_unrealized_pnl_usd": round(b_unrl, 2) if b_unrl is not None else None,
+        "broker_mark_as_of": getattr(pos, "broker_mark_as_of", None),
+        "est_mark_value_usd": round(bp_u + b_unrl, 2) if (b_unrl is not None and bp_u > 0) else None,
+        "unrealized_bp_pct": round((b_unrl / bp_u) * 100.0, 1) if (b_unrl is not None and bp_u > 0) else None,
+        "unrealized_r": round(b_unrl / risk_u, 2) if (b_unrl is not None and risk_u > 0) else None,
+    }
+
+
+def _enrich_timeflies_chart_payload(pos: Any, entry_px: float, last_px: float, ms_pl: dict[str, object]) -> None:
+    from options_lab.app.journal import _estimate_open_unrealized
+    from options_lab.app.market_feed import LiveQuote
+    from options_lab.core.calendar import to_ny_time
+
+    ref_day = to_ny_time().date()
+    syn_q = LiveQuote(
+        symbol=pos.symbol,
+        price=last_px,
+        day_high=last_px,
+        day_low=last_px,
+        prev_close=entry_px,
+        change_pct=round(((last_px / entry_px) - 1.0) * 100.0, 2),
+        market_state="REGULAR",
+        as_of=ref_day.isoformat(),
+    )
+    mk = _estimate_open_unrealized(pos, syn_q, today=ref_day)
+    ms_pl["est_live_pnl_usd"] = mk.get("unrealized_pnl_usd")
+    ms_pl["est_live_bp_pct"] = mk.get("unrealized_bp_pct")
+    ms_pl["est_mark_note"] = mk.get("mark_note", "")
+
+
 def build_position_chart_payload(
     pos: Any,
     cache_dir: Path,
@@ -40,23 +80,15 @@ def build_position_chart_payload(
 ) -> dict[str, Any]:
     """Build a strategy-aware chart payload for a live open position (including entry-date marker)."""
     ms = matched_signal or {}
-    ms_pl = dict(ms.get("payload") or {})
+    ms_pl: dict[str, Any] = dict(ms.get("payload") or {})
     sleeve = str(pos.sleeve or "jdb").lower()
     if sleeve == "mean_reversion":
-        default_setup = "RSI2_IBS_LONG"
-        default_tf = "D"
+        default_setup, default_tf = "RSI2_IBS_LONG", "D"
     elif sleeve == "timeflies":
-        default_setup = "TIMEFLIES_5LEG"
-        default_tf = "W"
+        default_setup, default_tf = "TIMEFLIES_5LEG", "W"
     else:
-        default_setup = str(
-            ms.get("setup_type")
-            or (
-                "C2_FIB50_SHORT"
-                if (pos.direction == "short" and pos.stop_price and pos.entry_price and pos.stop_price > pos.entry_price)
-                else "C1_MA_BREAK_LONG"
-            )
-        )
+        is_short_sl = bool(pos.direction == "short" and pos.stop_price and pos.entry_price and pos.stop_price > pos.entry_price)
+        default_setup = str(ms.get("setup_type") or ("C2_FIB50_SHORT" if is_short_sl else "C1_MA_BREAK_LONG"))
         default_tf = str(ms.get("timeframe") or "W")
 
     entry_px = float(pos.entry_price or 0.0)
@@ -69,27 +101,9 @@ def build_position_chart_payload(
     if pos.exit_by_date:
         ms_pl["hard_exit_date"] = pos.exit_by_date
     if sleeve == "timeflies" and entry_px > 0 and last_px > 0:
-        from options_lab.app.journal import _estimate_open_unrealized
-        from options_lab.app.market_feed import LiveQuote
-        from options_lab.core.calendar import to_ny_time
+        _enrich_timeflies_chart_payload(pos, entry_px, last_px, ms_pl)
 
-        ref_day = to_ny_time().date()
-        syn_q = LiveQuote(
-            symbol=pos.symbol,
-            price=last_px,
-            day_high=last_px,
-            day_low=last_px,
-            prev_close=entry_px,
-            change_pct=round(((last_px / entry_px) - 1.0) * 100.0, 2),
-            market_state="REGULAR",
-            as_of=ref_day.isoformat(),
-        )
-        mk = _estimate_open_unrealized(pos, syn_q, today=ref_day)
-        ms_pl["est_live_pnl_usd"] = mk.get("unrealized_pnl_usd")
-        ms_pl["est_live_bp_pct"] = mk.get("unrealized_bp_pct")
-        ms_pl["est_mark_note"] = mk.get("mark_note", "")
-
-    synth_sig: dict[str, Any] = {
+    synth_sig: dict[str, object] = {
         "signal_key": f"POS:{pos.id}",
         "sleeve": sleeve,
         "symbol": pos.symbol,
@@ -112,25 +126,12 @@ def build_position_chart_payload(
     chart["is_open_position"] = True
     chart["position_id"] = pos.id
     chart["entry_date"] = pos.entry_date
-    chart["spread_suggestions"] = []  # Hide pre-trade spread narrower for already-open positions
-    bp_u = float(pos.buying_power_usd or 0.0)
-    risk_u = float(pos.risk_usd or 0.0)
-    b_unrl = float(pos.broker_unrealized_pnl_usd) if getattr(pos, "broker_unrealized_pnl_usd", None) is not None else None
-    chart["position_mark"] = {
-        "source": str(getattr(pos, "source", "manual") or "manual"),
-        "pricing_source": "ibkr_flex" if b_unrl is not None else "bs_estimate",
-        "buying_power_usd": round(bp_u, 2),
-        "risk_usd": round(risk_u, 2),
-        "broker_unrealized_pnl_usd": round(b_unrl, 2) if b_unrl is not None else None,
-        "broker_mark_as_of": getattr(pos, "broker_mark_as_of", None),
-        "est_mark_value_usd": round(bp_u + b_unrl, 2) if (b_unrl is not None and bp_u > 0) else None,
-        "unrealized_bp_pct": round((b_unrl / bp_u) * 100.0, 1) if (b_unrl is not None and bp_u > 0) else None,
-        "unrealized_r": round(b_unrl / risk_u, 2) if (b_unrl is not None and risk_u > 0) else None,
-    }
+    chart["spread_suggestions"] = []
+    chart["position_mark"] = _build_position_mark_meta(pos)
     return chart
 
 
-def _compute_c2_fib_overlay(sig: Mapping[str, Any], trig: float, stop: float) -> dict[str, Any] | None:
+def _compute_c2_fib_overlay(sig: Mapping[str, Any], trig: float, stop: float) -> dict[str, object] | None:
     """Compute exact JDB C2 Fibonacci retracement anchor (0% Low .. 50-61.8% Golden Pocket .. 69.44% SL .. 100% High)."""
     setup = str(sig.get("setup_type", "")).upper()
     if "FIB50" not in setup and not setup.startswith("C2_"):
@@ -165,7 +166,7 @@ def _compute_c2_fib_overlay(sig: Mapping[str, Any], trig: float, stop: float) ->
     }
 
 
-def _strategy_overlay_profile(sleeve: str, setup_type: str) -> dict[str, Any]:
+def _strategy_overlay_profile(sleeve: str, setup_type: str) -> dict[str, object]:
     """Select only the indicators relevant to this specific strategy & setup so charts stay clean."""
     st = setup_type.upper()
     if sleeve == "mean_reversion":
@@ -240,7 +241,7 @@ def _build_jdb_chart(sig: Mapping[str, Any], cache_dir: Path, max_bars: int = 80
     bb_u, _, bb_l = compute_bollinger(closes, 20, 2.0)
 
     start_i = max(0, len(bars) - max_bars)
-    series: list[dict[str, Any]] = []
+    series: list[dict[str, object]] = []
     for i in range(start_i, len(bars)):
         b = bars[i]
         e20 = ema20[i]
@@ -350,7 +351,7 @@ def suggest_narrowed_spreads(
     rvol: float,
     risk_usd: float,
     dte: int = 180,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, object]]:
     """
     Generate 3 vertical spread width tiers (Full JDB, Medium, Tight 1R-Fit) so traders on
     high-priced tickers (SPY/QQQ/AMD/TSM) immediately see a narrowed spread that fits <= 1R.
@@ -369,7 +370,7 @@ def suggest_narrowed_spreads(
         ("Medium (~40% target)", 0.40),
         ("Tight 1R-Fit (~20% target)", 0.20),
     ]
-    out: list[dict[str, Any]] = []
+    out: list[dict[str, object]] = []
     seen_pairs: set[tuple[float, float]] = set()
     for label, frac in tiers:
         if direction == "short":

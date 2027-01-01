@@ -604,9 +604,15 @@ def _build_timeflies_card(
     vrp_txt = f"VRP {float(pl['vrp_pts']):+.1f}" if pl.get("vrp_pts") is not None else ""
     metrics = " · ".join(x for x in (sym, iv_txt, vrp_txt) if x)
     has_open_tf = (tf_open_count > 0) if tf_open_count is not None else (st == "FILLED")
+    card_status = st
     if has_open_tf:
         badge, tone, action = "OPEN TRADE", "green", False
         headline = f"{metrics} · Position logged (manage to Wed 2 DTE)"
+        card_status = "FILLED"
+    elif st == "FILLED":
+        badge, tone, action = "CYCLE DONE", "muted", False
+        headline = f"{metrics} · This week's cycle closed — next window Thu"
+        card_status = "CYCLE_DONE"
     elif st == "ENTRY_SIGNAL":
         badge, tone, action = "ENTER THU", "green", True
         headline = f"{metrics} · Entry window OPEN"
@@ -620,14 +626,14 @@ def _build_timeflies_card(
         "id": "timeflies",
         "name": "TimeFlies Income",
         "cadence": "Weekly (Thu→Wed)",
-        "status": st,
+        "status": card_status,
         "tone": tone,
         "badge": badge,
         "headline": headline,
         "subline": str(s.get("wait_note") or s.get("execution_summary") or "")[:110],
         "action_needed": action,
         "detail_kind": "filter",
-        "details": {"sleeve": "timeflies", "signal_key": s.get("signal_key"), "state": st},
+        "details": {"sleeve": "timeflies", "signal_key": s.get("signal_key"), "state": card_status},
     }
 
 
