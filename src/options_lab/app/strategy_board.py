@@ -554,6 +554,7 @@ def _build_timeflies_card(
     *,
     account_usd: float = 20_000.0,
     strategy_mode: str | None = None,
+    tf_open_count: int | None = None,
 ) -> StrategyCardDict:
     tf_sigs = [s for s in signals if s.get("sleeve") == "timeflies" and s.get("state") not in ("DISMISSED",)]
     if not tf_sigs:
@@ -602,12 +603,13 @@ def _build_timeflies_card(
     iv_txt = f"IV {pl['atm_iv_pct']}%" if pl.get("atm_iv_pct") is not None else ""
     vrp_txt = f"VRP {float(pl['vrp_pts']):+.1f}" if pl.get("vrp_pts") is not None else ""
     metrics = " · ".join(x for x in (sym, iv_txt, vrp_txt) if x)
-    if st == "ENTRY_SIGNAL":
-        badge, tone, action = "ENTER THU", "green", True
-        headline = f"{metrics} · Entry window OPEN"
-    elif st == "FILLED":
+    has_open_tf = (tf_open_count > 0) if tf_open_count is not None else (st == "FILLED")
+    if has_open_tf:
         badge, tone, action = "OPEN TRADE", "green", False
         headline = f"{metrics} · Position logged (manage to Wed 2 DTE)"
+    elif st == "ENTRY_SIGNAL":
+        badge, tone, action = "ENTER THU", "green", True
+        headline = f"{metrics} · Entry window OPEN"
     elif st in ("BLOCKED_NEG_VRP", "BLOCKED_IV_CAP", "INVALIDATED"):
         badge, tone, action = "STAND DOWN", "red", False
         headline = f"{metrics} · Blocked by VRP/IV guard"
@@ -812,6 +814,7 @@ def hydrate_board_with_live_signals(
     *,
     today: dt.date | None = None,
     capital: Mapping[str, Any] | None = None,
+    tf_open_count: int | None = None,
 ) -> StrategyBoardDict:
     """Refresh JDB / TimeFlies / MR cards from live SQLite signals while keeping cached HAA / JL / VIX Curl cards."""
     ref_day = today or dt.date.today()
@@ -840,7 +843,9 @@ def hydrate_board_with_live_signals(
 
     haa_card = stored_cards.get("haa") or _placeholder("haa", "HAA Collateral", "Monthly · Base (USD + PLN)", "haa")
     jdb_card = _build_jdb_card(signals, macro, strategy_mode=strategy_mode)
-    tf_card = _build_timeflies_card(signals, ref_day, account_usd=account_usd, strategy_mode=strategy_mode)
+    tf_card = _build_timeflies_card(
+        signals, ref_day, account_usd=account_usd, strategy_mode=strategy_mode, tf_open_count=tf_open_count
+    )
     mr_card = _build_mr_card(signals, enable_mr=enable_mr)
     jl_card = stored_cards.get("jade_lizard") or _placeholder("jade_lizard", "Jade Lizard", "21→7 DTE · Credit", "jade_lizard")
     vc_card = stored_cards.get("vix_curl") or _placeholder("vix_curl", "VIX Panic Curl", "Event · Crisis Handover", "vix_curl")

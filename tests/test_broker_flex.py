@@ -1206,6 +1206,123 @@ class TestBrokerFlexSync(unittest.TestCase):
             prev_again = preview_flex_reconciliation(snap, load_positions(pos_path))
             self.assertEqual(len(prev_again["new_closed_trades"]), 0)
 
+    def test_closed_timeflies_resets_stale_filled_signal_and_board_card(self) -> None:
+        from options_lab.app.db import SignalDB
+        from options_lab.app.watcher import build_dashboard_snapshot, reconcile_filled_signals_with_positions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db = SignalDB(tdir / "signals.db")
+            pos_path = tdir / "positions.json"
+            db.set_meta("active_profile", "small_20k")
+            db.set_meta(
+                "capital_summary_json",
+                json.dumps({"total_account_usd": 20000.0, "strategy_mode": "barbell", "timeflies_sleeve_usd": 3000.0}),
+            )
+            tf_key = "small_20k:timeflies:^RUT:2027-01-08:TIMEFLIES_5LEG"
+            jdb_key = "small_20k:jdb:QQQ:W:2026-12-10:T1_C2_FIB50_SHORT"
+            db.upsert_armed_signal(
+                {
+                    "signal_key": tf_key,
+                    "profile": "small_20k",
+                    "sleeve": "timeflies",
+                    "symbol": "^RUT",
+                    "category": "TimeFlies_Income",
+                    "timeframe": "W",
+                    "setup_type": "TIMEFLIES_5LEG",
+                    "direction": "neutral",
+                    "tier": "TIMEFLIES",
+                    "score": 90,
+                    "trigger_price": 2620.0,
+                    "stop_price": 2520.0,
+                    "target_price": 2660.0,
+                    "k1_price": 0.0,
+                    "last_price": 2621.44,
+                    "payload": {"atm_iv_pct": 22.11, "vrp_pts": 4.0},
+                }
+            )
+            db.upsert_armed_signal(
+                {
+                    "signal_key": jdb_key,
+                    "profile": "small_20k",
+                    "sleeve": "jdb",
+                    "symbol": "QQQ",
+                    "category": "US_Indices",
+                    "timeframe": "W",
+                    "setup_type": "C2_FIB50_SHORT",
+                    "direction": "short",
+                    "tier": "TIER1",
+                    "score": 95,
+                    "trigger_price": 600.0,
+                    "stop_price": 620.0,
+                    "target_price": 500.0,
+                    "k1_price": 550.0,
+                    "last_price": 595.0,
+                    "payload": {},
+                }
+            )
+            db.set_signal_status(tf_key, "FILLED")
+            db.set_signal_status(jdb_key, "FILLED")
+
+            # 1. With only a CLOSED TimeFlies position in positions.json, snapshot MUST clear stale FILLED -> ARMED
+            save_positions(
+                pos_path,
+                [
+                    Position(
+                        id="TF-2026-12-31-^RUT",
+                        sleeve="timeflies",
+                        status="closed",
+                        symbol="^RUT",
+                        category="TimeFlies_Income",
+                        instrument="option_5leg",
+                        direction="neutral",
+                        qty=1,
+                        entry_date="2026-12-31",
+                        exit_date="2026-12-31",
+                        buying_power_usd=1359.0,
+                        risk_usd=245.0,
+                        realized_pnl_usd=3.32,
+                        source="ibkr_flex",
+                    )
+                ],
+            )
+            snap_closed = build_dashboard_snapshot(db, ROOT / "config" / "profiles.json", pos_path, cache_dir=tdir)
+            tf_sig = next(s for s in snap_closed["signals"] if s["signal_key"] == tf_key)
+            self.assertEqual(tf_sig["state"], "ARMED")
+            tf_card = next(c for c in snap_closed["strategy_board"]["cards"] if c["id"] == "timeflies")
+            self.assertNotEqual(tf_card["badge"], "OPEN TRADE")
+
+            # 2. With an OPEN IBKR-synced TimeFlies position, card MUST show OPEN TRADE even when signal is ARMED!
+            save_positions(
+                pos_path,
+                [
+                    Position(
+                        id="TF-2027-01-02-RUT-IBKR",
+                        sleeve="timeflies",
+                        status="open",
+                        symbol="RUT",
+                        category="IBKR_OPT",
+                        instrument="option_5leg",
+                        direction="neutral",
+                        qty=1,
+                        entry_date="2027-01-02",
+                        buying_power_usd=1360.0,
+                        risk_usd=245.0,
+                        source="ibkr_flex",
+                    )
+                ],
+            )
+            snap_open = build_dashboard_snapshot(db, ROOT / "config" / "profiles.json", pos_path, cache_dir=tdir)
+            tf_card_open = next(c for c in snap_open["strategy_board"]["cards"] if c["id"] == "timeflies")
+            self.assertEqual(tf_card_open["badge"], "OPEN TRADE")
+
+            # 3. Voiding a mistyped JDB fill resets its FILLED signal back to ARMED
+            reset = reconcile_filled_signals_with_positions(
+                db, "small_20k", load_positions(pos_path), voided_symbol="QQQ", voided_sleeve="jdb"
+            )
+            self.assertEqual(reset, 1)
+            self.assertEqual((db.get_signal(jdb_key) or {}).get("state"), "ARMED")
+
 
 if __name__ == "__main__":
     unittest.main()

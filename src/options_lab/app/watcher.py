@@ -11,7 +11,7 @@ import dataclasses
 import datetime as dt
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -395,6 +395,39 @@ def _check_jdb_open_position(
         )
 
 
+def reconcile_filled_signals_with_positions(
+    db: SignalDB,
+    profile_name: str,
+    positions: Sequence[Any],
+    *,
+    voided_symbol: str | None = None,
+    voided_sleeve: str | None = None,
+) -> int:
+    """Reset stale `FILLED` signals when their live position is no longer open.
+
+    - TimeFlies: if no open `timeflies` position exists in `positions.json` (e.g. auto-closed
+      via IBKR Flex sync or manual close), reset any `FILLED` TimeFlies signal back to `ARMED`
+      so the Today card never stays stuck on `OPEN TRADE`.
+    - Voided fill (any sleeve): if `voided_symbol` was voided/deleted, reset matching `FILLED` signal(s).
+    """
+    tf_open = any(p.status == "open" and p.sleeve == "timeflies" for p in positions)
+    v_sym = (voided_symbol or "").strip().upper()
+    v_slv = (voided_sleeve or "").strip().lower()
+    reset_count = 0
+    for s in db.list_signals(profile_name):
+        if str(s.get("state") or "") != "FILLED":
+            continue
+        slv = str(s.get("sleeve") or "").lower()
+        sym = str(s.get("symbol") or "").upper()
+        if slv == "timeflies" and not tf_open:
+            db.set_signal_status(s["signal_key"], "ARMED")
+            reset_count += 1
+        elif v_sym and sym == v_sym and (not v_slv or slv == v_slv):
+            db.set_signal_status(s["signal_key"], "ARMED")
+            reset_count += 1
+    return reset_count
+
+
 def _evaluate_open_positions(
     db: SignalDB,
     positions: list[Any],
@@ -480,6 +513,7 @@ def evaluate_fast_tick(
         return True
 
     with db.transaction():
+        reconcile_filled_signals_with_positions(db, profile_name, positions)
         for s in db.list_signals(profile_name):
             st = s["state"]
             notified = str(s["notified_state"])
@@ -589,6 +623,8 @@ def build_dashboard_snapshot(
             },
         )
     macro = _safe_json_dict(meta.get("macro_summary_json"), "macro_summary_json")
+    positions = load_positions(positions_path)
+    reconcile_filled_signals_with_positions(db, active_profile, positions)
     signals = db.list_signals(active_profile)
 
     macro_path = macro_events_path or (profiles_path.parent / "macro_events.json")
@@ -608,7 +644,6 @@ def build_dashboard_snapshot(
                 s["symbol"], s["sleeve"], earnings_date=None, upcoming_macro=upcoming_macro
             )
 
-    positions = load_positions(positions_path)
     eff_snap_max_risk = _resolve_directional_risk_budget(cap)
     pos_summary = summarize_open_positions(
         positions,
@@ -700,6 +735,7 @@ def build_dashboard_snapshot(
         raw_bcfg or None,
         acct_usd or 20_000.0,
         capital=cap,
+        tf_open_count=int(pos_summary["tf_open_count"]),
     )
     return {
         "active_profile": active_profile,

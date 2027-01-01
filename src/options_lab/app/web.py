@@ -64,6 +64,7 @@ from options_lab.app.visualizer import (
     build_position_chart_payload,
     build_signal_chart_payload,
 )
+from options_lab.app.watcher import reconcile_filled_signals_with_positions
 from options_lab.broker.ibkr_flex import IBKRFlexAdapter
 from options_lab.broker.ibkr_tws import IBKRTWSAdapter
 from options_lab.broker.protocol import BrokerAdapter
@@ -411,6 +412,7 @@ class SignalAppController:
                 self.broker.fallback_usd_pln = self._configured_usd_pln()
             snapshot = self.broker.fetch_snapshot()
             diff = apply_flex_reconciliation(self.positions_path, snapshot, cache_dir=self.cache_dir)
+            reconcile_filled_signals_with_positions(self.db, self.active_profile, load_positions(self.positions_path))
             self._broker_pending_changes = 0
             _save_flex_sync_meta(self, snapshot)
 
@@ -680,6 +682,7 @@ class SignalAppController:
         pnl_val = _finite_float(realized_pnl, "realized_pnl")
         with self._op_lock:
             closed = close_position(self.positions_path, pos_id, realized_pnl_usd=pnl_val)
+            reconcile_filled_signals_with_positions(self.db, self.active_profile, load_positions(self.positions_path))
             self.db.add_alert(
                 "INFO",
                 pos_id,
@@ -694,6 +697,10 @@ class SignalAppController:
         """Void a mistyped open position so it does not pollute closed journal or tax CSV."""
         with self._op_lock:
             removed = delete_position(self.positions_path, pos_id)
+            reconcile_filled_signals_with_positions(
+                self.db, self.active_profile, load_positions(self.positions_path),
+                voided_symbol=removed.symbol, voided_sleeve=removed.sleeve,
+            )
             self.db.add_alert(
                 "INFO",
                 pos_id,
