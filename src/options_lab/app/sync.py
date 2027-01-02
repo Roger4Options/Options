@@ -21,7 +21,7 @@ from options_lab.app.events import get_cached_earnings_date
 from options_lab.app.strategy_board import build_strategy_board
 from options_lab.core.data import Bar, load_or_fetch_yahoo_bars
 from options_lab.core.instruments import round_market_price, select_most_efficient_instrument
-from options_lab.core.profiles import load_profile
+from options_lab.core.profiles import extract_broker_nlv_usd, load_profile
 from options_lab.portfolio.barbell import BarbellConfig, run_barbell_advisor
 from options_lab.portfolio.positions import load_positions
 from options_lab.strategies.jdb.advisor import AdvisorConfig, run_advisor
@@ -831,7 +831,10 @@ def sync_armed_setups(
     strategy_mode = _normalize_strategy_mode(str(prof.get("strategy_mode", "barbell")))
     enable_mr = bool(prof.get("enable_mean_reversion", strategy_mode == "mean_reversion_only"))
     inst_mode = prof.get("jdb_instrument", "both")
-    account = float(prof["account"])
+    live_nlv = extract_broker_nlv_usd(db.get_all_meta()) if profile_override is None else 0.0
+    profile_account = float(prof["account"])
+    account = live_nlv if live_nlv > 0.0 else profile_account
+    prof["account"] = account
     tf_cap = float(prof.get("timeflies_capital", account if strategy_mode == "timeflies_only" else 0.0))
     tf_bp = float(prof.get("timeflies_bp", min(1000.0, tf_cap) if strategy_mode == "timeflies_only" else 0.0))
     jdb_risk = float(prof.get("jdb_risk", 0.02))
@@ -865,6 +868,10 @@ def sync_armed_setups(
     else:
         macro_summary, cap_summary, jdb_section = _sync_mode_jdb_or_barbell(db, sync_ctx, positions, valid_keys)
     cap_summary["enable_mean_reversion"] = enable_mr
+    cap_summary["jdb_risk_pct"] = jdb_risk
+    cap_summary["is_custom_override"] = profile_override is not None
+    cap_summary["profile_account_usd"] = round(profile_account, 2)
+    cap_summary["account_source"] = "ibkr_nlv" if live_nlv > 0.0 else "profile"
 
     jdb_1r_usd = float(cap_summary.get("jdb_1r_usd", account * jdb_risk))
     with db.transaction():

@@ -21,7 +21,7 @@ python run.py app --profile small_20k
 # Generate a weekly Markdown action plan in reports/
 python run.py plan --profile small_20k --refresh-cache
 
-# Run the full offline test suite (216 Python tests)
+# Run the full offline test suite (217 Python tests)
 python run.py test
 ```
 
@@ -36,7 +36,7 @@ Then run via the installed entry point or module:
 ```bash
 poetry run options-lab app --profile small_20k
 poetry run python -m options_lab profiles
-poetry run pytest                                           # 216 Python tests (offline)
+poetry run pytest                                           # 217 Python tests (offline)
 poetry run ruff check src tests run.py
 poetry run mypy src
 node --test tests/js/formatters.test.mjs tests/js/modules.test.mjs  # 13 JS unit tests
@@ -110,14 +110,14 @@ python run.py jdb-feed add --text '$PLTR 50% fib short @ 165 SL 180 Tgt 110' --a
 python run.py jdb-feed sync                                        # Sync X API v2 / RSS -> reports/jdb_feed_comparison.md
 python run.py positions list                                       # View live ledger (also: positions add / close)
 python run.py options-check --json data/quotes/live_option_quotes_2026_12_11.json --mode spread --fill ask
-python run.py test                                                 # Run all 216 offline Python tests
+python run.py test                                                 # Run all 217 offline Python tests
 ```
 
 ---
 
 ## 5. Architecture & Repository Map
 
-Options Lab runs a **Two-Clock Architecture** backed by SQLite (`data/signals.db`): the **Slow Clock** assesses all 6 strategies in one pass (arming Weekly/Monthly JDB including 17 continuous CME futures, optional TimeFlies, and Daily `RSI(2)+IBS` setups alongside the unified **Today's Playbook** & 6 traffic-light verdict cards for `HAA`, `Jade Lizard`, and `VIX Panic Curl`), while the **Fast Clock** polls 5-minute intraday quotes during NYSE hours (`09:25–16:05 ET`, half-days `09:25–13:05 ET`, exact DST + holidays) with a `1.0%` entry-state hysteresis deadband (`ENTRY_HYSTERESIS_EXIT_PCT`) to drive the **3-tab local Web Desk** (`Today`, `Portfolio`, `Explore`), live exit alerts (instrument-aware `EXIT_SL`, `QUICK_TP_50`, `HANDOFF_K1`, `TARGET_HIT`, `EXIT_2DTE`, `EXIT_TIME`), strategy-aware SVG charts, **strictly read-only IBKR Flex portfolio/cash/NAV sync & Paper TWS (`ib_async`) live option chains/Greeks/MTM**, **Real IBKR NLV Equity Curve (Deposits vs. Value Change + YTD)**, **Polish PIT-38 / 19% Belka tax summary**, **4-scenario SPY/VIX stress preview**, **empirical 252d SPY correlation cap (`>= 0.35` / pairwise `>= 0.45`)**, **Model-vs-Live calibration (90% Wilson CI)**, direct drawer trade logging, and Tax CSV exports. The HTTP server binds strictly to `127.0.0.1` with `Host` DNS-rebinding, `Origin` + `X-OptionsLab-Client` CSRF, CSP headers, and watchlist path-containment guards. CI enforces `ruff`, `mypy` (`3.12`/`3.13`), `--fail-under=80` line coverage, and an AST quality ratchet. See [Web Desk, Features & Workflow Guide](docs/guides/web_app_and_features.md) for the full feature catalog, state machine, EU operating cadence, and roadmap.
+Options Lab runs a **Two-Clock Architecture** backed by SQLite (`data/signals.db`): the **Slow Clock** assesses all 6 strategies in one pass (arming Weekly/Monthly JDB including 17 continuous CME futures, optional TimeFlies, and Daily `RSI(2)+IBS` setups alongside the unified **Today's Playbook** & 6 traffic-light verdict cards for `HAA`, `Jade Lizard`, and `VIX Panic Curl`), while the **Fast Clock** polls 5-minute intraday quotes during NYSE hours (`09:25–16:05 ET`, half-days `09:25–13:05 ET`, exact DST + holidays) with a `1.0%` entry-state hysteresis deadband (`ENTRY_HYSTERESIS_EXIT_PCT`) to drive the **3-tab local Web Desk** (`Today`, `Portfolio`, `Explore`), live exit alerts (instrument-aware `EXIT_SL`, `QUICK_TP_50`, `HANDOFF_K1`, `TARGET_HIT`, `EXIT_2DTE`, `EXIT_TIME`), strategy-aware SVG charts, **strictly read-only IBKR Flex portfolio/cash/NAV sync (auto-anchoring `1R`, `10%` Risk Budget, `6%` Correlated Equity Cap, Strategy Board, and sizing to live IBKR NLV)** & **Paper TWS (`ib_async`) live option chains/Greeks/MTM**, **Real IBKR NLV Equity Curve (Deposits vs. Value Change + YTD)**, **Polish PIT-38 / 19% Belka tax summary**, **4-scenario SPY/VIX stress preview**, **empirical 252d SPY correlation cap (`>= 0.35` / pairwise `>= 0.45`)**, **Model-vs-Live calibration (90% Wilson CI)**, direct drawer trade logging, and Tax CSV exports. The HTTP server binds strictly to `127.0.0.1` with `Host` DNS-rebinding, `Origin` + `X-OptionsLab-Client` CSRF, CSP headers, and watchlist path-containment guards. CI enforces `ruff`, `mypy` (`3.12`/`3.13`), `--fail-under=80` line coverage, and an AST quality ratchet. See [Web Desk, Features & Workflow Guide](docs/guides/web_app_and_features.md) for the full feature catalog, state machine, EU operating cadence, and roadmap.
 
 ```text
 Options/
@@ -152,7 +152,7 @@ Options/
 │       └── static/
 │           ├── index.html & styles.css
 │           └── app.js + js/{a11y,api,formatters,charts,strategy_board,action_desk,discovery,jdb_feed,portfolio,broker,tws_quotes,viz_modal,modals}.js
-└── tests/                           # 216 offline Python tests (incl. AST quality ratchet & Flex golden XML) + 13 Node JS tests (tests/js/*.test.mjs)
+└── tests/                           # 217 offline Python tests (incl. AST quality ratchet & Flex golden XML) + 13 Node JS tests (tests/js/*.test.mjs)
 ```
 
 ---

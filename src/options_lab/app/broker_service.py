@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Mapping
@@ -25,6 +26,7 @@ from options_lab.broker.types import (
     ReconcileDiffDict,
     TWSStatusDict,
 )
+from options_lab.core.profiles import extract_broker_nlv_usd, resolve_effective_capital
 from options_lab.portfolio.positions import load_positions
 
 if TYPE_CHECKING:
@@ -89,6 +91,14 @@ class BrokerService:
             reconcile_filled_signals_with_positions(c.db, c.active_profile, load_positions(c.positions_path))
             c._broker_pending_changes = 0
             save_flex_sync_meta(c, snapshot)
+            raw_cap_str = c.db.get_meta("capital_summary_json") or "{}"
+            try:
+                raw_cap = json.loads(raw_cap_str)
+            except (ValueError, TypeError):
+                raw_cap = {}
+            if isinstance(raw_cap, dict) and raw_cap:
+                eff_cap = resolve_effective_capital(raw_cap, extract_broker_nlv_usd(c.db.get_all_meta()))
+                c.db.set_meta("capital_summary_json", json.dumps(eff_cap, allow_nan=False))
 
             board_updates: dict[str, float] = {}
             if update_haa_ibkr and diff["ibkr_usd_total_est"] > 0:

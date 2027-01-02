@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from options_lab.app.discovery import validate_symbol
 from options_lab.app.journal import compute_directional_exposure
 from options_lab.app.watcher import reconcile_filled_signals_with_positions
+from options_lab.core.profiles import extract_broker_nlv_usd, resolve_effective_capital
 from options_lab.core.types import (
     ClosePositionResultDict,
     Direction,
@@ -147,8 +148,9 @@ class PortfolioService:
             raw_dir = str(sig["direction"]).strip().lower()
             pos_dir: Direction = "short" if raw_dir == "short" else ("neutral" if raw_dir == "neutral" else "long")
             cur_positions = load_positions(c.positions_path)
-            cap_meta = json.loads(c.db.get_meta("capital_summary_json") or "{}")
-            jdb_cap = float(cap_meta.get("jdb_sleeve_usd") or cap_meta.get("total_account_usd") or 20_000.0)
+            raw_cap_meta = json.loads(c.db.get_meta("capital_summary_json") or "{}")
+            eff_cap = resolve_effective_capital(raw_cap_meta, extract_broker_nlv_usd(c.db.get_all_meta()))
+            jdb_cap = float(eff_cap.get("jdb_sleeve_usd") or eff_cap.get("total_account_usd") or 20_000.0)
             exp_snap = compute_directional_exposure(cur_positions, jdb_capital=jdb_cap, cache_dir=c.cache_dir)
             m_snap = extract_signal_model_snapshot(
                 sig,

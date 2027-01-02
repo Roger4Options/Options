@@ -1357,6 +1357,130 @@ class TestBrokerFlexSync(unittest.TestCase):
             self.assertEqual(reset, 1)
             self.assertEqual((db.get_signal(jdb_key) or {}).get("state"), "ARMED")
 
+    def test_live_ibkr_nlv_anchors_all_risk_guards_and_sizing(self) -> None:
+        """Once IBKR Flex NLV is synced, 1R, 10% Risk Budget, 6% Corr Cap, and fast-tick guards use real NLV."""
+        from options_lab.app.db import SignalDB
+        from options_lab.app.market_feed import LiveQuote
+        from options_lab.app.watcher import build_dashboard_snapshot, evaluate_fast_tick
+        from options_lab.core.profiles import extract_broker_nlv_usd, resolve_effective_capital
+        from options_lab.portfolio.positions import Position, save_positions
+
+        # Helper unit checks: USD, PLN/FX fallback, and custom simulation override preservation
+        self.assertEqual(extract_broker_nlv_usd({"broker_status_json": json.dumps({"net_liquidation_usd": 18631.4})}), 18631.4)
+        self.assertEqual(
+            extract_broker_nlv_usd(
+                {"broker_status_json": json.dumps({"base_currency": "PLN", "net_liquidation_base": 74000.0, "usd_to_base_fx": 4.0})}
+            ),
+            18500.0,
+        )
+        custom_cap = resolve_effective_capital(
+            {"strategy_mode": "jdb_only", "total_account_usd": 50000.0, "jdb_1r_usd": 1500.0, "is_custom_override": True},
+            18000.0,
+        )
+        self.assertEqual(custom_cap["total_account_usd"], 50000.0)
+        self.assertEqual(custom_cap["account_source"], "profile")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db = SignalDB(tdir / "signals.db")
+            pos_path = tdir / "positions.json"
+            # Static profile saved at $20,000 ($600 1R, $2,000 10% cap), but live IBKR NLV is $18,000 ($540 1R, $1,800 10% cap)
+            db.set_meta("active_profile", "small_20k")
+            db.set_meta(
+                "capital_summary_json",
+                json.dumps(
+                    {
+                        "strategy_mode": "jdb_only",
+                        "total_account_usd": 20000.0,
+                        "jdb_sleeve_usd": 20000.0,
+                        "jdb_risk_pct": 0.03,
+                        "jdb_1r_usd": 600.0,
+                        "jdb_max_open_risk_usd": 2000.0,
+                        "timeflies_sleeve_usd": 0.0,
+                        "timeflies_target_bp_usd": 0.0,
+                        "enable_mean_reversion": True,
+                    }
+                ),
+            )
+            db.set_meta("broker_status_json", json.dumps({"net_liquidation_usd": 18000.0, "base_currency": "PLN"}))
+
+            save_positions(
+                pos_path,
+                [
+                    Position(
+                        id="JDB-2027-01-01-QQQ",
+                        sleeve="jdb",
+                        status="open",
+                        symbol="QQQ",
+                        category="US_Indices",
+                        instrument="option_spread",
+                        direction="short",
+                        qty=1,
+                        entry_date="2027-01-01",
+                        buying_power_usd=600.0,
+                        risk_usd=600.0,
+                        entry_price=500.0,
+                        stop_price=530.0,
+                        target_price=420.0,
+                        source="ibkr_flex",
+                    )
+                ],
+            )
+            sig_key = "small_20k:jdb:DIA:W:500.00:C2_FIB50_SHORT"
+            db.upsert_armed_signal(
+                {
+                    "signal_key": sig_key,
+                    "profile": "small_20k",
+                    "sleeve": "jdb",
+                    "symbol": "DIA",
+                    "category": "US_Indices",
+                    "timeframe": "W",
+                    "setup_type": "C2_FIB50_SHORT",
+                    "direction": "short",
+                    "tier": "TIER2",
+                    "score": 82,
+                    "trigger_price": 500.0,
+                    "stop_price": 515.0,
+                    "target_price": 400.0,
+                    "k1_price": 466.67,
+                    "last_price": 500.0,
+                    "distance_pct": 0.0,
+                    "state": "ARMED",
+                    "execution_summary": "Bear Put Spread",
+                    "wait_note": "",
+                    "payload": {
+                        "min_rr": 5.0,
+                        "recommended_instrument": "option_spread",
+                        "recommended_qty": 1,
+                        "recommended_bp_usd": 1300.0,
+                        "recommended_risk_usd": 1300.0,
+                        "default_risk_usd": 600.0,
+                    },
+                }
+            )
+
+            # 1. Dashboard snapshot re-anchors capital, 10% Risk Budget, 6% Corr Cap, and signal 1R to $18,000 live NLV
+            snap = build_dashboard_snapshot(db, ROOT / "config" / "profiles.json", pos_path, cache_dir=tdir)
+            self.assertEqual(snap["capital"]["total_account_usd"], 18000.0)
+            self.assertEqual(snap["capital"]["account_source"], "ibkr_nlv")
+            self.assertEqual(snap["capital"]["jdb_1r_usd"], 540.0)
+            self.assertEqual(snap["capital"]["jdb_max_open_risk_usd"], 1800.0)
+            # Used $600 out of $1,800 live 10% cap -> $1,200 remaining (NOT $1,400 from $20k profile!)
+            self.assertEqual(snap["positions_summary"]["jdb_remaining_risk_usd"], 1200.0)
+            # 6% Correlated Equity Cap = 6% * $18,000 = $1,080 (NOT $1,200!)
+            self.assertAlmostEqual(snap["directional_exposure"]["cap_usd"], 1080.0, places=2)
+            dia_sig = next(s for s in snap["signals"] if s["signal_key"] == sig_key)
+            self.assertEqual(dia_sig["max_return"]["account_1r_usd"], 540.0)
+
+            # 2. Fast-tick risk guard uses $1,200 remaining ($1,800 - $600): $1,300 signal MUST be BLOCKED_RISK
+            # (whereas against stale $20k / $2,000 cap -> $1,400 remaining it would have wrongly fired ENTRY_SIGNAL!)
+            quotes = {
+                "DIA": LiveQuote("DIA", 500.0, 501.0, 498.0, 499.0, 0.2, "REGULAR", "2027-01-02T15:00:00"),
+                "QQQ": LiveQuote("QQQ", 500.0, 501.0, 498.0, 499.0, 0.2, "REGULAR", "2027-01-02T15:00:00"),
+            }
+            evaluate_fast_tick(db, "small_20k", quotes, pos_path, market_closed_tag=True)
+            self.assertEqual((db.get_signal(sig_key) or {}).get("state"), "BLOCKED_RISK")
+
 
 if __name__ == "__main__":
     unittest.main()

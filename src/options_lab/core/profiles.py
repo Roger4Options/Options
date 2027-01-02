@@ -81,3 +81,93 @@ def list_profiles(profiles_path: Path) -> list[ProfileConfigDict]:
             }
         )
     return out
+
+
+def extract_broker_nlv_usd(meta: Mapping[str, str]) -> float:
+    """Extract live IBKR Net Liquidation Value (USD) from SQLite app_meta, or 0.0 if unsynced."""
+    raw = meta.get("broker_status_json") or "{}"
+    try:
+        bm = json.loads(raw)
+    except (ValueError, TypeError):
+        return 0.0
+    if not isinstance(bm, dict):
+        return 0.0
+    try:
+        nlv_usd = float(bm.get("net_liquidation_usd") or 0.0)
+    except (ValueError, TypeError):
+        nlv_usd = 0.0
+    if nlv_usd > 0.0:
+        return round(nlv_usd, 2)
+    try:
+        nlv_base = float(bm.get("net_liquidation_base") or 0.0)
+        fx = float(bm.get("usd_to_base_fx") or 0.0)
+    except (ValueError, TypeError):
+        return 0.0
+    base_ccy = str(bm.get("base_currency") or "USD").upper()
+    if nlv_base > 0.0:
+        if base_ccy == "USD":
+            return round(nlv_base, 2)
+        if fx > 0.0:
+            return round(nlv_base / fx, 2)
+    return 0.0
+
+
+def resolve_effective_capital(
+    cap: Mapping[str, Any],
+    broker_nlv_usd: float,
+) -> dict[str, Any]:
+    """
+    Re-anchor portfolio risk guards (1R, 10% max open risk, JDB sleeve for 6% correlated cap)
+    to live IBKR NLV whenever synced, unless the user explicitly set a custom simulated override.
+    """
+    out: dict[str, Any] = dict(cap)
+    if broker_nlv_usd <= 0.0 or bool(cap.get("is_custom_override")):
+        if cap:
+            out.setdefault("account_source", "profile")
+        return out
+
+    mode = str(cap.get("strategy_mode") or "jdb_only").lower()
+    enable_mr = bool(cap.get("enable_mean_reversion", mode == "mean_reversion_only"))
+    orig_total = float(cap.get("total_account_usd") or 0.0)
+    orig_jdb_sleeve = float(cap.get("jdb_sleeve_usd") or orig_total or broker_nlv_usd)
+    orig_1r = float(cap.get("jdb_1r_usd") or 0.0)
+    risk_pct = float(cap.get("jdb_risk_pct") or 0.0)
+    if risk_pct <= 0.0:
+        risk_pct = round(orig_1r / orig_jdb_sleeve, 6) if (orig_jdb_sleeve > 0.0 and orig_1r > 0.0) else 0.03
+
+    acct = round(broker_nlv_usd, 2)
+    out["profile_account_usd"] = round(orig_total, 2) if orig_total > 0 else acct
+    out["total_account_usd"] = acct
+    out["account_source"] = "ibkr_nlv"
+    out["jdb_risk_pct"] = risk_pct
+
+    if mode == "barbell":
+        tf_sleeve = round(min(float(cap.get("timeflies_sleeve_usd") or 0.0), acct * 0.50), 2)
+        jdb_sleeve = round(max(0.0, acct - tf_sleeve), 2)
+        out["timeflies_sleeve_usd"] = tf_sleeve
+        out["timeflies_target_bp_usd"] = round(min(float(cap.get("timeflies_target_bp_usd") or 0.0), tf_sleeve), 2)
+        out["jdb_sleeve_usd"] = jdb_sleeve
+        out["jdb_1r_usd"] = round(jdb_sleeve * risk_pct, 2)
+        out["jdb_max_open_risk_usd"] = round(jdb_sleeve * 0.10, 2)
+        out["mr_max_open_risk_usd"] = out["jdb_max_open_risk_usd"]
+    elif mode == "timeflies_only":
+        out["timeflies_sleeve_usd"] = acct
+        out["jdb_sleeve_usd"] = 0.0
+        out["jdb_1r_usd"] = round(acct * risk_pct, 2) if enable_mr else 0.0
+        out["jdb_max_open_risk_usd"] = round(acct * 0.10, 2) if enable_mr else 0.0
+        out["mr_max_open_risk_usd"] = out["jdb_max_open_risk_usd"]
+    elif mode == "mean_reversion_only":
+        out["timeflies_sleeve_usd"] = 0.0
+        out["timeflies_target_bp_usd"] = 0.0
+        out["jdb_sleeve_usd"] = 0.0
+        out["jdb_1r_usd"] = round(acct * risk_pct, 2)
+        out["jdb_max_open_risk_usd"] = round(acct * 0.10, 2)
+        out["mr_max_open_risk_usd"] = out["jdb_max_open_risk_usd"]
+    else:
+        out["timeflies_sleeve_usd"] = 0.0
+        out["timeflies_target_bp_usd"] = 0.0
+        out["jdb_sleeve_usd"] = acct
+        out["jdb_1r_usd"] = round(acct * risk_pct, 2)
+        out["jdb_max_open_risk_usd"] = round(acct * 0.10, 2)
+        out["mr_max_open_risk_usd"] = out["jdb_max_open_risk_usd"]
+    return out

@@ -41,6 +41,7 @@ from options_lab.app.visualizer import (
     build_signal_chart_payload,
 )
 from options_lab.core.instruments import VALID_INSTRUMENT_MODES
+from options_lab.core.profiles import extract_broker_nlv_usd, resolve_effective_capital
 from options_lab.core.types import (
     CustomTickerDict,
     DashboardSnapshotDict,
@@ -306,7 +307,8 @@ class SignalService:
         bars = load_or_fetch_yahoo_bars(
             sym, years=15, cache_dir=self._ctrl.cache_dir, refresh_cache=False, max_cache_age_hours=20.0
         )
-        item = analyze_single_ticker(sym, bars, category="Discovery", account_size=20_000.0, risk_pct=0.02)
+        acct = self._ctrl._active_account_usd()
+        item = analyze_single_ticker(sym, bars, category="Discovery", account_size=acct, risk_pct=0.02)
         synth_sig = {
             "signal_key": f"DISC:{sym}",
             "sleeve": "mean_reversion" if item["primary_opportunity"] == "RSI2_IBS_ENTRY" else "jdb",
@@ -328,7 +330,7 @@ class SignalService:
                 "rsi2": item["rsi2"],
                 "ibs": item["ibs"],
                 "above_trend": item["above_daily_sma200"],
-                "default_risk_usd": 400.0,
+                "default_risk_usd": round(acct * 0.02, 2),
             },
         }
         chart = build_signal_chart_payload(synth_sig, self._ctrl.cache_dir)
@@ -351,6 +353,8 @@ class SignalService:
             norm = normalize_board_settings(merged, fallback_account_usd=acct)
             c.db.set_meta("strategy_board_settings_json", json.dumps(norm, allow_nan=False))
             macro = _load_json_dict(c.db.get_meta("macro_summary_json"))
+            raw_cap = _load_json_dict(c.db.get_meta("capital_summary_json"))
+            eff_cap = resolve_effective_capital(raw_cap, extract_broker_nlv_usd(c.db.get_all_meta()))
             board = build_strategy_board(
                 c.db.list_signals(c.active_profile),
                 macro,
@@ -358,6 +362,7 @@ class SignalService:
                 acct,
                 norm,
                 refresh_cache=bool(body.get("refresh_cache", False)),
+                capital=eff_cap or None,
             )
             c.db.set_meta("strategy_board_json", json.dumps(board, allow_nan=False))
             return board

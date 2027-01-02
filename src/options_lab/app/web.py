@@ -59,6 +59,7 @@ from options_lab.broker.types import (
     TWSStatusDict,
 )
 from options_lab.core.paths import resolve_user_data_dir
+from options_lab.core.profiles import extract_broker_nlv_usd
 from options_lab.core.types import (
     ClosePositionResultDict,
     CustomTickerDict,
@@ -164,6 +165,10 @@ class SignalAppController:
         return 4.0
 
     def _active_account_usd(self) -> float:
+        if self.profile_override is None:
+            nlv = extract_broker_nlv_usd(self.db.get_all_meta())
+            if nlv > 0.0:
+                return nlv
         cap_raw = self.db.get_meta("capital_summary_json") or "{}"
         try:
             cap = json.loads(cap_raw)

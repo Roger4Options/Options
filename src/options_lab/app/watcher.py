@@ -42,7 +42,7 @@ from options_lab.app.strategy_board import hydrate_board_with_live_signals
 from options_lab.app.sync import _resolve_directional_risk_budget
 from options_lab.core.data import get_stale_fallbacks
 from options_lab.core.instruments import CME_FUTURES_SPECS
-from options_lab.core.profiles import list_profiles
+from options_lab.core.profiles import extract_broker_nlv_usd, list_profiles, resolve_effective_capital
 from options_lab.core.types import AlertEventDict, DashboardSnapshotDict, FastTickResultDict, SignalRecordDict
 from options_lab.portfolio.calibration import compute_model_calibration, compute_portfolio_stress
 from options_lab.portfolio.lifecycle import (
@@ -159,6 +159,7 @@ class _JdbTickContext:
     open_jdb_syms: frozenset[str]
     sat_cats: frozenset[str]
     rem_jdb_risk: float
+    acct_1r_usd: float = 0.0
 
 
 ENTRY_HYSTERESIS_EXIT_PCT = 1.0
@@ -252,7 +253,7 @@ def _apply_jdb_risk_guards(
         spec = CME_FUTURES_SPECS[sym_u]
         pt_val = float(spec["micro_pt_val"]) * (float(spec["ratio"]) if inst == "cme_emini_future" else 1.0)
         live_1x_risk = abs(tq.px - tq.stop) * float(spec["price_mult"]) * pt_val
-        acct_1r = float(payload.get("default_risk_usd") or 0.0)
+        acct_1r = ctx.acct_1r_usd if ctx.acct_1r_usd > 0 else float(payload.get("default_risk_usd") or 0.0)
         if acct_1r > 0 and live_1x_risk > acct_1r * 1.05:
             return "BLOCKED_RISK", pending_jdb_risk
         req_risk = max(req_risk, live_1x_risk * max(1, int(rec_qty or 1)))
@@ -504,9 +505,11 @@ def evaluate_fast_tick(
     updated = 0
 
     meta = db.get_all_meta()
-    cap = _safe_json_dict(meta.get("capital_summary_json"), "capital_summary_json")
+    raw_cap = _safe_json_dict(meta.get("capital_summary_json"), "capital_summary_json")
+    cap = resolve_effective_capital(raw_cap, extract_broker_nlv_usd(meta))
     positions = load_positions(positions_path)
     eff_dir_max_risk = _resolve_directional_risk_budget(cap)
+    live_1r_usd = float(cap.get("jdb_1r_usd") or 0.0)
     pos_summary = summarize_open_positions(
         positions,
         tf_sleeve_usd=float(cap.get("timeflies_sleeve_usd", 3_000.0)),
@@ -563,6 +566,7 @@ def evaluate_fast_tick(
                 open_jdb_syms=frozenset(open_jdb_syms),
                 sat_cats=frozenset(sat_cats),
                 rem_jdb_risk=rem_jdb_risk,
+                acct_1r_usd=live_1r_usd,
             )
             if st == "INVALIDATED":
                 new_state = "INVALIDATED"
@@ -634,7 +638,9 @@ def build_dashboard_snapshot(
     meta = db.get_all_meta()
     active_profile = meta.get("active_profile") or "small_20k"
     profiles_list = list_profiles(profiles_path)
-    cap = _safe_json_dict(meta.get("capital_summary_json"), "capital_summary_json")
+    raw_cap = _safe_json_dict(meta.get("capital_summary_json"), "capital_summary_json")
+    broker_nlv_usd = extract_broker_nlv_usd(meta)
+    cap = resolve_effective_capital(raw_cap, broker_nlv_usd)
     if active_profile and not any(p["name"] == active_profile for p in profiles_list):
         profiles_list.insert(
             0,
@@ -687,8 +693,6 @@ def build_dashboard_snapshot(
             except (TypeError, ValueError):
                 continue
     tws_marks = _safe_json_dict(meta.get("tws_open_marks_json"), "tws_open_marks_json")
-    broker_meta = _safe_json_dict(meta.get("broker_status_json"), "broker_status_json")
-    broker_nlv_usd = float(broker_meta.get("net_liquidation_usd") or 0.0)
     raw_nav_hist = meta.get("broker_nav_history_json") or "[]"
     try:
         parsed_nav = json.loads(raw_nav_hist)
@@ -696,7 +700,7 @@ def build_dashboard_snapshot(
     except (ValueError, TypeError):
         broker_nav_history = []
     broker_nav_summary = _safe_json_dict(meta.get("broker_nav_summary_json"), "broker_nav_summary_json")
-    real_acct_usd = broker_nlv_usd if broker_nlv_usd > 0 else float(cap.get("total_account_usd", 20_000.0) or 20_000.0)
+    real_acct_usd = float(cap.get("total_account_usd") or broker_nlv_usd or 20_000.0)
     journal = compute_portfolio_analytics(
         positions,
         live_quotes,
@@ -707,12 +711,12 @@ def build_dashboard_snapshot(
     )
 
     eff_cache_dir = cache_dir if cache_dir is not None else (positions_path.parent / "cache")
-    jdb_cap_usd = float(cap.get("jdb_sleeve_usd", cap.get("total_account_usd", 20_000.0)) or 20_000.0)
+    jdb_cap_usd = float(cap.get("jdb_sleeve_usd") or real_acct_usd)
     directional_exposure = compute_directional_exposure(
         positions, jdb_capital=jdb_cap_usd, cache_dir=eff_cache_dir
     )
-    jdb_1r = float(cap.get("jdb_1r_usd", 0.0) or 0.0)
-    acct_usd = float(cap.get("total_account_usd", 0.0) or 0.0)
+    jdb_1r = float(cap.get("jdb_1r_usd") or 0.0)
+    acct_usd = float(cap.get("total_account_usd") or 0.0)
     for s in signals:
         s["max_return"] = compute_signal_max_return(s, default_jdb_1r_usd=jdb_1r, account_usd=acct_usd)
         s["simulated_pnl"] = compute_signal_simulated_pnl(s, default_jdb_1r_usd=jdb_1r, max_return=s["max_return"])
@@ -758,7 +762,7 @@ def build_dashboard_snapshot(
         signals,
         macro,
         raw_bcfg or None,
-        acct_usd or 20_000.0,
+        real_acct_usd,
         capital=cap,
         tf_open_count=int(pos_summary["tf_open_count"]),
     )
