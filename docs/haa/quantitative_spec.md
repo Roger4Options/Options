@@ -42,7 +42,8 @@
 ## 4. Turnover Costs & Capital Stacking Formula
 
 - **Turnover Friction:** `turnover = sum(|w_new - w_old|) / 2`; rebalance cost = `max($1.50, Equity * turnover * 5 bps)` deducted on every month with `turnover > 0.0001`.
-- **Monthly Deposit & Margin Collateral Sizing (`run_haa_advisor`):**
+- **Monthly Deposit, Currency & Margin Collateral Sizing (`run_haa_advisor`):**
+  - Supports `--currency` (`USD | EUR | PLN`) and `--collateral-pct` (`0.70` default for IBKR margin stacking; `1.0` for `100%` Spot / tax-exempt PLN IKE accounts with zero margin leverage).
   - `Total Capital = account_size + monthly_deposit_usd` (default `$20,000 + $1,000 = $21,000`).
   - `HAA Base Collateral = Total Capital * collateral_pct` (default `70%` = `$14,700`).
   - `Free Cash Buffer = Total Capital - HAA Base Collateral` (`30%` = `$6,300`).

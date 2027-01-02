@@ -43,19 +43,19 @@ Any preset can still be customized with explicit override flags (`--dte`, `--exi
 - **`SMA200` Trend:** Must show `ABOVE` to enter. If `BELOW`, the advisor stands down (`STAND_DOWN_BELOW_MA200`) to avoid short-put exposure in a bear market.
 - **`VRP (IV - RV)`:** Implied volatility (`^VIX`) minus `20-day` realized volatility. Must be `>= 0.0 pts` (`STAND_DOWN_NEG_VRP` otherwise).
 - **`IV Cap`:** Must be `<= 35%` (`STAND_DOWN_HIGH_IV` during crash spikes).
-- **`Zero-Upside-Risk Check`:** Shows **`ZERO RISK (+$X upside cushion)`** when `Total Net Credit >= Call Spread Width`, or **`UPSIDE RISK`** when IV is too cheap to finance the call wing (`STAND_DOWN_NO_UPSIDE_CREDIT`).
+- **`Zero-Upside-Risk Check`:** Shows **`ZERO RISK (+$X upside cushion)`** when `Total Net Credit >= Call Spread Width`, or **`FAIL (-$X upside risk)`** when IV is too cheap to finance the call wing (`STAND_DOWN_NO_UPSIDE_CREDIT`).
 
 ### Section 2 — Weekly Proposal & IBKR 4-Leg Combo Ticket
 - **Verdict Codes:**
   - `ENTER_JADE_LIZARD` — All regime, zero-upside-risk, budget, and fee-drag checks passed.
   - `STAND_DOWN_NEG_VRP` / `STAND_DOWN_BELOW_MA200` / `STAND_DOWN_HIGH_IV` / `STAND_DOWN_LOW_IV` / `STAND_DOWN_NO_UPSIDE_CREDIT` — Regime gate is closed; stay in cash.
-  - `SKIP_BPR_TOO_LARGE` — 1-lot BPR exceeds your `--max-bpr-pct` tranche budget.
+  - `SKIP_BPR_TOO_LARGE` — 1-lot BPR exceeds your `--tranche-pct` tranche budget.
   - `STAND_DOWN_FEE_TRAP` — Round-trip commissions + slippage exceed `25%` of the `+50%` take-profit target.
 - **Order Ticket Format:** `SELL 672P / BUY 629P + SELL 748C / BUY 755C (2027-01-22)`
   - Enter all 4 legs together as a single **IBKR Combo Limit Order** (`Credit`).
   - **Credit & Call Width:** Confirm in your broker chain that your actual fill credit is `>= Call Width` before transmitting.
   - **Downside BE:** Approximate expiration downside breakeven (`Short Put Strike - Net Credit / 100`).
-  - **TP (`50%`) / SL (`2x`) / Hard Exit (`21 DTE`):** Place a GTC closing combo limit at `50%` of credit received, respect the `-2x` credit stop loss, and close cleanly on the `Hard Exit` date (`21 DTE`).
+  - **TP (`50%`) / SL (`2x`) / Hard Exit:** Place a GTC closing combo limit at `50%` of credit received, respect the `-2x` credit stop loss, and close cleanly on the preset's `Hard Exit` date (`21 DTE` for `standard`/`high_iv`, `10 DTE` for `mid_28dte`, `7 DTE` for `fast_21dte`).
 
 ### Section 3 — 12-Year Backtest Context
 Shows the exact 12-year historical performance of your chosen symbol, account size, and filter settings net of IBKR commissions (`$1.15/contract`) and slippage (`$1.50/leg` baseline).

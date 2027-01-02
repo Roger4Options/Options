@@ -1,6 +1,6 @@
 # Hybrid Asset Allocation (HAA / BAA-G12) — Backtest Results & Interpretation
 
-*Data: Dividend-adjusted Total-Return Yahoo Finance bars (`2007–2026`, `20` broad macro ETFs, zero survivorship bias) | Costs: `5 bps` (`min $1.50`) on monthly portfolio turnover | Base capital: `$20,000`.*
+*Data: Dividend-adjusted Total-Return Yahoo Finance bars (`2007–2026`, `19` broad macro ETFs across `HAA_PRESETS` / `EU_UCITS_MAP`, zero survivorship bias) | Costs: `5 bps` (`min $1.50`) on monthly portfolio turnover | Base capital: `$20,000`.*
 
 ---
 

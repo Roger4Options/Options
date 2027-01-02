@@ -41,6 +41,6 @@ Because the `1.0%` call wing scales naturally with the index level (`~$7` on `XS
 
 ## 3. EU-Trader Compatibility
 
-- **Cash-Settled European Index Options (`XSP` / `^GSPC`):** No PRIIPs KID restrictions, no early assignment risk, and no physical ETF share delivery.
+- **Cash-Settled European Index Options (`XSP` / `^GSPC`):** No PRIIPs KID restrictions, no early assignment risk, and no physical ETF share delivery. Strategy Board account floors enforce `>= $3,500` for `XSP` (`MIN_JADE_LIZARD_XSP_USD`), `>= $35,000` for `^GSPC` (`MIN_JADE_LIZARD_SPX_USD`), and auto-default to `^GSPC` at `>= $100,000`.
 - **Defined-Risk Combo Margin:** Adding the `~10Δ` protective long put makes the trade 100% defined-risk under Reg-T and IBKR EU portfolio margin, eliminating margin-call shock risk during flash crashes.
 - **Single 4-Leg Combo Limit Order:** Always entered and exited as one unified IBKR OptionTrader combo order so you never get legged into an unhedged short put or call.

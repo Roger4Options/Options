@@ -6,7 +6,7 @@
 1. Run `python run.py mr --account 20000 --refresh-cache --no-backtest`.
 2. Scan **Section 1 (Daily Scan)** from top to bottom (already sorted by priority):
    - **`ENTER_LONG`**: All 3 conditions passed (`Close > SMA200`, `RSI(2) < 10`, `IBS < 0.25`) and `1+` CME Micro fits within your `3%` risk & `30%` margin cap. Execute the exact ticket (`BUY Qx MES/MYM/MGC/...`) and attach the `-3×ATR` stop immediately.
-   - **`ENTER_LONG_USE_SPREAD`**: Signal fired, but 1 Micro's `-3×ATR` stop exceeds your `1R` cap (`$600` on `$20k`). Use a 21-DTE ATM Bull Call Spread capped at `$600` debit instead.
+   - **`ENTER_LONG_USE_SPREAD`**: Signal fired, but 1 Micro's `-3×ATR` stop exceeds **`1.5 × 1R`** (`$900` on `$20k`) or its margin exceeds `30%` of equity. Use a 21-DTE ATM Bull Call Spread capped at `1R` (`$600`) debit instead.
    - **`APPROACHING`**: Pullback is building (`RSI(2) < 25` or `IBS < 0.35`). Put it on your radar for tomorrow's close.
    - **`NEUTRAL`**: Market is extended or mid-range — do nothing.
    - **`STAND_DOWN_BEAR`**: Price is below `SMA200`. **Hard guard — do not buy dips.**

@@ -26,7 +26,7 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 | **Cyclical** | Short- to medium-term ups and downs tied to the regular economic/interest-rate cycle (contrast with *Secular*). | Cyclical reversals often produce JDB `C2`/`C3` mean-reversion setups back toward `MA200`. |
 | **Mean Reversion** | The statistical tendency of an overextended price or volatility spike to snap back toward its recent average (`SMA5`, `MA200`, or normal IV). | Core edge behind **Connors `RSI(2)+IBS`** (2–4 day dips), **VIX Panic Curl** (IV crush), and **JDB `C2` shorts** (bubble return to `MA200`). |
 | **Convexity (Asymmetric Payoff)** | A payoff profile where your **maximum loss is tightly capped (`-1R`)** while your **upside is much larger (`+5R` to `+15R+`)**. | Core goal of **JDB** trades (`>= 1:5` R/R via tight stops, vertical spreads, or OTM option ladders). |
-| **Barbell Portfolio** | Combining two opposite return profiles in one account: a steady, conservative income sleeve (**TimeFlies**) paired with an asymmetric big-trend/crash-protection sleeve (**JDB**), plus a short-term cash overlay (**Connors `RSI(2)+IBS`**). | Automatic portfolio mode for small accounts (`<= $35,000`). Accounts `> $35,000` default to Pure JDB unless overridden. |
+| **Barbell Portfolio** | Combining two opposite return profiles in one account: a steady, conservative income sleeve (**TimeFlies**) paired with an asymmetric big-trend/crash-protection sleeve (**JDB**), plus a short-term cash overlay (**Connors `RSI(2)+IBS`**). | Opt-in small-account (`<= $35,000`) mode via `small_20k_rut` / `small_20k_original`. The default `small_20k` profile now runs **`jdb_only`** (TimeFlies OFF) backed by HAA Collateral + event sleeves. |
 | **Regime / Macro Filter** | A top-down market condition check that decides whether a strategy is allowed to trade or must stand down. | Examples: `QQQ < W-EMA20` enables JDB macro shorts; `Close > SMA200` enables Connors `RSI(2)+IBS` longs; `^VIX <= 25%` / `^RVX <= 30%` enables TimeFlies. |
 | **Breadth** | The percentage of watchlist stocks currently trading above a key trend average (e.g., `24% > W-EMA20`). | Displayed in the Web Desk header to confirm whether market participation is healthy or defensive. |
 | **Parabolic / Extended** | A stock whose price has accelerated far above its long-term moving average (`> 1.7× W-SMA200`), making fresh entries vulnerable to sharp pullbacks. | Flagged as `PARABOLIC_EXTENDED_WATCH` (e.g., `RR.L` at `1.93×`) so you wait for a pullback instead of chasing. |
@@ -38,7 +38,7 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 
 | Term | Plain-English Meaning | How Options Lab Uses It |
 | :--- | :--- | :--- |
-| **`1R` (Risk Unit / R-Multiple)** | The exact dollar amount you agree to lose if a trade hits its stop-loss (e.g., `1%–3%` of your JDB capital; `$510` on `small_20k`). Profits/losses are expressed as multiples of `1R` (`+5R` = 5× your initial risk). | Every position across JDB, Discovery, and `RSI(2)+IBS` is sized strictly so a stop-out costs `<= 1R`. |
+| **`1R` (Risk Unit / R-Multiple)** | The exact dollar amount you agree to lose if a trade hits its stop-loss (e.g., `1%–3%` of your JDB capital: **`$600`** on default `small_20k` `jdb_only`, or `$510` on opt-in `$17k` Barbell profiles). Profits/losses are expressed as multiples of `1R` (`+5R` = 5× your initial risk). | Every position across JDB, Discovery, and `RSI(2)+IBS` is sized strictly so a stop-out costs `<= 1R`. |
 | **`R/R` (Reward-to-Risk Ratio)** | `Potential Profit to Target ÷ Potential Loss to Stop`. A `5.0x` R/R means you risk `$1` to potentially make `$5`. | JDB enforces a strict **`>= 5.0x`** gate on both signal generation and live entry. |
 | **Live R/R Drift Gate** | Recalculating `R/R` from the *current live market price* instead of Friday's close. | If price moves before you enter and drops Live R/R below `5.0x`, the Web App blocks the entry so you never chase a degraded trade. |
 | **Buying Power (`BP` / `BPR`)** | The exact cash or margin your broker locks up while a trade is open (Buying Power Reduction). | Used as the denominator for **`Return % on BP`**, TimeFlies `+10%` TP / `-18%` SL targets, and small-account capital limits. |
@@ -86,7 +86,7 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 | **Put Diagonal (`Combo A`)** | Selling a front-week (`~8 DTE`) OTM put and buying a back-week (`~15 DTE`) slightly lower put — generates downside theta while hedging sudden drops. |
 | **Call Broken Wing Butterfly / `BWB` (`Combo B`)** | A 3-strike call butterfly (`+1` lower / `-2` middle / `+1` wider upper wing) with unequal wing widths so it creates a wide flat profit zone ("tent") on the upside. |
 | **5-Leg Delta-Neutral Payoff Tent** | Combining `Combo A` (2 legs) + `Combo B` (3 legs) into a tent-shaped P&L curve centered near current price, earning positive theta between its lower and upper **2-DTE Breakevens**. |
-| **`^VIX` & `^RVX` IV Cap** | Volatility ceiling (`^VIX <= 25%` for `XSP`/`^GSPC`; `^RVX <= 30%` for `^RUT`). Above the cap, TimeFlies stands down to avoid whipsaws. |
+| **`^VIX` & `^RVX` IV Cap (+ `2-pt` Cooldown Hysteresis)** | Volatility ceiling (`^VIX <= 25%` for `XSP`/`^GSPC`; `^RVX <= 30%` for `^RUT`). Once breached, TimeFlies stays stood down until IV cools at least `2.0` points below the cap (`<= 23%` / `<= 28%`) to prevent whipsaw re-entry. |
 | **Cash Sleeve vs. Deployed BP** | Keeping a dedicated cash reserve (e.g., `$3,000`) while deploying only `<= 1/3` to `1/2` (`<= $1,000`–`$1,700`) in live Buying Power so drawdowns stay tiny. |
 | **`+10%` TP / `-18%` SL / `2 DTE` Exit** | TimeFlies mechanical exit rules: close at `+10%` gain on BP, cut at `-18%` loss on BP, or exit unconditionally at `2 DTE` (Wednesday) to avoid expiration gamma. |
 | **Macro Event Blackout (`FOMC`/`CPI`/`NFP`)** | Automatic warning banner from `config/macro_events.json` flagging high-impact Fed/inflation/jobs dates falling inside the current cycle. |
@@ -97,19 +97,19 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 
 | Term | Plain-English Meaning |
 | :--- | :--- |
-| **Tier 1 / Tier 2 / Possible Setups** | **Tier 1:** Completed `W`/`M` candle already confirmed (`C1`/`C3`/`C4`, enter now if Live R/R `>= 5x`). **Tier 2:** Breakdown confirmed, waiting for bounce into `C2 50%–61.8%` Fib trap. **Possible:** Still forming — wait for candle close. |
+| **Tier 1 / Tier 2 / Possible Setups** | **Tier 1:** Completed `W`/`M` candle already confirmed (`C1`/`C3`/`C4`, enter now if Live R/R `>= 5x`). **Tier 2:** Breakdown confirmed, waiting for bounce into `C2` `55%` Golden Pocket Fib trap. **Possible:** Still forming — wait for candle close. |
 | **Dominant MA** | The moving average (`EMA20`, `SMA20`, `EMA50`, or `SMA50` — 20-period tested first) that price respected for the longest unbroken streak during a trend. |
 | **1 Bad Candle Rule** | JDB's tolerance allowing at most **1 isolated minor close breach (`<= 3%`)** without breaking a Dominant MA trend streak. |
 | **Monthly (`M`) Priority over Weekly (`W`)** | When both Monthly and Weekly show a setup on the same `(ticker, direction)`, the authoritative **Monthly (`M`)** setup strictly outranks `W` (and notes `W` as confluence) to prevent jumping early or double-sizing (`2R`). |
-| **`C1` — Dominant-MA Breakout** | Confirmed Weekly/Monthly close breaking across a stock's Dominant MA with structural target giving `>= 5x` R/R. |
-| **`C2` — `50%–61.8%` Golden Pocket Fib Trap** | After an extended bull trend breaks its Dominant MA, you wait for a dead-cat bounce into the **`50%–61.8%` Fibonacci retracement** between Cycle High (`H`) and Post-Breakdown Low (`L`), shorting with target `MA200`. |
-| **`69.44%` Fib Hard Stop** | Exact JDB invalidation level (`L + 0.6944 × (H - L)`) placed just above the `61.8%` Golden Pocket. Any weekly close above `69.44%` invalidates the `C2` trade. |
+| **`C1` — Dominant-MA Breakout** | Confirmed Weekly/Monthly close breaking across a stock's Dominant MA with structural target giving `>= 5x` R/R (`+2.5%` pre-sized stop buffer). |
+| **`C2` — `55%` Golden Pocket Fib Trap** | After an extended bull trend breaks its Dominant MA, you wait for a dead-cat bounce deeper into the `50%–61.8%` Fibonacci Golden Pocket (**`55%` default entry**, `L + 0.55 × (H - L)`), shorting with target `MA200`. |
+| **`78%` Hysteresis Fib Hard Stop** | Pre-sized invalidation level (`L + 0.78 × (H - L)`, widened from classic `69.44%`) placed above the `61.8%–70%` stop-hunt zone while keeping `1R` exact. Paired with `±1.5%` `QQQ < W-EMA20` regime hysteresis and `1.0%` live watcher entry deadband (`ENTRY_HYSTERESIS_EXIT_PCT`). |
 | **`C3` — Bollinger Band (`BB(20,2)`) Pullback / Top** | Trend pullback touching the lower `BB(20,2)` band (long) or blow-off rejection at the upper band (short). |
 | **`C4` — RSI(14) Divergence** | Price makes a new high while `RSI(14)` makes a lower high (bearish divergence) — or new price low with higher `RSI(14)` (bullish divergence) — signaling trend exhaustion. |
 | **Cake + Cherry (`jdb_original`)** | Original `@JDB_trading` split: **`2/3` of `1R`** in linear shares ("Cake", hard stop, closed at `K1`) + **`1/3` of `1R`** in a 3-strike OTM option ladder (`K1`/`K2`/`K3`, `~365 DTE`, "Cherry") for explosive tail convexity. |
 | **`K1` / `K2` / `K3` & Handoff at `K1`** | Three staggered profit/strike milestones along the move to Target. At **`K1`**, you take profit on the linear Cake (`HANDOFF_K1`) and let the Cherry options ride risk-free toward `K2`/`K3`. |
 | **5x Ladder Fail Gate** | If expensive option skew drags a Cake+Cherry setup below `5.0x` staged R/R while pure linear shares still offer `>= 5.0x`, the engine outputs `LADDER FAIL -> USE 100% LINEAR`. |
-| **CME Micro vs. Full E-Mini Futures** | Standardized exchange-traded index/gold futures: **Micros** (`MES`, `MNQ`, `M2K`, `MYM`, `MGC`) are `1/10th` the size of **Full E-Minis** (`ES`, `NQ`, `RTY`, `YM`, `GC`). In `auto` mode, `>= 10` micros automatically upgrade to Full E-Minis for lower fees. |
+| **CME Micro, Mini & Full Futures** | Standardized exchange-traded futures across 5 ETF-mapped Micros (`MES`, `MNQ`, `M2K`, `MYM`, `MGC` → Full E-Minis `ES`, `NQ`, `RTY`, `YM`, `GC`) plus **17 direct continuous CME futures (`config/watchlists/cme_futures.json`)** spanning Equity Indices, Metals, Energy, FX, Rates, Agriculture, and Crypto. |
 
 ---
 
@@ -146,10 +146,10 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 
 | Term | Plain-English Meaning |
 | :--- | :--- |
-| **`SECULAR_BREAKOUT_LONG`** | Global leader in a confirmed multi-year uptrend (`Close > W-EMA20 > W-SMA50 > W-SMA200`) breaking out within ~5% of its 52-week high. |
-| **`SECULAR_PULLBACK_LONG`** | Confirmed multi-year leader pulling back calmly toward its Weekly `EMA20`/`SMA50` support zone (higher R/R entry into an established winner). |
+| **`SECULAR_BREAKOUT_LONG`** | Global leader in a confirmed multi-year uptrend (`Close > W-EMA20 > W-EMA50 > W-SMA200`) breaking out within `3.5%` of its 52-week high. |
+| **`SECULAR_PULLBACK_LONG`** | Confirmed multi-year leader pulling back calmly toward its Weekly `EMA20`/`EMA50` support zone (higher R/R entry into an established winner). |
 | **`TURNAROUND_RECLAIM_LONG`** | Stock emerging from a long downtrend/base and reclaiming its `W-SMA200` with improving weekly structure. |
-| **`PARABOLIC_EXTENDED_WATCH`** | Strong secular winner currently stretched `> 1.7×` above its `W-SMA200` (e.g., `RR.L` at `1.93×`) — displayed as **Watch / Wait for Pullback** instead of an immediate BUY ticket. |
+| **`PARABOLIC_EXTENDED_WATCH`** | Strong secular winner currently stretched `>= 1.75×` above its `W-SMA200` (e.g., `RR.L` at `1.93×`) — displayed as **Watch / Wait for Pullback** instead of an immediate BUY ticket. |
 | **`MONITOR ONLY`** | Downtrending or choppy stock with no valid setup across Secular, JDB, or `RSI(2)+IBS` lenses — intentionally emits no BUY ticket. |
 | **`GBp` vs. `GBP` (LSE Pence Conversion)** | London Stock Exchange quotes (`.L` tickers like `RR.L`, `SHEL.L`, `AZN.L`) are quoted by Yahoo Finance in **British Pence (`GBp`)**. Options Lab divides by `100` to display exact **Pounds (`GBP`)** and calculate accurate share counts (e.g., `1425.8 GBp` → `14.26 GBP`). |
 | **Exchange Suffixes** | Yahoo Finance suffixes identifying international exchanges: `.L` (London LSE), `.DE` (XETRA Frankfurt), `.PA` (Euronext Paris), `.AS` (Amsterdam), `.MI` (Milan), `.MC` (Madrid), `.SW` (SIX Swiss), `.CO` (Copenhagen), `.ST` (Stockholm), `.OL` (Oslo). |
@@ -173,9 +173,20 @@ A plain-English reference for every trading, options, risk, quantitative, and si
 ### Open-Position Exit Alerts
 | Alert Code | Strategy | Trigger & Recommended Action |
 | :--- | :--- | :--- |
-| **`EXIT_SL`** | All | Live price breached your hard stop-loss → **close position immediately** to enforce `-1R`. |
+| **`EXIT_SL`** | All | Instrument-aware stop alert: for **EU Debit Option Spreads (`option_spread`)**, max loss is capped at debit paid so the alert advises confirming on **weekly close** before selling an intra-week wick; for **CME Futures / Linear Shares**, **close immediately** to enforce `-1R`. |
 | **`QUICK_TP_50`** | Options / All | Unrealized profit reached **`>= +50%` of Buying Power** while **`> 50%` of time to expiration** remains → **consider closing early** to lock fast gains. |
 | **`HANDOFF_K1`** | JDB | Price reached milestone **`K1`** → take profit on linear Cake shares and let Cherry options run. |
 | **`TARGET_HIT`** | JDB | Primary structural target (`MA200` / band target) reached → **take profit**. |
 | **`EXIT_2DTE`** | TimeFlies | Holiday-adjusted **`2 DTE`** exit date reached (typically Wednesday) → **close all 5 legs** to avoid gamma risk. |
 | **`EXIT_TIME`** | Connors `RSI(2)+IBS` | Maximum **`7` trading-day** hold reached (or daily `Close > Prev High` / `SMA5` / `RSI(2) > 70`) → **exit at close**. |
+
+### Broker Sync, Calibration & Risk Analytics Terms
+| Term | Plain-English Meaning |
+| :--- | :--- |
+| **IBKR Flex (Read-Only Sync)** | Official read-only IBKR Flex Web Service XML import reconciling open/closed option combos, multi-currency cash (`USD`/`EUR`/`PLN`), deposits, and daily NAV into Options Lab without order-placement permissions. |
+| **Paper TWS / IB Gateway (`ib_async`)** | Local loopback (`127.0.0.1:4002` / `7497`) read-only connection pulling live/delayed option chains, Bid/Ask spreads, Greeks, OI, and live spread MTM (no `transmit=True` anywhere in the codebase). |
+| **Real IBKR NLV Equity Curve** | Portfolio equity chart plotting actual daily IBKR Net Liquidation Value alongside a cumulative **Deposits** baseline, separating **Deposits** from **Value Change** (with **YTD** filter). |
+| **Polish PIT-38 / 19% Belka Tax Summary** | Calendar-year realized taxable P&L rollup (excluding tax-exempt IKE holdings) paired with the Tax CSV export. |
+| **4-Scenario SPY/VIX Stress Preview** | Instant Black-Scholes repricing of all open positions under four market shocks (`SPY -10%/VIX +12`, `-5%/+5`, `+5%/-3`, `+10%/-5`), capping defined-risk spreads at their exact debit/max loss. |
+| **Model-vs-Live Calibration (`90%` Wilson CI)** | Live feedback loop comparing your realized win rate and profit factor (with 90% Wilson confidence intervals, split by In-Policy vs. Overrides) and real IBKR Bid/Ask fills against historical backtest assumptions. |
+| **Hysteresis (Entry / Stop / Regime)** | Asymmetric threshold design that prevents stop-hunt wicks and badge flapping: JDB `55%` entry / `78%` stop / `2.5%` stop buffer, `±1.5%` `QQQ < W-EMA20` regime deadband, `1.0%` watcher `ENTRY_SIGNAL` hold deadband, and TimeFlies `2-pt` IV cooldown. |

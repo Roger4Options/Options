@@ -49,7 +49,7 @@ And reiterates the core objective (*Nov 19, 2026*):
   2. A **Blow-Off Top ("Pointed-Roof / House Pattern"):** A parabolic surge that breaks down at least as fast as it rose (forming a sharp roof). This is the sole exception to waiting for an MA break, because waiting after a bubble burst is often too late.
 * **Exact Trade Mechanics:**
   * **Fib Anchor:** `100%` at the recent top, `0%` at the recent bottom (adjust `0%` lower if price makes new lows).
-  * **Entry:** Short at the **50% retracement**.
+  * **Entry:** Short at the **50% retracement** *(note: Options Lab's production defaults in `StrategyConfig` apply empirically validated pre-sized hysteresis — **`55%` entry**, **`78%` stop**, and **`2.5%` structural stop buffer** — plus a 17-contract direct CME futures watchlist `config/watchlists/cme_futures.json`; classic `50%` / `69.44%` / `0.5%` parameters remain overridable)*.
   * **Stop-Loss:** Strictly above `61.8%` — specifically **1/5 of the distance from `61.8%` to `100%` (simplified to ~70%)**, because bear-market rallies frequently overshoot/wick above `61.8%` before closing back below (e.g., Nasdaq 2000).
   * **Price Target:** **Always the `MA200`** on the dominant timeframe (weekly/monthly).
   * **Options Edge:** Implied volatility (IV) drops during the `50%–61.8%` counter-trend rally (unlike during a panic MA breakdown), making OTM puts inexpensive.

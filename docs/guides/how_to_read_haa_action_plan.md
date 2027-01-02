@@ -35,7 +35,7 @@ python run.py haa --preset all --account 20000 --deposit 1000 --no-backtest
 
 ### Section 2 — Canary Regime & EU UCITS Target Allocation
 - **`OFFENSIVE`:** `TIP` 13612U momentum is `> 0%` (or all 4 BAA canary assets are `> 0%`). Capital deploys into the top-ranked offensive ETFs (any individual slot with negative momentum automatically redirects to `SXRM / CBU7` or `IB01 / XEON`).
-- **`DEFENSIVE`:** Canary tripped (`<= 0%`). Capital rotates `100%` into the stronger safe-harbor asset (`SXRM / CBU7` 7–10yr Treasuries or `IB01 / XEON` T-bills/cash).
+- **`DEFENSIVE`:** Canary tripped (`<= 0%`). For `balanced` & `growth` (HAA), capital rotates `100%` into the stronger safe-harbor asset (`SXRM / CBU7` 7–10yr Treasuries or `IB01 / XEON` T-bills/cash); for `baa_g12`, capital rotates equally into the **Top-3 of 7 defensive assets** (`TIP, DBC, BIL, IEF, TLT, LQD, AGG`, redirecting any sub-`BIL` slot to cash).
 - **EU UCITS Ticker Column:** Always trade the **EU UCITS Ticker** on IBKR (never US-domiciled ETFs from an EU retail account). Deploy your monthly `+$1,000` deposit into under-weight target ETFs first to minimize turnover.
 
 ### Section 3 — Historical Total-Return Backtest

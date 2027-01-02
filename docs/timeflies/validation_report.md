@@ -4,6 +4,8 @@
 
 This report documents the empirical results of a 5-point pre-live validation suite on Simon Black's 5-leg **TimeFlies** strategy (`options_lab.strategies.timeflies.backtest` and `options_lab.strategies.timeflies.advisor`) for a `$20,000` European options account.
 
+> **Historical Baseline & Profile Status Note:** Captured on `2026-12-12` prior to adding `2-pt` IV cooldown hysteresis (`vix_hysteresis_pts = 2.0`), the `2026-12-22` JDB backtest audit, and JDB's `55%/78%/2.5%` hysteresis defaults. Based on live `$20k` liquidity/fee drag on `RUTW`/`XSP`, TimeFlies is now **disabled by default on `small_20k`** (`jdb_only` in `config/profiles.json`) and remains available as an opt-in Barbell sleeve (`small_20k_rut`, `small_20k_original`).
+
 ---
 
 ## Executive Verdict: What Passed, What to Tune, and Live Execution Warnings

@@ -68,12 +68,12 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         for p in report["tier1_actionable_picks"]:
             lines.append(f"- **`{p['ticker']}` execution note:** {p['execution_guidance']} | Tags: `{p['tags']}`")
 
-    lines.extend(["", "## 4. Tier 2 — Top Armed C2 Limit Setups (Waiting for 50% Retracement Bounce)", ""])
+    lines.extend(["", "## 4. Tier 2 — Top Armed C2 Limit Setups (Waiting for 55% Golden Pocket Bounce)", ""])
     if not report["tier2_armed_limit_picks"]:
         lines.append("_No armed C2 setups pass >=5x R/R and regime filters right now._")
     else:
         lines.extend([
-            f"| Score | Ticker | Category | Trigger | Close | 50% Limit Entry (Bounce) | SL @ 69.44% | Target MA200 | Exp R/R | {inst_header} | Est R/R & Sizing (`1R`) |",
+            f"| Score | Ticker | Category | Trigger | Close | 55% Limit Entry (Bounce) | SL @ 78% | Target MA200 | Exp R/R | {inst_header} | Est R/R & Sizing (`1R`) |",
             "| :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |",
         ])
         for p in report["tier2_armed_limit_picks"]:
@@ -174,12 +174,12 @@ def print_terminal_report(report: dict[str, Any]) -> None:
         )
         _print_exec(p, f" | Hist: {p['hist_jdb_record']}")
 
-    print(f"\n--- TIER 2: ARMED C2 50% LIMIT ORDERS ({len(report['tier2_armed_limit_picks'])} selected; {len(report['tier2_deferred_by_sector_cap'])} deferred by sector cap) ---")
+    print(f"\n--- TIER 2: ARMED C2 55% LIMIT ORDERS ({len(report['tier2_armed_limit_picks'])} selected; {len(report['tier2_deferred_by_sector_cap'])} deferred by sector cap) ---")
     for p in report["tier2_armed_limit_picks"]:
         print(
             f"  [Score {p['score']:2d}] {p['ticker']:<7} ({p['category']:<18}) {p['trigger_reason']:<20} "
-            f"| Close={p['last_close']:<7} -> Limit50={p['limit_entry_50']:<7} (+{p['bounce_needed_pct']:.1f}%) "
-            f"SL70={p['stop_70']:<7} MA200={p['target_ma200']:<7} ExpR/R={p['expected_rr']}x"
+            f"| Close={p['last_close']:<7} -> Limit={p['limit_entry_50']:<7} (+{p['bounce_needed_pct']:.1f}%) "
+            f"SL={p['stop_70']:<7} MA200={p['target_ma200']:<7} ExpR/R={p['expected_rr']}x"
         )
         _print_exec(p)
 

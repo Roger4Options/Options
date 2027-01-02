@@ -1,6 +1,6 @@
 # Defined-Risk Jade Lizard — 12-Year Backtest Results & Interpretation
 
-*Period: **`2015-01-09` → `2026-12-11` (`11.9` years)** | Data: cached Yahoo Finance daily `XSP`, `^GSPC`, and `^VIX` | Pricing: skew-adjusted Black-Scholes (`surface_iv`, `r = 4%`) | Costs: IBKR `$1.15/ct` + slippage per leg on all 4 legs, both sides.*
+*Period: **`2015-01-09` → `2026-12-11` (`11.9` years)** | Data: cached Yahoo Finance daily `XSP`, `^GSPC`, and `^VIX` | Pricing: skew-adjusted Black-Scholes (`bs_price_and_greeks` + `surface_iv`, `r = 4.5%`) | Costs: IBKR `$1.15/ct` + slippage per leg on all 4 legs, both sides.*
 
 ---
 

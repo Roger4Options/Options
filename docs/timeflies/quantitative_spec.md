@@ -6,11 +6,12 @@ This specification formalizes Simon Black's 5-leg **TimeFlies** spread (document
 
 ## 1. Instruments, Data & Real Historical Volatility Surface
 
-* **Underlyings Supported:**
-  * **`^RUT`** (Russell 2000 Index — Simon Black's primary vehicle; multiplier `100`, strike increment `5` or `10`, allocated capital `$3,000`/lot).
+* **Underlyings Supported (`SYMBOL_PROFILES`):**
+  * **`^RUT`** (Russell 2000 Index — Simon Black's primary vehicle; multiplier `100`, strike increment `5`, allocated capital `$3,000`/lot).
   * **`^GSPC`** (`SPX`, S&P 500 Index — multiplier `100`, strike increment `5`, allocated capital `$6,000`/lot).
-  * **`XSP`** (Mini-SPX proxy scaled `0.1 × ^GSPC` — multiplier `100`, strike increment `1`, allocated capital `$600`/lot; ideal for smaller EU accounts!).
-  * **`IWM`** / **`SPY`** (Liquid ETF equivalents — strike increment `1`, allocated capital `$300` / `$600` per lot).
+  * **`XSP`** (Mini-SPX proxy scaled `0.1 × ^GSPC` — multiplier `100`, strike increment `1`, allocated capital `$600`/lot; smaller EU accounts).
+  * **`IWM`** / **`SPY`** / **`QQQ`** (Liquid ETF equivalents — strike increment `1`, allocated capital `$300` / `$600` / `$600` per lot; `QQQ` uses `^VXN`, fallback `^VIX × 1.20`).
+* **Profile Status Note (`config/profiles.json`):** TimeFlies is **disabled by default on `small_20k`** (`strategy_mode = "jdb_only"`, `timeflies_capital = 0.0`, Strategy Board card shows `OFF IN PROFILE`), and remains available via opt-in Barbell profiles (`small_20k_rut`, `small_20k_original`) or Web UI Settings.
 * **Real Daily Implied Volatility Feed (`^VIX` / `^RVX`):**
   * Instead of flat constant volatility, the engine downloads real daily historical **`^RVX`** (CBOE Russell 2000 Volatility Index, fallback `^VIX × 1.25`) for `^RUT`/`IWM`, and **`^VIX`** for `^GSPC`/`XSP`/`SPY`.
   * **Empirical Skew & Term-Structure Surface `σ(K, T, t)`:**
@@ -24,7 +25,7 @@ This specification formalizes Simon Black's 5-leg **TimeFlies** spread (document
 
 ## 2. Exact 5-Leg Construction Rules (Thursday Close Entry)
 
-At each qualifying entry day `t` (default **Thursday**, or Wednesday if Thursday is a market holiday, when no TimeFlies trade is currently open) with spot price `S = close[t]`:
+At each qualifying entry day `t` (default **Thursday**, `bar.date.weekday() == entry_weekday` = `3`, when no TimeFlies trade is currently open) with spot price `S = close[t]`:
 
 * **Expirations:**
   * `T_front`: **`front_dte`** calendar days (default **`8` DTE** = next Friday; configurable to `14` DTE).
@@ -49,15 +50,16 @@ At entry, the engine computes analytical Black-Scholes Greeks summed across all 
 ## 3. Capital Allocation, Entry Filters & Daily Management
 
 * **Allocated Capital per Lot (`C_lot`):**
-  * Default `$3,000` for `^RUT`, `$6,000` for `^GSPC`, `$600` for `XSP`/`SPY`, `$300` for `IWM`.
-  * Number of lots traded = `max(1, floor((Equity * capital_utilization) / C_lot))` (default `capital_utilization = 1.0`, or fixed `1` lot for clean per-lot benchmarking).
-* **Optional Volatility Regime Filter:**
-  * `--max-vix` (e.g., `25` or `30`): skip entering new TimeFlies cycles during active market panic/crash regimes where weekly moves routinely exceed `±4%`.
-  * `--min-vix` (e.g., `12`): optionally skip ultra-compressed vol weeks where credits are too thin to pay bid-ask slippage.
+  * Default `$3,000` for `^RUT`, `$6,000` for `^GSPC`, `$600` for `XSP`/`SPY`/`QQQ`, `$300` for `IWM`.
+  * Number of lots traded = `max(1, floor((Equity * capital_utilization) / C_lot))` (`TimeFliesConfig.capital_utilization = 0.50` default in backtest; `TimeFliesAdvisorConfig.max_utilization_pct = 0.30` in live advisor; or fixed `1` lot for per-lot benchmarking).
+* **Volatility Regime & VRP Filters:**
+  * **Per-Symbol IV Cap (`DEFAULT_MAX_IV_BY_SYMBOL`):** `25%` (`^GSPC`, `XSP`, `SPY`) and `30%` (`^RUT`, `IWM`, `QQQ`), configurable via `--max-vix` / `--min-vix`.
+  * **IV Cooldown Hysteresis (`vix_hysteresis_pts = 2.0` / `iv_cooldown_hysteresis_pts = 2.0`):** After IV breaches the cap, stays stood down until IV cools at least `2.0` points below the cap (`<= max_iv - 2.0`).
+  * **Positive VRP Guard (`require_positive_vrp`):** Enforced by default in the live advisor (`TimeFliesAdvisorConfig.require_positive_vrp = True` → `STAND_DOWN_NEG_VRP` whenever `ATM IV - 20d RVol < 0`; optional `False` default in backtest for unconstrained sensitivity testing).
 * **Daily Mark-to-Market Exit Priority (Evaluated Each Trading Day `d > entry_day`):**
   1. **Profit Target (`profit_target_pct = +10%` of `C_lot`):** Close entire 5-leg structure at market close if `Net_PnL >= +0.10 * C_lot`.
-  2. **Hard Stop-Loss (`stop_loss_pct = -15%` or `-20%` of `C_lot`):** Close entire structure if `Net_PnL <= -stop_loss_pct * C_lot`.
-  3. **Optional Downside Calendar Defense (`--enable-adjustment`):** If enabled and spot falls below `K_ps` before `4 DTE` (once per trade), add a matching `+1` Back / `-1` Front Put Calendar at `K_pl` to recenter the downside curve (increasing allocated capital by `$500` equivalent).
+  2. **Hard Stop-Loss (`stop_loss_pct = 0.18`, i.e., `-18%` of `C_lot`):** Close entire structure if `Net_PnL <= -stop_loss_pct * C_lot`.
+  3. **Optional Downside Calendar Defense (`--enable-adjustment`):** If enabled and spot falls below `K_ps` before `4 DTE` (once per trade), adds a matching `+1` Back / `-1` Front Put Calendar at `K_pl` (adding `(p_b - p_f) * 100` to `net_entry_debit_per_lot` plus `0.5 × combo_slip + 2 × commission`, without changing `allocated_capital`).
   4. **Hard Anti-Gamma Time Stop (`exit_dte = 2`):** Force-close all remaining legs when remaining front-expiration calendar days `<= 2` (Wednesday close before Friday expiry).
 
 ---
@@ -65,8 +67,8 @@ At entry, the engine computes analytical Black-Scholes Greeks summed across all 
 ## 4. Transaction Cost & Slippage Model (Critical for 5-Leg Strategies!)
 
 A TimeFlies trade consists of **6 option contracts across 5 strikes** (`-1 K_ps`, `+1 K_pl`, `+1 K_c1`, `-2 K_c2`, `+1 K_c3`) = **12 contract fills round-trip**!
-* **Bid-Ask Slippage:** Configurable `per_leg_slippage_pct` (percentage of option price per leg, e.g., `1.5%` liquid index combo fill baseline, `3.0%` moderate stress, `5.0%` harsh stress) PLUS fixed minimum tick slippage (`min_tick_slip = $0.05` per contract side).
-* **Commissions & Exchange Fees:** Default **`$0.65` per contract side** (`$7.80` round-trip per 1-lot of 6 contracts; `$1.15` for index exchange fees on `RUT`/`SPX`).
+* **Flat Per-Lot Combo Slippage (`combo_slip_per_side_usd`):** Per-symbol baseline combo fill friction (`$20`/side `^RUT`, `$25`/side `^GSPC`, `$4`/side `XSP`, `$3`/side `IWM`/`SPY`/`QQQ`), doubled/stressed via `--stress`.
+* **Commissions & Exchange Fees (`commission_per_contract`):** **`$1.15`/contract** on index options (`^RUT`, `^GSPC`), **`$0.85`/contract** on `XSP`, and **`$0.65`/contract** on ETFs (`IWM`, `SPY`, `QQQ`).
 
 ---
 

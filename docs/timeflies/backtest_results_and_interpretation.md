@@ -1,6 +1,8 @@
 # Simon Black "TimeFlies" — Backtest Results & Interpretation Guide
 
-This guide interprets the 12-year (`2014-12-03` → `2026-12-11`, **607 weekly cycles**) empirical backtest of Simon Black's 5-leg **TimeFlies** strategy (`options_lab.strategies.timeflies.backtest`), driven by **real historical daily `^RVX` / `^VIX` volatility series**, across `^RUT`, `^GSPC` (`SPX`), `XSP`, `IWM`, and `SPY`.
+This guide interprets the 12-year (`2014-12-03` → `2026-12-11`, **607 weekly cycles**) historical baseline backtest of Simon Black's 5-leg **TimeFlies** strategy (`options_lab.strategies.timeflies.backtest`), driven by **real historical daily `^RVX` / `^VIX` volatility series**, across `^RUT`, `^GSPC` (`SPX`), `XSP`, `IWM`, and `SPY`.
+
+> **Current Defaults & Profile Status Note:** The baseline tables below were captured prior to adding the `2-pt` IV cooldown hysteresis (`vix_hysteresis_pts = 2.0`, with `require_positive_vrp = True` in the live advisor). On the default `$20k` profile (`small_20k`), **TimeFlies is now disabled (`jdb_only`)**; opt-in Barbell profiles (`small_20k_rut`, `small_20k_original`) remain supported.
 
 *Companion documents:*
 * Strategy research & assumptions: [strategy_report.md](./strategy_report.md)
@@ -23,7 +25,7 @@ This guide interprets the 12-year (`2014-12-03` → `2026-12-11`, **607 weekly c
 ### Why Index Size (`SPX` / `RUT`) Dominates `IWM` / `XSP`
 A TimeFlies trade uses **6 option contracts across 5 legs = 12 contract fills round-trip every week**:
 * On **`RUT`** (`$3,000` lot, `+$300` target) and **`SPX`** (`$6,000` lot, `+$600` target), round-trip exchange commissions (`$13.80`) consume only **`2.3%–4.6%`** of your weekly profit target.
-* On **`IWM`** (`$300` lot, `+$30` target) and **`XSP`** (`$600` lot, `+$60` target), fixed commissions (`$7.80–$10.20`) + spread eat **`25%–45%`** of your weekly profit target, turning `IWM` net negative (`PF 0.91`).
+* On **`IWM`** (`$300` lot, `+$30` target) and **`XSP`** (`$600` lot, `+$60` target), fixed commissions (`$7.80–$10.20`) + spread eat **`25%–45%`** of your weekly profit target, compressing `IWM` to weak expectancy (`PF 1.19`, `+1.48%` CAGR, worst trade `-117.3%` — and net negative under harsher slippage).
 * **EU Trader Takeaway:** Both **`RUT`** and **`SPX`** are **cash-settled, European-style index options** (zero early assignment, zero stock shorting, zero EU PRIIPs US-ETF restrictions!). On a `$20,000` account, trading **1 fixed lot of `RUT` (`$3,000` = `15%` allocation)** or **1 lot of `SPX` (`$6,000` = `30%` allocation)** is vastly superior to trading `IWM`.
 
 ---
@@ -45,7 +47,7 @@ A TimeFlies trade uses **6 option contracts across 5 legs = 12 contract fills ro
 ### Four Critical Interpretation Lessons
 1. **Never Leg Into TimeFlies (Combo Slippage Cliff):** The strategy survives `$20–$40`/side combo limit fills (`PF 1.46 → 1.22`), but **breaks down completely around `$55–$70`/side (`PF 0.58`)**. If you leg in/out with market orders across 5 strikes, transaction costs will eat 100% of the theta edge. Always submit as a **combo limit order** (or 2 clean combos: Put Diagonal + Call BWB) near mid-price.
 2. **`8/15 DTE` Clearly Outperforms `14/21 DTE`:** Front-month `8 DTE` harvests the steepest part of the theta curve (`PF 1.46`, `AvgROC +2.74%` vs. `PF 1.22`, `+1.58%` for `14/21 DTE`).
-3. **`Max IV <= 30%` on `RUT` (`<= 22%–25%` on `XSP`) Is a Clean Risk Upgrade:** Skipping panic weeks raises `RUT` Profit Factor (`1.46 → 1.57`), lifts `AvgROC` (`+2.74% → +3.04%`), and lowers `Max DD` (`29.1% → 23.2%`). On `XSP`, `Max VIX <= 22%` cuts `Max DD` from `11.1%` down to `4.3%` and raises `PF` to `1.35`.
+3. **`Max IV <= 30%` on `RUT` (`<= 25%` on `XSP`/`SPX`) Is a Clean Risk Upgrade:** Skipping panic weeks raises `RUT` Profit Factor (`1.46 → 1.57`), lifts `AvgROC` (`+2.74% → +3.04%`), and lowers `Max DD` (`29.0% → 23.7%` MTM). Live execution also enforces a `2-pt` IV cooldown hysteresis (`<= Cap - 2 pts`) and hard `VRP >= 0` stand-down.
 4. **Do NOT Over-Allocate Capital (`50%` Utilization = `83.4%` Drawdown Risk!):** Look closely at the `Worst Trade ROC` column (`-45%` to `-60%` of lot capital on rare overnight gap shocks where daily close jumps past the `-18%` stop!). Allocating `50%` of equity into compounding TimeFlies lots creates an **unacceptable `83.4%` drawdown**. Keep total TimeFlies allocation strictly **`15%–30%` of account equity** (e.g., `1` lot `RUT` or `1` lot `SPX` on `$20,000`).
 
 ---
@@ -73,7 +75,7 @@ A TimeFlies trade uses **6 option contracts across 5 legs = 12 contract fills ro
 
 ## 4. Live TimeFlies Tickets (`as of 2026-12-11` Close)
 
-Generated directly by `$env:PYTHONPATH="src"; python -m options_lab.strategies.timeflies.backtest --symbol ^RUT --propose-now`:
+Generated via `poetry run python -m options_lab.strategies.timeflies.backtest --symbol ^RUT --propose-now`:
 
 ### Flagship Ticket — `^RUT` (1 Lot, `$3,000` Allocated Capital)
 * **Spot / IV:** `2646.16` | `RVX = 29.06%` *(inside `<= 30%` filter, elevated VRP — strong theta `+$111/day` and positive vega `+$39.51/1%IV`)*
@@ -94,12 +96,13 @@ Generated directly by `$env:PYTHONPATH="src"; python -m options_lab.strategies.t
 
 ---
 
-## 5. Combining JDB (`@JDB_trading`) + Simon Black (`TimeFlies`) in One EU Account
+## 5. Combining JDB (`@JDB_trading`) + Simon Black (`TimeFlies`) in One EU Account *(Opt-In Barbell)*
 
-These two strategies are **structurally uncorrelated opposites**:
-* **Allocation Example (`$20,000` EU Account):**
-  * **Core Income Sleeve (`15%–30%` = `$3,000–$6,000`):** `1` fixed lot of **TimeFlies** on `RUT` (or `SPX`), entered weekly on Thursdays with `Max IV <= 30%`, exiting at `+10%` or Wednesday `2 DTE`. Earns steady income during choppy/range-bound years (`2015`, `2017 SPX`, `2021`, `2022`, `2026`).
-  * **Convexity / Directional Sleeve (`1%–2%` risk/trade via EU Vertical Option Spreads):** **JDB Advisor** (`FXI` Bull Call Spreads, `IWM`/`EWN`/`QQQ`/`SPY` Bear Put Spreads). Captures multi-month directional trends and crash tails (`+3x` to `+9x`) that threaten short-gamma income trades.
+> **Default `$20k` Note:** The default `small_20k` profile disables TimeFlies (`jdb_only`, `$20k` 100% JDB + HAA Collateral + event sleeves). If you opt into Barbell (`small_20k_rut` / `small_20k_original`), the two sleeves pair as follows:
+
+* **Opt-In Barbell Allocation Example (`small_20k_rut`, `$20,000` EU Account):**
+  * **TimeFlies Cash Sleeve (`$3,000` cash → `<= $1,700` BP):** `1` fixed lot of **TimeFlies** on `^RUT` entered Thursdays (`RVX <= 30%`, `VRP >= 0`, `2-pt` cooldown), exiting at `+10%`, `-18%`, or Wednesday `2 DTE`.
+  * **JDB Sleeve (Remaining `$17,000`, `1R = $510` at `3%`):** Directional EU Vertical Option Spreads and/or CME Micro Futures capturing multi-week trends and crash tails (`+3x` to `+9x`).
 
 ---
 

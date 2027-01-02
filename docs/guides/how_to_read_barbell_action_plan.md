@@ -10,16 +10,16 @@ This guide explains every section, column, risk guardrail, and execution rule in
 
 Pick the preset from [`config/profiles.json`](../../config/profiles.json) matching your account size:
 
-> **Small-Account Barbell Rule (`<= $35,000`):** Barbell (TimeFlies + JDB) is intentionally reserved for **small accounts (`<= $35,000`)**. Accounts above `$35,000` automatically route via `python run.py plan --profile ...` to **pure JDB** (`jdb_original_100k`, `jdb_original_200k`, or `jdb_mes_200k`) with zero TimeFlies sleeve (calling `run.py barbell` above `$35k` is blocked by default unless `--force-barbell` is explicitly passed).
+> **Small-Account Profile Rule (`<= $35,000`):** The default `small_20k` profile now runs **`JDB ONLY`** (`$20k` 100% JDB + HAA Collateral + event sleeves; TimeFlies OFF, `1R = $600`, `Max Risk = $2,000`). **Barbell (TimeFlies + JDB)** remains opt-in for small accounts (`<= $35,000`) via `small_20k_rut` or `small_20k_original`. Accounts above `$35,000` automatically route via `python run.py plan --profile ...` to **pure JDB** (`jdb_original_100k`, `jdb_original_200k`, or `jdb_mes_200k`) unless `--force-barbell` is explicitly passed.
 
 ```powershell
-# Small EU Account Barbell ($20k): $3k TimeFlies Cash Sleeve (<= $1k BP -> 1x XSP) + $17k JDB (EU Spreads & CME Micros)
+# Default Small EU Account ($20k): Pure JDB (TimeFlies OFF; writes reports/jdb_20k_live_action_plan.md)
 python run.py plan --profile small_20k --refresh-cache
 
-# Small EU Account Barbell preferring 1x ^RUT inside the same $3k cash sleeve (~$1,682 BP + $1,318 buffer)
+# Opt-In Small EU Account Barbell ($20k) preferring 1x ^RUT inside $3k cash sleeve (~$1,682 BP + $1,318 buffer)
 python run.py plan --profile small_20k_rut --refresh-cache
 
-# Small Account Barbell using Original @JDB_trading instruments (2/3 Cake Shares + 1/3 K1/K2/K3 Ladder)
+# Opt-In Small Account Barbell ($20k) using Original @JDB_trading instruments ($3k TF <= $1k BP -> 1x XSP + $17k JDB)
 python run.py plan --profile small_20k_original --refresh-cache
 
 # Larger Accounts (> $35k) automatically skip Barbell and run Pure JDB:
@@ -33,7 +33,7 @@ python run.py positions add --sleeve jdb --symbol IWM --category US_Indices --in
 
 ### Weekly Cadence (2 Checkpoints Only)
 1. **Thursday Late Session (`20:00–21:45 CET`) — Sleeve 1 (TimeFlies):** Read **Sections 1, 2, and 4**. If a candidate is `ENTER_PRIMARY` and fits your target Buying Power, enter **Combo A + Combo B** via mid-price limit orders and set TP/SL + Wednesday `2 DTE` exit alarms.
-2. **Friday Close / Monday Open — Sleeve 2 (JDB):** Read **Sections 2 and 5 (`5A`, `5B`, `5C`)**. Execute valid Tier 1 setups fitting `1R`, place resting alerts/limit orders at Tier 2 `50% Limit` levels, and monitor Section `5C` developing setups.
+2. **Friday Close / Monday Open — Sleeve 2 (JDB):** Read **Sections 2 and 5 (`5A`, `5B`, `5C`)**. Execute valid Tier 1 setups fitting `1R`, place resting alerts/limit orders at Tier 2 `55% Limit` levels (`SL @ 78%`), and monitor Section `5C` developing setups.
 
 ---
 
@@ -105,10 +105,10 @@ Simulates your **exact capital split** (`$3k` TimeFlies + `$17k` JDB) over 12 ye
 ### Candidate Table
 * **`Fits ~$X BP / $Y Sleeve?`:** Marks `YES` only when `1x` lot Buying Power fits within your `--timeflies-bp` budget (with a small tolerance) and leaves cash buffer inside your `--timeflies-capital` sleeve. Symbols exceeding your BP target show `NO (1-lot BP $...)` and `TOO_LARGE_FOR_ACCOUNT`.
 * **`Verdict`:** Trade **`ENTER_PRIMARY`** (or `ENTER_ALTERNATIVE`). Never trade **`SKIP_FEE_DRAG`** (e.g., `IWM`, where commissions/slippage consume `> 40%` of profit) or **`STAND_DOWN_HIGH_IV`** (`IV > Cap`).
-* **`VRP` (`IV - 20d RVol`):** Prefer **positive VRP** (`+2` to `+6` pts, e.g., `^RUT +4.6`). Negative VRP (`XSP -4.6`) means recent realized moves exceeded implied vol — reduce size or demand cleaner mid-price fills.
+* **`VRP` (`IV - 20d RVol`):** **Hard stand-down guard (`require_positive_vrp = True`)** — only trade when `VRP >= 0` (prefer `+2` to `+6` pts, e.g., `^RUT +4.6`). Negative VRP triggers **`STAND_DOWN_NEG_VRP`** (DO NOT ENTER).
 
 ### Active Ticket & `2-DTE` Payoff Curve
-* **Expirations:** `Front` (~7–11 DTE) and `Back` (`Front + 7d`). **Holiday rule:** if a Friday is a U.S. exchange holiday (e.g., `Dec 25`), pick the exchange's Thursday expiration (`Dec 24`) in IBKR/TWS.
+* **Expirations:** `Front` (~7–11 DTE) and `Back` (`Front + 7d`). **OCC holiday-safe snapping:** the advisor automatically rolls Friday holiday expirations (e.g., Good Friday, `Dec 25`) backward to the prior open U.S. trading day (`previous_us_trading_day`).
 * **Enter as 2 Separate Combo Limit Orders (never market orders):**
   * **Combo A (`Put Diagonal`):** 2-leg calendar/diagonal debit limit order near mid.
   * **Combo B (`Call BWB`):** 3-leg butterfly credit limit order near mid.
@@ -123,7 +123,7 @@ Simulates your **exact capital split** (`$3k` TimeFlies + `$17k` JDB) over 12 ye
 
 Section 5 is organized into three strict action buckets:
 * **`5A. Tier 1 — Actionable Now`:** Freshly triggered Weekly/Monthly signals (last 2–4 bars) still valid above/below their stop. Watch `Close (vs Entry)` — avoid chasing moves already drifted `> 4%` toward target (like `SPY -3.9%` whose `Live R/R` compressed to `2.85x`) or adverse knife-catches (`NVDA -16.3%` while `10/11` semis are below `EMA20`). If a ticker triggers on both `M` and `W` (e.g., `FXI`), **take ONE unified position** — never double-size.
-* **`5B. Tier 2 — Armed C2 50% Limit Shorts`:** **Do NOT enter at market today.** Place resting price alerts or limit orders at **`50% Limit`** and enter *only* if price bounces up into that zone. If price makes a new lower low before bouncing, re-run the advisor next week so the `50%` and `69.44% SL` levels recalculate.
+* **`5B. Tier 2 — Armed C2 55% Limit Shorts`:** **Do NOT enter at market today.** Place resting price alerts or limit orders at **`55% Limit`** and enter *only* if price bounces up into that zone. If price makes a new lower low before bouncing, re-run the advisor next week so the `55%` and `78% SL` levels recalculate.
 * **`5C. Possible Setups Right Now`:** Developing setups (`NEAR_LOWER_BB_LONG`, `NEAR_FLAT_UPPER_BB_SHORT`, `APPROACHING_C1_LONG`, `NEAR_RR_ARMED_C2`, `DEFERRED_BY_SECTOR_CAP`). Read the **`What to Wait For`** column — do not jump early before the stated candle confirmation.
 
 ### How to Read the Execution Columns (`options` vs. `mes` vs. `both`)
@@ -150,6 +150,6 @@ Before sending any order from `barbell_live_action_plan.md`:
 - [ ] **2. TimeFlies Exits Set:** `+10%` BP take-profit, `-18%` BP stop alert, and Wednesday `2 DTE` calendar alarm active?
 - [ ] **3. JDB Regime & Sector Cap:** Are shorts allowed in Section 2 (`DEFENSIVE`)? Are you staying `<= 2` active trades per sector category and avoiding duplicate `W` + `M` sizing on the same ticker?
 - [ ] **4. JDB Instrument Discipline:**
-  - If using **CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MGC`)**: Does `1x` stop risk fit `<= 1R` (never override a `0x` warning!), is margin `<= 30%` of JDB sleeve, and is your **hard GTC stop-loss** attached immediately?
+  - If using **CME Micro/E-Mini Futures (`MES`/`MNQ`/`M2K`/`MYM`/`MGC` or any of the 17 direct `=F` contracts in `cme_futures.json`)**: Does `1x` stop risk fit `<= 1R` (never override a `0x` warning!), is margin `<= 30%` of JDB sleeve, and is your **hard GTC stop-loss** attached immediately?
   - If using **EU Vertical Option Spreads**: Did you check live broker Bid/Ask with `python run.py options-check --mode spread --fill ask` (half-spread `< 5%`, combo limit order near midpoint)?
 - [ ] **5. Total Portfolio Cap:** Is combined open risk across Sleeve 1 + Sleeve 2 strictly `<=` the **TOTAL `Max Sleeve Risk`** row in Section 1?

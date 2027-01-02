@@ -1,5 +1,5 @@
 ---
-description: Mandatory CI verification, safe file editing, IBKR privacy/read-only safety, and code/UX invariants for Options Lab.
+description: Mandatory CI verification, safe file editing, IBKR privacy/read-only safety, code/UX invariants, and documentation sync for Options Lab.
 ---
 
 # Options Lab Workspace Rules
@@ -36,3 +36,8 @@ Do not skip steps or substitute a partial check (e.g., `mypy src/options_lab` in
 - **Comments & test names:** Explain *why* (domain math, broker quirk, or invariant). Never leave meaningless internal task/phase tags (`2A`, `2B`, `Phase A`, etc.) in comments, docstrings, or test names.
 - **Quality ratchets:** Respect `tests/test_quality_ratchet.py` (`max_module_lines < 960`, `fn_over_200 == 0`, `max_branches <= 40`, `dict_str_any <= 200`, `broad_except <= 6`, frontend JS `< 850` lines). Refactor cleanly instead of squeezing workarounds under limits.
 - **UX & metrics:** Keep the desktop-first, warm low-glare palette (avoid bright glowing red/green; no mobile/tablet redesigns needed). Never fabricate closed-trade risk (`risk == |pnl|`) or fake return percentages when broker cost/BPR is unknown.
+
+## 5. Documentation & Assumption Sync
+- **Update docs in the same turn as code/config changes:** Whenever you change strategy defaults, risk/hysteresis rules, `config/profiles.json`, watchlists, CLI commands/flags, broker/Web UI features, architecture/module layout, or test counts, update the corresponding sections of `README.md`, `docs/guides/*.md`, `docs/<strategy>/*.md`, and affected module docstrings before finishing.
+- **Keep live assumptions separate from historical backtest records:** Current specs (`quantitative_spec.md`, `strategy_report.md`, `docs/guides/*`, `glossary.md`) must always match the live code defaults. When historical backtest tables were captured under earlier parameters, explicitly annotate the baseline parameters and record updated-default metrics rather than leaving contradictory numbers.
+- **Verify every documented reference:** Confirm every CLI command, flag, function/field name, profile name, and relative markdown link exists in `src/options_lab/` and `config/` before concluding.

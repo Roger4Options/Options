@@ -9,15 +9,17 @@ This document explains **what the backtest numbers actually mean**, **why each c
 
 ---
 
-## 1. Headline Backtest Summary (`2011–2026`, `$100,000` Start, `1%` Risk/Trade — Audited Zero Look-Ahead & Full Cake+Cherry MTM DD)
+## 1. Headline Backtest Summary (`2011–2026`, `$100,000` Start, `1%` Risk/Trade — Historical Baseline `50%/69.44%/0.5%` & Hysteresis Update)
 
-All runs below use identical portfolio caps (`max_positions=10`, `max_open_risk=10%`, `min_stop_dist=2%`, `max_notional=50%`, `10 bps` linear slippage, `5%` option spread haircut, `12M` option ladder maturity), **same-bar C2 stop-outs honestly booked as `-1R` (`SL_same_bar`)**, **cross-exchange missing-bar carry-forward**, and **full mark-to-market intra-trade Max Drawdown across both linear Cake and Black-Scholes Cherry option legs**:
+> **Parameter Update Note (Pre-Sized Entry + Stop Hysteresis):** The detailed tables below document the **audited `2026-12-22` historical baseline** (`retracement_entry_fib = 0.50`, `retracement_stop_fib = 0.6944`, `stop_buffer_pct = 0.005`). Production defaults in `StrategyConfig` (`strategies/jdb/models.py`) were subsequently upgraded to **`retracement_entry_fib = 0.55`**, **`retracement_stop_fib = 0.78`**, and **`stop_buffer_pct = 0.025`** based on a 15-year 50-ticker empirical sweep (`2%` risk, `MaxCat=2`, `QQQ < EMA20`): Max DD dropped **`40.5% → 29.9%`**, CAGR rose **`+8.7% → +9.3%`**, Profit Factor rose **`1.55 → 1.77`** (`WR 41.1% → 45.8%`), and C2 Retracement Shorts flipped from **`-0.06R` (`40.5%` WR)** to **`+0.22R` (`51.7%` WR)**.
+
+All baseline runs below use identical portfolio caps (`max_positions=10`, `max_open_risk=10%`, `min_stop_dist=2%`, `max_notional=50%`, `10 bps` linear slippage, `5%` option spread haircut, `12M` option ladder maturity), **same-bar C2 stop-outs honestly booked as `-1R` (`SL_same_bar`)**, **cross-exchange missing-bar carry-forward**, and **full mark-to-market intra-trade Max Drawdown across both linear Cake and Black-Scholes Cherry option legs**:
 
 | Experiment | Universe / TF | Final Equity | Total Return | CAGR | MTM Max DD | Trades | Win Rate | Profit Factor |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **ALL Components — Linear Only (No Regime Filter)** | 50 tickers / W | `$104,286` | `+4.3%` | `+0.28%` | `42.6%` | 507 | `32.7%` | `1.01` |
 | **ALL Components — Cake + Cherry (No Regime Filter)** | 50 tickers / W | **`$435,172`** | **`+335.2%`** | **`+10.29%`** | `36.0%` | 527 | `39.9%` | **`1.49`** |
-| **ALL Components — Linear (`MaxCat=2`, `QQQ < EMA20` short gate, `$17k` start)** | 50 tickers / W | **`$54,418`** | **`+220.1%`** | **`+8.06%`** | **`20.3%`** | 243 | `44.0%` | **`1.67`** |
+| **ALL Components — Linear (`MaxCat=2`, `QQQ < EMA20` short gate; legacy `$17k` sleeve run)** | 50 tickers / W | **`$54,418`** | **`+220.1%`** | **`+8.06%`** | **`20.3%`** | 243 | `44.0%` | **`1.67`** |
 | **ALL Components — Cake + Cherry (`MaxCat=2`, `QQQ < EMA20` short gate)** | 50 tickers / W | **`$350,306`** | **`+250.3%`** | **`+8.71%`** | **`15.4%`** | 248 | `49.6%` | **`1.99`** |
 | **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Linear | 50 tickers / W | `$69,154` | `-30.9%` | `-2.43%` | `38.2%` | 123 | `29.3%` | `0.63` |
 | **C2 Only (50% Fib Shorts, Blind — No Regime Filter)** — Cake+Cherry | 50 tickers / W | `$76,301` | `-23.7%` | `-1.79%` | `30.3%` | 123 | `31.7%` | `0.71` |
@@ -146,10 +148,11 @@ Always treat **`Linear Only` as a conservative lower bound** and **`Cake + Cherr
 
 ---
 
-## 5. Recommended Next Validation Checklist Before Live Use
+## 5. Validation Checklist Status (Completed in `validation_report.md`)
 
-1. **Test Longer Monthly History:** Run `$env:PYTHONPATH="src"; python -m options_lab.strategies.jdb.portfolio --watchlist config/watchlists/jdb_50.json --timeframe M --years 25 --compare` so Monthly `MA200` warms up and you can compare Monthly vs. Weekly signal quality.
-2. **Stress-Test Option Friction:** Re-run with harsher option haircuts (e.g., increase `option_spread_pct` from `0.05` to `0.15` and remove `low_iv_discount` by setting it to `1.15` for put skew) to see how much of the Cake + Cherry edge survives real-world OTM put pricing.
-3. **Add Sector-Correlation Risk Caps:** Limit simultaneous active risk per category (e.g., max `2` concurrent `Semiconductors_AI` positions) so correlated sector gaps cannot multiply losses.
-4. **Add a Macro / Regime Filter for Shorts:** Gate `C1_MA_BREAK_SHORT`, `C2_FIB50_SHORT`, and `C3_C4_TOP_SHORT` on a broad-market leader or margin-debt regime filter (e.g., only take short signals when `SOXX` or `QQQ` is below its weekly `EMA20`/`EMA50`, or after a FINRA Margin Debt YoY peak) and re-compare `2017` and `2024–2025` drawdowns.
-5. **Validate Against Real Option Chains:** Before trading Cake + Cherry live, plug actual historical or broker option quotes for `K1`, `K2`, and `K3` into JDB's intrinsic-value mental math check (`>= 1:5` R/R) on your top 5–10 liquid tickers (`SPY`, `QQQ`, `SOXX`, `NVDA`, `TLT`, `GLD`).
+All 5 pre-live validation items originally proposed here have been implemented and audited (see full empirical results in [validation_report.md](./validation_report.md)):
+1. **30-Year Monthly History (`Completed`):** Re-run via `poetry run python -m options_lab.strategies.jdb.portfolio --watchlist config/watchlists/jdb_50.json --timeframe M --years 30 --compare`.
+2. **Option Friction & Put-Skew Stress (`Completed`):** Parameterized via `--opt-spread 0.15 --iv-mult 1.15`.
+3. **Sector-Correlation Risk Caps (`Completed`):** Enforced via `--max-per-category 2` (plus live empirical 252d SPY correlation cap in `portfolio/exposure.py`).
+4. **Macro Short-Regime Gate (`Completed`):** Enforced via `QQQ < Weekly EMA20` (`±1.5%` hysteresis in live `advisor.py`).
+5. **Real Option Chain Verification (`Completed`):** Live Paper TWS chain pulls in the Web Desk + `python run.py options-check --mode spread --fill ask`.

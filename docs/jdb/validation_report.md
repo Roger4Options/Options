@@ -4,7 +4,7 @@
 
 This report documents the empirical results of running all 5 items from the **Recommended Next Validation Checklist Before Live Use** in [backtest_results_and_interpretation.md](./backtest_results_and_interpretation.md).
 
-> **Post-Audit Note (2026-12-22):** This validation sweep was captured on `2026-12-12` **before** the M2/S13/N7 backtest audit (which booked same-bar C2 stop-outs honestly as `-1R` and marked both Cake linear and Cherry Black-Scholes option legs for intra-trade MTM drawdown). The relative conclusions below (sector caps, `QQQ < Weekly EMA20` short-regime gate, and live option-chain skew/spread discipline) still hold; for the authoritative post-audit headline figures (Unfiltered Cake+Cherry `+335.2%` / `PF 1.49` / `36.0%` MTM DD; Regime-filtered `MaxCat=2` + `QQQ < EMA20`: Linear `PF 1.67` / `20.3%` DD & Cake+Cherry `PF 1.99` / `15.4%` DD), see [backtest_results_and_interpretation.md](./backtest_results_and_interpretation.md).
+> **Post-Audit & Hysteresis Update Note:** This validation sweep was captured on `2026-12-12` **before** (1) the `2026-12-22` M2/S13/N7 backtest audit (honest same-bar C2 stop-outs + full Cake+Cherry MTM drawdown) and (2) the subsequent upgrade of `StrategyConfig` production defaults from `50%` / `69.44%` / `0.5%` to **`55%` entry / `78%` stop / `2.5%` stop buffer** (plus `±1.5%` live short-regime hysteresis and `1.0%` watcher entry deadband). The structural conclusions below (sector caps, `QQQ < Weekly EMA20` short-regime gate, and live option-chain skew/spread discipline) still hold; see [backtest_results_and_interpretation.md](./backtest_results_and_interpretation.md) for both the audited baseline figures and the `55%/78%/2.5%` hysteresis sweep (`PF 1.77`, `Max DD 29.9%`, C2 `+0.22R`).
 
 ---
 

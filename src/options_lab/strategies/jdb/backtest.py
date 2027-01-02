@@ -4,8 +4,8 @@ JDB (@JDB_trading) Quantitative Strategy Scanner & Backtesting Engine.
 Zero-dependency Python 3.12 implementation formalizing:
   - Component 1: Dominant MA (SMA/EMA 20, 50, 200) breakout with >=70 bull / >=40 bear
                  candle streak, 1-bad-candle tolerance, next-MA target, and trailing MA stop.
-  - Component 2: 50%-61.8% retracement short (post-MA-break or Pointed-Roof blow-off top),
-                 strict stop at 61.8% + 0.20*(100%-61.8%) = 69.44% (~70%), target = MA200.
+  - Component 2: Golden Pocket retracement short (post-MA-break or Pointed-Roof blow-off top),
+                 default pre-sized hysteresis entry at 55% and stop at 78% (configurable), target = MA200.
   - Component 3: Bollinger Bands (20, 2.0) trend pullbacks & flattening-band rejection setups.
   - Component 4: Deep-extreme RSI(14) causal pivot divergences (confluence / Double Intersection).
   - Risk Engine: Fixed-risk sizing, >=1:5 R/R gate, and "Cake (2/3 linear) vs. Cherry (1/3 laddered
@@ -541,11 +541,13 @@ class JDBBacktester:
                     tags.append("C4_neg_RSI_div")
                 if bar.high >= stop_70:
                     tags.append("same_bar_stop_hit")
+                entry_lbl = f"{self.cfg.retracement_entry_fib * 100.0:g}%"
+                stop_lbl = f"{self.cfg.retracement_stop_fib * 100.0:g}%"
                 out.append(
                     Signal(
                         t, bar.date, "C2_FIB50_SHORT", "short", fill_e, stop_70, ma200,
                         c2.dominant_ma, rr, tags, low_iv_regime=True,
-                        notes=f"50% Fib short ({c2.reason}), SL@69.44%, target MA200", ticker=self.ticker,
+                        notes=f"{entry_lbl} Fib short ({c2.reason}), SL@{stop_lbl}, target MA200", ticker=self.ticker,
                     )
                 )
         c2.armed = False

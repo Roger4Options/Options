@@ -1,12 +1,11 @@
 """
-Hybrid Asset Allocation (HAA) & BAA-G12 — Standalone Monthly Collateral Action Plan (CLI only).
+Hybrid Asset Allocation (HAA) & BAA-G12 — Monthly Collateral Action Plan (Web Desk Board + CLI).
 
 Evaluates Dr. Wouter Keller's monthly Tactical Asset Allocation models on Total-Return Yahoo bars,
-maps every US signal ETF cleanly to its EU UCITS IBKR twin (`CSPX`, `EQQQ`, `SGLD`, `IDTM`, `IB01`),
-sizes monthly rebalances incorporating your recurring monthly deposit (e.g. +$1,000/mo), and estimates
-available IBKR margin loan value (~70% of UCITS collateral) to back Options Lab's active sleeves.
-
-NOTE: Strictly standalone CLI strategy (not wired into the live Web Desk).
+maps every US signal ETF cleanly to its TCO-optimized EU UCITS IBKR twin (`SPXS`/`SPYL`, `XNAS`/`SXRV`,
+`EXUS`, `IS3N`/`EIMI`, `SGLD`/`EGLN`, `SXRM`/`CBU7`, `IB01`/`XEON`), sizes monthly rebalances
+incorporating recurring deposits (`USD` / `EUR` / `PLN`), and estimates available IBKR margin loan
+value (~70% of UCITS collateral) to back Options Lab's active sleeves.
 """
 
 from __future__ import annotations

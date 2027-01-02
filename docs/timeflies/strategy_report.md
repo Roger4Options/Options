@@ -2,6 +2,8 @@
 
 *Compiled from public interviews and strategy breakdowns of Simon Black (Plenitude Trading, Theta Profits, High Noon Trader).*
 
+> **Options Lab Profile Status:** On the default `$20,000` profile (`small_20k` in `config/profiles.json`), **TimeFlies is disabled (`jdb_only`)** due to live small-account fee/spread drag and execution complexity on `XSP`/`^RUT`; it remains available via opt-in Barbell profiles (`small_20k_rut`, `small_20k_original`) or Web UI Settings.
+
 ---
 
 ## 1. Executive Summary: What the Strategy Is

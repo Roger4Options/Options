@@ -24,4 +24,9 @@ For daily (or weekly) OHLC bar $t$:
   - Maximum contracts:
     $$Q = \min\!\left(\left\lfloor \frac{\text{Equity} \times 0.03}{R_1} \right\rfloor,\; \left\lfloor \frac{\text{Equity} \times 0.30}{\text{micro\_margin}} \right\rfloor\right)$$
   - Small-account floor: if $Q = 0$ but $R_1 \le 1.5 \times (0.03 \times \text{Equity})$ and $\text{micro\_margin} \le 0.30 \times \text{Equity}$, allow $Q = 1$; otherwise flag `ENTER_LONG_USE_SPREAD`.
+- **Exit Conditions (evaluated from bar $t+1$, first trigger wins):**
+  1. **Gap-Safe Hard Stop:** If $L_d \le S$, exit at $\min(S, O_d)$ (honest overnight gap fill).
+  2. **Mean-Reversion Profit Exit (Close):** $C_d > H_{d-1}$ (previous bar high), $C_d > \text{SMA}_5(d)$, or $\text{RSI}_2(d) > 70$.
+  3. **Time Exit:** `hold_bars >= 7` (Daily) or `4` (Weekly), plus end-of-series force close on the final bar.
+- **Universe (`DEFAULT_MR_SYMBOLS`):** `SPY` (`MES`), `DIA` (`MYM`), `GLD` (`MGC`), `QQQ` (`MNQ`), `IWM` (`M2K`).
 - **Transaction Cost Model:** `$2.50` IBKR round-trip commission + `2 ticks` (`0.02 × pt_val`) slippage per contract.

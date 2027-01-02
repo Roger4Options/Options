@@ -11,9 +11,9 @@
 | **Zero Look-Ahead Bias** | **PASS** | `SMA200` and `20d RVol` are computed strictly from `closes[:i+1]`; entry pricing uses day-`i` close and day-`i` `^VIX` only. |
 | **Zero-Upside-Risk Invariant** | **PASS** | `build_jade_lizard_structure` explicitly computes `no_upside_risk = (net_credit_usd >= call_width_usd)` and `run_jade_lizard_backtest` skips every bar where `not no_upside_risk` when `require_no_upside_risk=True`. |
 | **Defined-Risk BPR Bound** | **PASS** | `4` legs enforced (`-1 SP / +1 LP / -1 SC / +1 LC`); `bpr_per_lot_usd = max(put_width_usd, call_width_usd) - net_credit_usd` (strictly capped). |
-| **Full Daily MTM Drawdown** | **PASS** | Equity curve marks every open Jade Lizard to market daily via `bs_price(..., surface_iv(...))`, never hiding intra-trade adverse excursion. |
+| **Full Daily MTM Drawdown** | **PASS** | Equity curve marks every open Jade Lizard to market daily via `bs_price_and_greeks` (`_value_legs` + `surface_iv`), never hiding intra-trade adverse excursion. |
 | **OCC Holiday-Aware Expiration** | **PASS** | Advisor uses `core.calendar.snap_occ_friday_expiry(as_of, dte)` and rolls `hard_exit_date` back off weekends and NYSE holidays (e.g., Dec 25, Jan 1, Good Friday). |
-| **End-of-Series Force-Close** | **PASS** | Open positions remaining on the final bar are force-closed (`END_OF_DATA`) with full closing costs so no unrealized PnL is stranded. |
+| **End-of-Series Force-Close** | **PASS** | Open positions remaining on the final bar are force-closed (`EOD_FORCE_CLOSE`) with full closing costs so no unrealized PnL is stranded. |
 | **Uniform `StrategyAdapter` Contract** | **PASS** | `JadeLizardStrategyAdapter` satisfies `isinstance(adapter, StrategyAdapter)` (`id="jade_lizard"`, `desk_integrated=False` for intraday `armed_signals`; assessed on Slow Sync via `app/strategy_board.py`) and returns `CanonicalBacktestSummaryDict`. |
 | **Strict Static Typing & Linting** | **PASS** | Zero errors under `ruff check src tests run.py` and `mypy src` (Python `3.12` & `3.13`), zero `type: ignore`. |
 
